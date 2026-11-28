@@ -493,6 +493,10 @@ let compute op args =
       (match args with
        | [x] -> show_bits (x_log_norm_pdf (z_of_u64 (hex x)))
        | _ -> failwith "log_norm_pdf takes one word")
+  | "log_diff_exp" ->
+      (match args with
+       | [a; b] -> show_bits (x_log_diff_exp (z_of_u64 (hex a)) (z_of_u64 (hex b)))
+       | _ -> failwith "log_diff_exp takes two words")
   | "exp2_entry" ->
       (match args with
        | [x] -> show_bits (x_exp2_entry (z_of_u64 (hex x)))

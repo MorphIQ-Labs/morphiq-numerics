@@ -595,3 +595,29 @@ timed loops; it is distinct from the per-loop wall measurements above.
 - **Signed sums of exponentially scaled terms**, `Σ sᵢ·e^(ℓᵢ)` carried as a
   sign and a log-magnitude. They are #104, outside release 0.1.
 - **Correct rounding** (decision 2).
+
+## 11. Machine-checked: `log_diff_exp`
+
+`formal/ln/LogDiffExp.v` transcribes `log_diff_exp` over the proved entries of
+`exp`, `expm1`, `ln` and `ln_1p`, and proves, for the transcription:
+
+| Theorem | Statement |
+| --- | --- |
+| `log_diff_exp_nan_first`, `_nan_second`, `_outside`, `_equal`, `_zero_subtrahend`, `_infinite_minuend`, `_infinities` | §1's special values |
+| `reduction_exact` | `dh + dl = b − a` exactly for operands up to `2^1020` |
+| `log_diff_exp_bounded` | for finite `b < a` the result is finite and §6's bound holds, with `β = 3.89` and `η = 5·2^−1074` |
+
+Beyond `2^1020` the theorem does not need the reduction to be exact: distinct
+operands there are at least `2^966` apart, so the result is `a`, within `η`.
+
+**Hypotheses,** both about correct rounding at the arguments that occur, as
+published worst-case results give it:
+- in region B, where `exp(dh)` is inside `exp`'s range, `e^dh` lies at least
+  `2^−113` (relative to its binade) from a rounding midpoint ([exp §8.5](exp.md));
+- in region A, `ln q̂` lies at least `2^−118` from one ([ln.md](ln.md)).
+
+The theorems are in the kernel axiom audit, and the formal job compares the
+extracted function with the Rust code bit for bit on the internal cross-check
+corpus. Not covered here: `log_sum_exp`, its pair forms and normalization, and
+the compiler and processor.
+

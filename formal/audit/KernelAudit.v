@@ -1474,3 +1474,19 @@ Print Assumptions LogNormPdf.log_norm_pdf_upper.
 Print Assumptions LogNormPdf.log_norm_pdf_symmetric.
 Print Assumptions LogNormPdf.log_norm_pdf_nan.
 Print Assumptions LogNormPdf.log_norm_pdf_infinities.
+Require LogDiffExp.
+Print Assumptions LogDiffExp.log_diff_exp_nan_first.
+Print Assumptions LogDiffExp.log_diff_exp_nan_second.
+Print Assumptions LogDiffExp.log_diff_exp_outside.
+Print Assumptions LogDiffExp.log_diff_exp_equal.
+Print Assumptions LogDiffExp.log_diff_exp_zero_subtrahend.
+Print Assumptions LogDiffExp.log_diff_exp_infinite_minuend.
+Print Assumptions LogDiffExp.log_diff_exp_infinities.
+Print Assumptions LogDiffExp.reduction_exact.
+Print Assumptions LogDiffExp.target_split.
+Print Assumptions LogDiffExp.swap_inequality.
+Print Assumptions LogDiffExp.region_a.
+Print Assumptions LogDiffExp.region_b.
+Print Assumptions LogDiffExp.finish.
+Print Assumptions LogDiffExp.huge_difference.
+Print Assumptions LogDiffExp.log_diff_exp_bounded.

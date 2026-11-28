@@ -275,6 +275,7 @@ fn internal_crosscheck_corpus() {
     erfcx_public_entry_corpus(&mut out);
     exp_public_entry_corpus(&mut out);
     log_norm_pdf_corpus(&mut out);
+    log_diff_exp_corpus(&mut out);
     // Cover the corrected reciprocal's full exponent range, including each
     // power-of-two boundary and its adjacent binary64 values.
     let mut erfcx_rng = SplitMix64::new(0x6572_6663_785f_0001);
@@ -1576,6 +1577,91 @@ fn log_norm_pdf_corpus(out: &mut String) {
             log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction));
             log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction & !0x1ff_ffff));
         }
+    }
+}
+
+fn log_diff_exp_line(out: &mut String, a: f64, b: f64) {
+    let y = crate::log_space::log_diff_exp(a, b);
+    writeln!(
+        out,
+        "log_diff_exp {:016x} {:016x} : {:016x}",
+        a.to_bits(),
+        b.to_bits(),
+        y.to_bits()
+    )
+    .unwrap();
+}
+
+/// Fixture pairs, every pairing of special values, both regions around their
+/// boundary, gaps at every scale and operands beyond `2^1020`.
+fn log_diff_exp_corpus(out: &mut String) {
+    let fixture = include_str!("../../reference/fixtures/log_space.json");
+    let section = &fixture[fixture
+        .find("\"log_diff_exp\":")
+        .expect("log_diff_exp section")..];
+    let mut a = None;
+    for line in section.lines().map(str::trim_start) {
+        if line.starts_with("\"a\":") {
+            a = Some(crate::test_exact::word(line, "a"));
+        } else if line.starts_with("\"b\":") {
+            log_diff_exp_line(
+                out,
+                a.take().expect("a"),
+                crate::test_exact::word(line, "b"),
+            );
+        }
+    }
+    let special = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        1.0,
+        -1.0,
+        -745.2,
+        710.0,
+        f64::MAX,
+        -f64::MAX,
+        f64::from_bits(0x7fb0_0000_0000_0000),
+        f64::from_bits(0x7fb0_0000_0000_0001),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0042),
+    ];
+    for a in special {
+        for b in special {
+            log_diff_exp_line(out, a, b);
+        }
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0022);
+    // Gaps at the region boundary, -ln 2, and its neighbours.
+    for k in 0..64_u64 {
+        let t = f64::from_bits(0xbfe6_2e42_fefa_39ef - 32 + k);
+        log_diff_exp_line(out, 0.0, t);
+        log_diff_exp_line(out, 1.0, 1.0 + t);
+    }
+    for _ in 0..2000 {
+        log_diff_exp_line(
+            out,
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        );
+        let a = (unit(&mut rng) - 0.5) * 1500.0;
+        log_diff_exp_line(out, a, a - unit(&mut rng));
+        log_diff_exp_line(out, a, a - 800.0 * unit(&mut rng));
+        // A gap of 2^-k below a, or of one encoding step.
+        let k = rng.next_u64() % 1075;
+        let gap = if k <= 1022 {
+            f64::from_bits((1023 - k) << 52)
+        } else {
+            f64::from_bits(1 << (1074 - k))
+        };
+        log_diff_exp_line(out, 0.0, -gap * (1.0 + unit(&mut rng)));
+        log_diff_exp_line(out, a, f64::from_bits(a.to_bits().wrapping_sub(1)));
+        // Near cancellation of the result, y = a + L near zero.
+        let w = unit(&mut rng);
+        log_diff_exp_line(out, -crate::elementary::ln_1p(-w), crate::elementary::ln(w));
     }
 }
 
