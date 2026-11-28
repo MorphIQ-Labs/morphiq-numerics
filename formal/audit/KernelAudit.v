@@ -1457,3 +1457,20 @@ Print Assumptions TrigTanEntry.trig_tan_entry_decided.
 Print Assumptions TrigTanCorrectRounding.trig_tan_public_reference_floor.
 Print Assumptions TrigTanCorrectRounding.trig_tan_public_finish_correct.
 Print Assumptions TrigTanCorrectRounding.trig_tan_entry_correct.
+Require LogNormPdf.
+Print Assumptions LogNormPdf.constant_truncation.
+Print Assumptions LogNormPdf.log_density.
+Print Assumptions LogNormPdf.small_correct.
+Print Assumptions LogNormPdf.add_positive_dw.
+Print Assumptions LogNormPdf.middle_error.
+Print Assumptions LogNormPdf.middle_decided.
+Print Assumptions LogNormPdf.middle_within.
+Print Assumptions LogNormPdf.large_round.
+Print Assumptions LogNormPdf.large_correct.
+Print Assumptions LogNormPdf.log_norm_pdf_outer.
+Print Assumptions LogNormPdf.log_norm_pdf_middle.
+Print Assumptions LogNormPdf.log_norm_pdf_middle_decided.
+Print Assumptions LogNormPdf.log_norm_pdf_upper.
+Print Assumptions LogNormPdf.log_norm_pdf_symmetric.
+Print Assumptions LogNormPdf.log_norm_pdf_nan.
+Print Assumptions LogNormPdf.log_norm_pdf_infinities.

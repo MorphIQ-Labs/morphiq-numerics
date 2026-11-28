@@ -6,7 +6,7 @@ C = ln √(2π) = ln(2π)/2, as the double-word C_HI + C_LO: C_HI = RN(C) and
 C_LO = RN(C − C_HI). The script asserts, in exact rational arithmetic on a
 rigorous mpmath interval enclosure of C:
 
-- |C − C_HI − C_LO| ≤ 2^−107·C, the truncation error §3 charges;
+- |C − C_HI − C_LO| ≤ 2^−109·C, the truncation error §3 charges;
 - C_HI + ulp(C_HI)/2 − C, the distance from C up to the next rounding midpoint,
   exceeds 2^−55, so RN(C + x²/2) = C_HI whenever x²/2 < 2^−55 (§2, |x| < 2^−27);
 - C_HI is not a power of two and C lies in [1/2, 1), so ulp(C_HI) = 2^−53.
@@ -61,7 +61,7 @@ def generate():
 
     # Truncation error of the double-word.
     tail = max(abs(lo - F(c_hi) - F(c_lo)), abs(hi - F(c_hi) - F(c_lo)))
-    assert tail <= lo / 2**107, 'C_HI + C_LO not within 2^−107·C'
+    assert tail <= lo / 2**109, 'C_HI + C_LO not within 2^−109·C'
     # Distance from C up to the next midpoint.
     gap = F(c_hi) + ulp / 2 - hi
     assert gap > F(1, 2**55), 'C too close to a midpoint for the small regime'
