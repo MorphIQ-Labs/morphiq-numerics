@@ -274,6 +274,7 @@ fn internal_crosscheck_corpus() {
     erfcx_accurate_negative_corpus(&mut out);
     erfcx_public_entry_corpus(&mut out);
     exp_public_entry_corpus(&mut out);
+    log_norm_pdf_corpus(&mut out);
     // Cover the corrected reciprocal's full exponent range, including each
     // power-of-two boundary and its adjacent binary64 values.
     let mut erfcx_rng = SplitMix64::new(0x6572_6663_785f_0001);
@@ -1516,6 +1517,65 @@ fn exp_public_entry_corpus(out: &mut String) {
             out,
             (unit(&mut rng) - 0.5) * f64::from_bits((1023 - 29) << 52),
         );
+    }
+}
+
+fn log_norm_pdf_line(out: &mut String, x: f64) {
+    let y = crate::log_norm_pdf::log_norm_pdf(x);
+    writeln!(
+        out,
+        "log_norm_pdf {:016x} : {:016x}",
+        x.to_bits(),
+        y.to_bits()
+    )
+    .unwrap();
+}
+
+/// Fixture inputs (the far-tail ties included), every regime boundary with its
+/// neighbours, constructed ties, arbitrary encodings and each regime's range.
+fn log_norm_pdf_corpus(out: &mut String) {
+    for case in include_str!("../../reference/fixtures/log_norm_pdf.json")
+        .lines()
+        .filter(|line| line.trim_start().starts_with("\"x\":"))
+    {
+        log_norm_pdf_line(out, crate::test_exact::word(case, "x"));
+    }
+    // 2^-27, 2^500, 2^512, 2^513 and the last finite result's argument.
+    for bits in [
+        0x3e40_0000_0000_0000_u64,
+        0x5f30_0000_0000_0000,
+        0x5ff0_0000_0000_0000,
+        0x6000_0000_0000_0000,
+        1.896_150_381_621_835_2e154_f64.to_bits(),
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            log_norm_pdf_line(out, f64::from_bits(b));
+            log_norm_pdf_line(out, -f64::from_bits(b));
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        1,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        log_norm_pdf_line(out, f64::from_bits(bits));
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0021);
+    for _ in 0..2000 {
+        log_norm_pdf_line(out, f64::from_bits(rng.next_u64()));
+        log_norm_pdf_line(out, (unit(&mut rng) - 0.5) * 80.0);
+        // Each regime's exponents, and the far tail's with short significands,
+        // where a²/2 is often a midpoint or exact.
+        for (low, count) in [(996_u64, 40_u64), (996, 527), (1523, 13)] {
+            let exponent = low + rng.next_u64() % count;
+            let fraction = rng.next_u64() >> 12;
+            log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction));
+            log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction & !0x1ff_ffff));
+        }
     }
 }
 
