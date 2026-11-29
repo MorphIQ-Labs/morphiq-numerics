@@ -356,6 +356,29 @@ impl Work {
                     black_box(f);
                 }
             }
+            // The single-pass admit/factor/solve, then any further RHSs on
+            // the returned factors.
+            "combined" => {
+                for _ in 0..count {
+                    let f = DominantTridiagonal::factor_solve_into(
+                        black_box(&self.lower),
+                        black_box(&self.diagonal),
+                        black_box(&self.upper),
+                        black_box(&mut self.pivots),
+                        black_box(&mut self.normalized),
+                        black_box(&self.rhs),
+                        black_box(&mut self.out),
+                    )
+                    .unwrap();
+                    black_box(&self.out);
+                    for _ in 1..rhs_count {
+                        f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
+                            .unwrap();
+                        black_box(&self.out);
+                    }
+                    black_box(f);
+                }
+            }
             "copy_control" => {
                 for _ in 0..count {
                     black_box(&mut self.out).copy_from_slice(black_box(&self.rhs));
@@ -595,6 +618,49 @@ impl Work {
             .unwrap();
         f.solve_into(&self.rhs, &mut self.out).unwrap();
         f.certify(&self.rhs, &self.out).unwrap();
+        let (margin, pivots, normalized) = (
+            a.dominance_margin(),
+            self.pivots.clone(),
+            self.normalized.clone(),
+        );
+        let mut combined = vec![0.0; self.out.len()];
+        let g = DominantTridiagonal::factor_solve_into(
+            &self.lower,
+            &self.diagonal,
+            &self.upper,
+            &mut self.pivots,
+            &mut self.normalized,
+            &self.rhs,
+            &mut combined,
+        )
+        .unwrap();
+        let bound = g.certify(&self.rhs, &combined).unwrap();
+        assert_eq!(
+            bound,
+            a.factor_into(&mut pivots.clone(), &mut normalized.clone())
+                .unwrap()
+                .certify(&self.rhs, &combined)
+                .unwrap()
+        );
+        assert!(margin.to_bits() == a.dominance_margin().to_bits());
+        assert!(
+            combined
+                .iter()
+                .zip(&self.out)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert!(
+            pivots
+                .iter()
+                .zip(&self.pivots)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert!(
+            normalized
+                .iter()
+                .zip(&self.normalized)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
         if legacy_supported {
             let mut old = vec![0.0; self.out.len()];
             legacy(
@@ -700,6 +766,8 @@ fn main() {
                     .flat_map(|rhs| {
                         [
                             ("fresh", "legacy", rhs),
+                            ("combined", "legacy", rhs),
+                            ("combined", "fresh", rhs),
                             ("reused", "legacy", rhs),
                             ("admit", "copy_control", rhs),
                             ("fresh_batched", "reused", rhs),
