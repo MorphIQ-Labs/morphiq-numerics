@@ -426,22 +426,29 @@ Proof.
   repeat split; assumption.
 Qed.
 
+(** The summands add to a non-negative value that their magnitudes do not
+    much exceed. *)
+Definition nonneg_sum (s : list f64) : Prop :=
+  0 <= Reduce.total (Reduce.values s) /\
+  Reduce.atotal (Reduce.values s) <= 3 * Reduce.total (Reduce.values s).
+
 (** A term's summands against [e^(v - m)]. *)
 Definition term_ok (e : R) (s : list f64) : Prop :=
   Forall (fun w => finite w /\ Rabs (B w) <= 1) s /\
   (length s <= 2)%nat /\
   Rabs (Reduce.total (Reduce.values s) - e) <= ls_eps * e + ls_alpha /\
-  Reduce.atotal (Reduce.values s) <= ls_rho * e + ls_alpha.
+  Reduce.atotal (Reduce.values s) <= ls_rho * e + ls_alpha /\
+  nonneg_sum s.
 
 (** A dropped term. *)
 Lemma term_dropped e : 0 < e <= 1001 / 1000 * t74 -> term_ok e [].
 Proof.
   intros He. destruct ls_const as [E0 [R1 [T [T5 T7]]]].
-  unfold term_ok, ls_alpha. cbn [Reduce.values map Reduce.total Reduce.atotal length].
+  unfold term_ok, nonneg_sum, ls_alpha. cbn [Reduce.values map Reduce.total Reduce.atotal length].
   split; [constructor | split; [lia | ]].
   assert (0 <= ls_eps * e) by (apply Rmult_le_pos; lra).
   assert (0 <= ls_rho * e) by (apply Rmult_le_pos; lra).
-  rewrite Rminus_0_l, Rabs_Ropp, Rabs_pos_eq by lra. lra.
+  rewrite Rminus_0_l, Rabs_Ropp, Rabs_pos_eq by lra. repeat split; lra.
 Qed.
 
 (** A retained term: [eh = RN(e^dh)], [p = RN(eh·dl)]. *)
@@ -478,7 +485,7 @@ Proof.
   { constructor; [split; [exact Fe | rewrite Rabs_pos_eq; lra] | ].
     constructor; [split; [exact Fp | lra] | constructor]. }
   split; [cbn [length]; lia | ].
-  cbn [Reduce.values map Reduce.total Reduce.atotal]. rewrite !Rplus_0_r. split.
+  unfold nonneg_sum. cbn [Reduce.values map Reduce.total Reduce.atotal]. rewrite !Rplus_0_r. split; [ | split].
   - set (r := exp dl - 1 - dl).
     assert (Rr : Rabs r <= 2 * (ls_D * ls_D)).
     { unfold r. apply Rle_trans with (1 := exp_near dl ltac:(lra)). apply Rmult_le_compat_l; [lra | ].
@@ -516,6 +523,22 @@ Proof.
     apply Rle_trans with (e / (1 - ls_D) * ((1 + u) * (1 + ls_D * (1 + u)))).
     { apply Rmult_le_compat_r; [apply Rmult_le_pos; lra | exact EleE]. }
     right. unfold ls_rho. field. lra.
+  - assert (Half : Rabs (B p) <= B eh / 2).
+    { assert (Z : Rabs (B eh * dl) <= B eh / 1000).
+      { rewrite Rabs_mult, (Rabs_pos_eq (B eh)) by lra. unfold Rdiv. apply Rmult_le_compat_l; lra. }
+      destruct (Rlt_or_le (Rabs (B eh * dl)) t75) as [Tiny | Big].
+      - assert (P0 : B p = 0).
+        { rewrite Vp. apply rnd_near_tiny; [apply generic_format_0 | rewrite Rabs_R0; unfold ld_t75; interval with (i_prec 100) | ].
+          rewrite Rminus_0_r. exact Tiny. }
+        rewrite P0, Rabs_R0. lra.
+      - destruct (rnd_model (B eh * dl)) as [e3 [n3 [He3 [Hn3 M3]]]]. rewrite Vp, M3.
+        apply Rle_trans with (1 := Rabs_triang _ _). rewrite Rabs_mult.
+        assert (B13 : Rabs (1 + e3) <= 2).
+        { apply Rle_trans with (1 := Rabs_triang _ _). rewrite Rabs_R1. lra. }
+        assert (Rabs (B eh * dl) * Rabs (1 + e3) <= Rabs (B eh * dl) * 2)
+          by (apply Rmult_le_compat_l; [apply Rabs_pos | exact B13]).
+        lra. }
+    pose proof (Rabs_le_inv _ _ Half) as H2. rewrite (Rabs_pos_eq (B eh)) by lra. lra.
 Qed.
 
 Lemma term_bound m v : finite m -> finite v -> B v <= B m -> exp_far (fst (two_sum64 v (fneg m))) ->
@@ -639,16 +662,17 @@ Lemma terms_bound m l : finite m ->
   Forall (fun w => finite w /\ Rabs (B w) <= 1) s /\
   (length s <= 2 * length l)%nat /\
   Rabs (Reduce.total (Reduce.values s) - t) <= ls_eps * t + INR (length l) * ls_alpha /\
-  Reduce.atotal (Reduce.values s) <= ls_rho * t + INR (length l) * ls_alpha.
+  Reduce.atotal (Reduce.values s) <= ls_rho * t + INR (length l) * ls_alpha /\
+  nonneg_sum s.
 Proof.
   intros Fm. induction l as [ | v l IH]; intros H.
-  - cbv zeta. unfold summands, tail. cbn [flat_map Reduce.values map Reduce.total Reduce.atotal length].
+  - cbv zeta. unfold summands, tail, nonneg_sum. cbn [flat_map Reduce.values map Reduce.total Reduce.atotal length].
     change (INR 0) with 0. rewrite Rminus_0_r, Rabs_R0, !Rmult_0_r, Rmult_0_l, Rplus_0_r.
-    split; [constructor | split; [lia | split; apply Rle_refl]].
+    split; [constructor | split; [lia | repeat split; lra]].
   - destruct (H v (or_introl eq_refl)) as [Fv [Le Far]].
-    destruct (term_bound m v Fm Fv Le Far) as [A [Len [Er Ab]]].
-    destruct (IH (fun w Hw => H w (or_intror Hw))) as [A' [Len' [Er' Ab']]].
-    cbn zeta. unfold summands in *. cbn [flat_map length]. fold (summands m l) in *.
+    destruct (term_bound m v Fm Fv Le Far) as [A [Len [Er [Ab [Sg Sg3]]]]].
+    destruct (IH (fun w Hw => H w (or_intror Hw))) as [A' [Len' [Er' [Ab' [Sg' Sg3']]]]].
+    cbn zeta. unfold nonneg_sum, summands in *. cbn [flat_map length]. fold (summands m l) in *.
     unfold tail in *. cbn [map Reduce.total]. fold (tail (B m) l) in *.
     assert (Tot : forall a b, Reduce.total (Reduce.values (a ++ b))
                   = Reduce.total (Reduce.values a) + Reduce.total (Reduce.values b)).
@@ -663,7 +687,7 @@ Proof.
       replace (x + y - (exp (B v - B m) + tail (B m) l))
         with ((x - exp (B v - B m)) + (y - tail (B m) l)) by ring.
       apply Rle_trans with (1 := Rabs_triang _ _). lra.
-    + lra.
+    + repeat split; lra.
 Qed.
 
 (** * Sum2 over the summands *)
@@ -851,29 +875,53 @@ Proof.
     lra.
 Qed.
 
-(** §4's bound for a finite [m] and the terms [l] besides it. *)
-Lemma finish_bound m l : finite m -> (Z.of_nat (length l) <= 1048576)%Z ->
-  (forall v, In v l -> finite v /\ B v <= B m /\ exp_far (fst (two_sum64 v (fneg m)))) ->
-  let y := lse_finish m (lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) in
-  let L := ln (1 + tail (B m) l) in
-  finite y /\
-  Rabs (B y - (B m + L)) <= u * Rabs (B m + L) + (3 + / 256) * u * L + (2 * INR (length l) + 1) * t74.
+Lemma tail_le m l : (forall v, In v l -> B v <= m) -> tail m l <= INR (length l).
 Proof.
-  intros Fm Hk H y L. unfold f64 in *.
+  unfold tail. induction l as [ | w l IH]; intros H; cbn [map Reduce.total length]; [simpl; lra | ].
+  rewrite S_INR. pose proof (H w (or_introl eq_refl)) as Le.
+  assert (exp (B w - m) <= 1).
+  { rewrite <- exp_0. destruct (Req_dec (B w - m) 0) as [Q | Q]; [rewrite Q; apply Rle_refl | left; apply exp_increasing; lra]. }
+  specialize (IH (fun v Hv => H v (or_intror Hv))). lra.
+Qed.
+
+(** [L̂ = ln_1p(t̂)] against [L = ln(1 + t)], with [t̂] and [L̂] non-negative. *)
+Lemma correction_bound m l : finite m -> (Z.of_nat (length l) <= 1048576)%Z ->
+  (forall v, In v l -> finite v /\ B v <= B m /\ exp_far (fst (two_sum64 v (fneg m)))) ->
+  let that := lse_total (fold_left Reduce.sum2_step (summands m l) lse_start) in
+  let L := ln (1 + tail (B m) l) in
+  finite that /\ 0 <= B that /\
+  Rabs (B that - tail (B m) l) <= ls_delta * tail (B m) l + INR (length l) * ls_alpha * ls_c /\
+  finite (ln1p_entry that) /\ 0 <= B (ln1p_entry that) /\ 0 <= L <= 20 /\
+  exists eta, 0 <= eta /\ (1 + u) * eta <= (2 * INR (length l) + 1) * t74 /\
+              Rabs (B (ln1p_entry that) - L) <= ls_rel * L + eta.
+Proof.
+  intros Fm Hk H that L. unfold f64 in *.
   destruct ls_D_ok as [[u0 u1] _]. destruct ls_const as [P0 [R1 [T [T5 T7]]]].
   destruct ls_final_constants as [[d0 d1] [[c0 c1] [[kb0 kb1] [[a0 a1] [[r0 r1] Rel]]]]].
-  destruct (terms_bound m l Fm H) as [Fs [Len [E1 E2]]].
+  destruct ls_G_ok as [G0 G1].
+  destruct (terms_bound m l Fm H) as [Fs [Len [E1 [E2 [Sg Sg3]]]]].
   assert (Short : (Z.of_nat (length (summands m l)) <= 2097152)%Z).
   { apply Z.le_trans with (Z.of_nat (2 * length l)); [apply Nat2Z.inj_le; exact Len | ].
     rewrite Nat2Z.inj_mul. change (Z.of_nat 2) with 2%Z.
     apply Z.le_trans with (2 * 1048576)%Z; [apply Z.mul_le_mono_nonneg_l; [discriminate | exact Hk] | discriminate]. }
   destruct (stream_bound (summands m l) Fs Short) as [Ft E3].
+  change (lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) with that in Ft, E3.
   set (k := length l) in *. set (t := tail (B m) l) in *.
-  set (that := lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) in *.
   assert (t0 : 0 <= t) by apply tail_pos.
   assert (Kb : 0 <= INR k <= 1048576).
   { split; [apply pos_INR | rewrite INR_IZR_INZ; apply IZR_le; exact Hk]. }
   pose proof (combine_bounds k _ _ t (B that) t0 (proj2 Kb) E1 E2 E3) as Diff.
+  assert (That0 : 0 <= B that).
+  { set (S := Reduce.total (Reduce.values (summands m l))) in *.
+    set (A := Reduce.atotal (Reduce.values (summands m l))) in *.
+    rewrite (Rabs_pos_eq S Sg) in E3.
+    assert (GG : 0 <= ls_G * ls_G) by (apply Rmult_le_pos; lra).
+    assert (G2 : ls_G * ls_G <= / 1000000).
+    { apply Rle_trans with (/ 1000000 * / 1000000); [apply Rmult_le_compat; lra | lra]. }
+    assert (ls_G * ls_G * A <= ls_G * ls_G * (3 * S)) by (apply Rmult_le_compat_l; assumption).
+    assert (ls_G * ls_G * (3 * S) <= / 1000000 * (3 * S)) by (apply Rmult_le_compat_r; lra).
+    assert (u * S <= / 1000 * S) by (apply Rmult_le_compat_r; lra).
+    apply Rabs_le_inv in E3. lra. }
   set (eta := INR k * ls_alpha * ls_c) in *.
   assert (eta0 : 0 <= eta).
   { unfold eta, ls_alpha. repeat apply Rmult_le_pos; lra. }
@@ -889,6 +937,105 @@ Proof.
   destruct (ln_ratio_bounds t t0) as [Ll Lu]. fold L in Ll, Lu.
   assert (L0 : 0 <= L).
   { apply Rle_trans with (2 := Ll). apply Rmult_le_pos; [exact t0 | left; apply Rinv_0_lt_compat; lra]. }
+  assert (Lb : L <= 20).
+  { apply Rle_trans with (ln (1 + 1048576)); [ | interval].
+    unfold L. apply ln_le; [fold t; lra | ]. apply Rplus_le_compat_l. fold t.
+    apply Rle_trans with (INR k); [ | lra]. apply tail_le. intros v Hv. exact (proj1 (proj2 (H v Hv))). }
+  set (M := ln (1 + B that)).
+  destruct (ln1p_entry_regular that Ft ltac:(lra)) as [Fl [v [Vv Hv]]]. fold M in Hv.
+  rewrite (pow2_neg 123) in Hv; change (- Z.of_nat 123)%Z with (-123)%Z in Hv.
+  assert (B123 : 0 <= bpow radix2 (-123) <= / 2).
+  { split; [apply bpow_ge_0 | ]. change (/ 2) with (bpow radix2 (-1)). apply bpow_le. lia. }
+  assert (M0 : 0 <= M) by (unfold M; rewrite <- ln_1; apply ln_le; lra).
+  assert (V0 : 0 <= v).
+  { pose proof (Rabs_le_inv _ _ Hv) as H2. rewrite (Rabs_pos_eq M M0) in H2.
+    assert (bpow radix2 (-123) * M <= / 2 * M) by (apply Rmult_le_compat_r; lra). lra. }
+  assert (Corr0 : 0 <= B (ln1p_entry that)).
+  { rewrite Vv. apply round_ge_generic; auto with typeclass_instances. apply generic_format_0. }
+  (* M against L *)
+  set (z := (B that - t) / (1 + t)).
+  assert (zb : Rabs z <= ls_delta * L + eta).
+  { unfold z, Rdiv. rewrite Rabs_mult, (Rabs_pos_eq (/ (1 + t))) by (left; apply Rinv_0_lt_compat; lra).
+    apply Rle_trans with ((ls_delta * t + eta) * / (1 + t)).
+    - apply Rmult_le_compat_r; [left; apply Rinv_0_lt_compat; lra | exact Diff].
+    - replace ((ls_delta * t + eta) * / (1 + t)) with (ls_delta * (t / (1 + t)) + eta * / (1 + t)) by (field; lra).
+      apply Rplus_le_compat; [apply Rmult_le_compat_l; lra | ].
+      rewrite <- (Rmult_1_r eta) at 2. apply Rmult_le_compat_l; [exact eta0 | ].
+      rewrite <- Rinv_1. apply Rinv_le; lra. }
+  assert (zs : Rabs z <= ls_delta + / 1000000000).
+  { unfold z, Rdiv. rewrite Rabs_mult, (Rabs_pos_eq (/ (1 + t))) by (left; apply Rinv_0_lt_compat; lra).
+    apply Rle_trans with ((ls_delta * t + eta) * / (1 + t)).
+    - apply Rmult_le_compat_r; [left; apply Rinv_0_lt_compat; lra | exact Diff].
+    - apply Rmult_le_reg_r with (1 + t); [lra | ]. rewrite Rmult_assoc, Rinv_l, Rmult_1_r by lra.
+      assert (0 <= / 1000000000 * t) by (apply Rmult_le_pos; lra).
+      assert (0 <= ls_delta) by lra. lra. }
+  assert (zdom : Rabs z <= ls_delta + / 1000000) by lra.
+  assert (ML : Rabs (M - L) <= ls_a * L + eta / (1 - ls_delta - / 1000000)).
+  { assert (E : M - L = ln (1 + z)).
+    { unfold M, L. fold t. rewrite <- ln_div by lra. f_equal. unfold z. field. lra. }
+    rewrite E. assert (Q : Rabs (1 + z - 1) <= Rabs z) by (right; f_equal; ring).
+    assert (zlt : Rabs z < 1) by lra.
+    apply Rle_trans with (1 := abs_ln_near (1 + z) (Rabs z) Q zlt).
+    apply Rle_trans with ((ls_delta * L + eta) / (1 - ls_delta - / 1000000)).
+    - unfold Rdiv. apply Rmult_le_compat; [apply Rabs_pos | left; apply Rinv_0_lt_compat; lra | exact zb | apply Rinv_le; lra].
+    - right. unfold ls_a. field. lra. }
+  set (b := eta / (1 - ls_delta - / 1000000)) in *.
+  assert (b0 : 0 <= b) by (apply Rmult_le_pos; [exact eta0 | left; apply Rinv_0_lt_compat; lra]).
+  assert (bb : b <= eta * (1 + / 100000)).
+  { unfold b, Rdiv. apply Rmult_le_compat_l; [exact eta0 | ].
+    apply Rmult_le_reg_r with (1 - ls_delta - / 1000000); [lra | ]. rewrite Rinv_l by lra. lra. }
+  destruct (rnd_model v) as [e4 [n4 [He4 [Hn4 M4]]]].
+  assert (Vb : Rabs v <= (1 + bpow radix2 (-123)) * Rabs M).
+  { replace v with (M + (v - M)) by ring. apply Rle_trans with (1 := Rabs_triang _ _). lra. }
+  assert (Mb : Rabs M <= L + (ls_a * L + b)).
+  { replace M with (L + (M - L)) by ring. apply Rle_trans with (1 := Rabs_triang _ _).
+    rewrite (Rabs_pos_eq L L0). lra. }
+  assert (Err : Rabs (B (ln1p_entry that) - L) <= ls_rel * L + ((1 + ld_k_b) * b + t75)).
+  { rewrite Vv.
+    assert (Step : Rabs (rndF v - L) <= ld_k_b * Rabs M + t75 + (ls_a * L + b)).
+    { replace (rndF v - L) with ((v * e4 + n4) + ((v - M) + (M - L))) by (rewrite M4; ring).
+      apply Rle_trans with (1 := Rabs_triang _ _).
+      apply Rle_trans with ((u * ((1 + bpow radix2 (-123)) * Rabs M) + t75) + (bpow radix2 (-123) * Rabs M + (ls_a * L + b))).
+      - apply Rplus_le_compat.
+        + apply Rle_trans with (1 := Rabs_triang _ _). apply Rplus_le_compat; [ | exact Hn4].
+          rewrite Rabs_mult, Rmult_comm. apply Rmult_le_compat; try apply Rabs_pos; assumption.
+        + apply Rle_trans with (1 := Rabs_triang _ _). apply Rplus_le_compat; assumption.
+      - right. unfold ld_k_b. ring. }
+    apply Rle_trans with (1 := Step).
+    apply Rle_trans with (ld_k_b * (L + (ls_a * L + b)) + t75 + (ls_a * L + b)).
+    - assert (ld_k_b * Rabs M <= ld_k_b * (L + (ls_a * L + b))) by (apply Rmult_le_compat_l; lra). lra.
+    - right. unfold ls_rel. ring. }
+  set (eta' := (1 + ld_k_b) * b + t75) in *.
+  assert (e'0 : 0 <= eta') by (unfold eta'; assert (0 <= (1 + ld_k_b) * b) by (apply Rmult_le_pos; lra); lra).
+  assert (e'b : (1 + u) * eta' <= (2 * INR k + 1) * t74).
+  { assert (S1 : (1 + ld_k_b) * b <= (1 + / 1000000) * (eta * (1 + / 100000))) by (apply Rmult_le_compat; lra).
+    assert (S2 : eta' <= 152 / 100 * (INR k * t74) + t75) by (unfold eta'; lra).
+    apply Rle_trans with ((1 + / 1000) * (152 / 100 * (INR k * t74) + t75)).
+    - apply Rmult_le_compat; unfold u, Reduce.u; lra.
+    - rewrite T7. rewrite T7 in kt. lra. }
+  repeat (split; [assumption || lra | ]).
+  exists eta'. repeat split; assumption.
+Qed.
+
+(** §4's bound for a finite [m] and the terms [l] besides it. *)
+Lemma finish_bound m l : finite m -> (Z.of_nat (length l) <= 1048576)%Z ->
+  (forall v, In v l -> finite v /\ B v <= B m /\ exp_far (fst (two_sum64 v (fneg m)))) ->
+  let y := lse_finish m (lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) in
+  let L := ln (1 + tail (B m) l) in
+  finite y /\
+  Rabs (B y - (B m + L)) <= u * Rabs (B m + L) + (3 + / 256) * u * L + (2 * INR (length l) + 1) * t74.
+Proof.
+  intros Fm Hk H y L. unfold f64 in *.
+  destruct ls_D_ok as [[u0 u1] _]. destruct ls_const as [P0 [R1 [T [T5 T7]]]].
+  destruct ls_final_constants as [[d0 d1] [[c0 c1] [[kb0 kb1] [[a0 a1] [[r0 r1] Rel]]]]].
+  destruct (correction_bound m l Fm Hk H) as [Ft [_ [Diff [Fl [_ [[L0 Lb] [eta' [e'0 [e'b Err]]]]]]]]].
+  fold L in L0, Lb, Err.
+  set (k := length l) in *. set (t := tail (B m) l) in *.
+  set (that := lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) in *.
+  assert (t0 : 0 <= t) by apply tail_pos.
+  assert (Kb : 0 <= INR k <= 1048576).
+  { split; [apply pos_INR | rewrite INR_IZR_INZ; apply IZR_le; exact Hk]. }
+  assert (kt : 0 <= INR k * t74) by (apply Rmult_le_pos; lra).
   assert (Czero : finite c_zero /\ B c_zero = 0) by (split; [exact c_zero_finite | exact c_zero_val]).
   unfold y, lse_finish.
   change (lse_total (fold_left Reduce.sum2_step (summands m l) lse_start)) with that.
@@ -897,96 +1044,21 @@ Proof.
     rewrite Z in Diff. rewrite Rminus_0_l, Rabs_Ropp, (Rabs_pos_eq t t0) in Diff.
     split; [exact Fm | ].
     replace (B m - (B m + L)) with (- L) by ring. rewrite Rabs_Ropp, (Rabs_pos_eq L L0).
+    destruct (ln_ratio_bounds t t0) as [_ Lu]. fold L in Lu.
     assert (tb : t <= (151 / 100 * (1 + / 100000)) * (INR k * t74)).
-    { assert (t * (1 - / 1000000) <= eta).
+    { assert (INR k * ls_alpha * ls_c <= INR k * t74 * (151 / 100)).
+      { unfold ls_alpha. replace (INR k * (3 / 2 * t74) * ls_c) with (INR k * t74 * (3 / 2 * ls_c)) by ring.
+        apply Rmult_le_compat_l; lra. }
+      assert (t * (1 - / 1000000) <= INR k * t74 * (151 / 100)).
       { assert (ls_delta * t <= / 1000000 * t) by (apply Rmult_le_compat_r; lra). lra. }
       lra. }
     assert (0 <= u * Rabs (B m + L)) by (apply Rmult_le_pos; [lra | apply Rabs_pos]).
     assert (0 <= (3 + / 256) * u * L) by (apply Rmult_le_pos; [apply Rmult_le_pos; lra | exact L0]).
     lra.
-  - set (M := ln (1 + B that)).
-    assert (Low : - / 1000000000 <= B that).
-    { apply Rabs_le_inv in Diff. assert (0 <= t * (1 - ls_delta)) by (apply Rmult_le_pos; lra). lra. }
-    destruct (ln1p_entry_regular that Ft ltac:(lra)) as [Fl [v [Vv Hv]]]. fold M in Hv.
-    rewrite (pow2_neg 123) in Hv; change (- Z.of_nat 123)%Z with (-123)%Z in Hv.
-    (* M against L *)
-    set (z := (B that - t) / (1 + t)).
-    assert (zb : Rabs z <= ls_delta * L + eta).
-    { unfold z, Rdiv. rewrite Rabs_mult, (Rabs_pos_eq (/ (1 + t))) by (left; apply Rinv_0_lt_compat; lra).
-      apply Rle_trans with ((ls_delta * t + eta) * / (1 + t)).
-      - apply Rmult_le_compat_r; [left; apply Rinv_0_lt_compat; lra | exact Diff].
-      - replace ((ls_delta * t + eta) * / (1 + t)) with (ls_delta * (t / (1 + t)) + eta * / (1 + t)) by (field; lra).
-        apply Rplus_le_compat; [apply Rmult_le_compat_l; lra | ].
-        rewrite <- (Rmult_1_r eta) at 2. apply Rmult_le_compat_l; [exact eta0 | ].
-        rewrite <- Rinv_1. apply Rinv_le; lra. }
-    assert (zs : Rabs z <= ls_delta + / 1000000000).
-    { unfold z, Rdiv. rewrite Rabs_mult, (Rabs_pos_eq (/ (1 + t))) by (left; apply Rinv_0_lt_compat; lra).
-      apply Rle_trans with ((ls_delta * t + eta) * / (1 + t)).
-      - apply Rmult_le_compat_r; [left; apply Rinv_0_lt_compat; lra | exact Diff].
-      - apply Rmult_le_reg_r with (1 + t); [lra | ]. rewrite Rmult_assoc, Rinv_l, Rmult_1_r by lra.
-        assert (0 <= / 1000000000 * t) by (apply Rmult_le_pos; lra).
-        assert (0 <= ls_delta) by lra. lra. }
-    assert (zdom : Rabs z <= ls_delta + / 1000000) by lra.
-    assert (ML : Rabs (M - L) <= ls_a * L + eta / (1 - ls_delta - / 1000000)).
-    { assert (E : M - L = ln (1 + z)).
-      { unfold M, L. rewrite <- ln_div by lra. f_equal. unfold z. field. lra. }
-      rewrite E. assert (Q : Rabs (1 + z - 1) <= Rabs z) by (right; f_equal; ring).
-      assert (zlt : Rabs z < 1) by lra.
-      apply Rle_trans with (1 := abs_ln_near (1 + z) (Rabs z) Q zlt).
-      apply Rle_trans with ((ls_delta * L + eta) / (1 - ls_delta - / 1000000)).
-      - unfold Rdiv. apply Rmult_le_compat; [apply Rabs_pos | left; apply Rinv_0_lt_compat; lra | exact zb | apply Rinv_le; lra].
-      - right. unfold ls_a. field. lra. }
-    set (b := eta / (1 - ls_delta - / 1000000)) in *.
-    assert (b0 : 0 <= b) by (apply Rmult_le_pos; [exact eta0 | left; apply Rinv_0_lt_compat; lra]).
-    assert (bb : b <= eta * (1 + / 100000)).
-    { unfold b, Rdiv. apply Rmult_le_compat_l; [exact eta0 | ].
-      apply Rmult_le_reg_r with (1 - ls_delta - / 1000000); [lra | ]. rewrite Rinv_l by lra. lra. }
-    destruct (rnd_model v) as [e4 [n4 [He4 [Hn4 M4]]]].
-    assert (B123 : 0 <= bpow radix2 (-123)) by apply bpow_ge_0.
-    assert (Vb : Rabs v <= (1 + bpow radix2 (-123)) * Rabs M).
-    { replace v with (M + (v - M)) by ring. apply Rle_trans with (1 := Rabs_triang _ _). lra. }
-    assert (Mb : Rabs M <= L + (ls_a * L + b)).
-    { replace M with (L + (M - L)) by ring. apply Rle_trans with (1 := Rabs_triang _ _).
-      rewrite (Rabs_pos_eq L L0). lra. }
-    assert (Err : Rabs (B (ln1p_entry that) - L) <= ls_rel * L + ((1 + ld_k_b) * b + t75)).
-    { rewrite Vv.
-      assert (Step : Rabs (rndF v - L) <= ld_k_b * Rabs M + t75 + (ls_a * L + b)).
-      { replace (rndF v - L) with ((v * e4 + n4) + ((v - M) + (M - L))) by (rewrite M4; ring).
-        apply Rle_trans with (1 := Rabs_triang _ _).
-        apply Rle_trans with ((u * ((1 + bpow radix2 (-123)) * Rabs M) + t75) + (bpow radix2 (-123) * Rabs M + (ls_a * L + b))).
-        - apply Rplus_le_compat.
-          + apply Rle_trans with (1 := Rabs_triang _ _). apply Rplus_le_compat; [ | exact Hn4].
-            rewrite Rabs_mult, Rmult_comm. apply Rmult_le_compat; try apply Rabs_pos; assumption.
-          + apply Rle_trans with (1 := Rabs_triang _ _). apply Rplus_le_compat; assumption.
-        - right. unfold ld_k_b. ring. }
-      apply Rle_trans with (1 := Step).
-      apply Rle_trans with (ld_k_b * (L + (ls_a * L + b)) + t75 + (ls_a * L + b)).
-      - assert (ld_k_b * Rabs M <= ld_k_b * (L + (ls_a * L + b))) by (apply Rmult_le_compat_l; lra). lra.
-      - right. unfold ls_rel. ring. }
-    assert (Lb : L <= 100).
-    { apply Rle_trans with (ln (1 + 1048576 * 2)).
-      - unfold L. apply ln_le; [lra | ]. apply Rplus_le_compat_l.
-        (* every term is at most one *)
-        assert (Le1 : t <= INR k).
-        { unfold t, k, tail. clear -H. induction l as [ | w l IH]; cbn [map Reduce.total length]; [simpl; lra | ].
-          rewrite S_INR. destruct (H w (or_introl eq_refl)) as [_ [Le _]].
-          assert (exp (B w - B m) <= 1).
-          { rewrite <- exp_0. destruct (Req_dec (B w - B m) 0) as [Q | Q]; [rewrite Q; apply Rle_refl | left; apply exp_increasing; lra]. }
-          specialize (IH (fun v Hv => H v (or_intror Hv))). lra. }
-        lra.
-      - interval. }
-    set (eta' := (1 + ld_k_b) * b + t75) in *.
-    assert (e'0 : 0 <= eta') by (unfold eta'; assert (0 <= (1 + ld_k_b) * b) by (apply Rmult_le_pos; lra); lra).
-    assert (e'b : (1 + u) * eta' <= (2 * INR k + 1) * t74).
-    { assert (S1 : (1 + ld_k_b) * b <= (1 + / 1000000) * (eta * (1 + / 100000))) by (apply Rmult_le_compat; lra).
-      assert (S2 : eta' <= 152 / 100 * (INR k * t74) + t75) by (unfold eta'; lra).
-      apply Rle_trans with ((1 + / 1000) * (152 / 100 * (INR k * t74) + t75)).
-      - apply Rmult_le_compat; unfold u, Reduce.u; lra.
-      - rewrite T7. rewrite T7 in kt. lra. }
-    assert (Small : Rabs (B (ln1p_entry that)) <= 100 + 1).
+  - assert (Small : Rabs (B (ln1p_entry that)) <= 100).
     { replace (B (ln1p_entry that)) with (L + (B (ln1p_entry that) - L)) by ring.
       apply Rle_trans with (1 := Rabs_triang _ _). rewrite (Rabs_pos_eq L L0).
-      assert (ls_rel * L <= / 1000000 * 100) by (apply Rmult_le_compat; lra).
+      assert (ls_rel * L <= / 1000000 * 20) by (apply Rmult_le_compat; lra).
       assert (eta' <= / 2).
       { apply Rle_trans with ((1 + u) * eta').
         - rewrite <- (Rmult_1_l eta') at 1. apply Rmult_le_compat_r; lra.
@@ -994,28 +1066,7 @@ Proof.
           + apply Rmult_le_compat_r; lra.
           + unfold ld_t74. interval. }
       lra. }
-    assert (Small' : Rabs (B (ln1p_entry that)) <= 100).
-    { replace (B (ln1p_entry that)) with (L + (B (ln1p_entry that) - L)) by ring.
-      apply Rle_trans with (1 := Rabs_triang _ _). rewrite (Rabs_pos_eq L L0).
-      assert (ls_rel * L <= / 1000000 * 100) by (apply Rmult_le_compat; lra).
-      assert (eta' <= / 2).
-      { apply Rle_trans with ((1 + u) * eta').
-        - rewrite <- (Rmult_1_l eta') at 1. apply Rmult_le_compat_r; lra.
-        - apply Rle_trans with (1 := e'b). apply Rle_trans with ((2 * 1048576 + 1) * t74).
-          + apply Rmult_le_compat_r; lra.
-          + unfold ld_t74. interval. }
-      assert (L <= 20).
-      { apply Rle_trans with (ln (1 + 1048576 * 2)); [ | interval].
-        unfold L. apply ln_le; [lra | ]. apply Rplus_le_compat_l.
-        assert (Le1 : t <= INR k).
-        { unfold t, k, tail. clear -H. induction l as [ | w l IH]; cbn [map Reduce.total length]; [simpl; lra | ].
-          rewrite S_INR. destruct (H w (or_introl eq_refl)) as [_ [Le _]].
-          assert (exp (B w - B m) <= 1).
-          { rewrite <- exp_0. destruct (Req_dec (B w - B m) 0) as [Q | Q]; [rewrite Q; apply Rle_refl | left; apply exp_increasing; lra]. }
-          specialize (IH (fun v Hv => H v (or_intror Hv))). lra. }
-        lra. }
-      lra. }
-    destruct (add_finite m (ln1p_entry that) Fm Fl Small') as [Fy Vy].
+    destruct (add_finite m (ln1p_entry that) Fm Fl Small) as [Fy Vy].
     split; [exact Fy | ]. rewrite Vy.
     set (lh := B (ln1p_entry that)) in *.
     pose proof (Reduce.plus_error_u (B m) lh (B_fmt m) (B_fmt _)) as A.

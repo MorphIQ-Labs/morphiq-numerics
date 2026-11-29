@@ -505,6 +505,12 @@ let compute op args =
            let (sum, ((code, p), q)) = x_log_sum_exp_normalize (z_of_u64 (hex a)) (z_of_u64 (hex b)) in
            String.concat " " (List.map show_bits [sum; code; p; q])
        | _ -> failwith "log_sum_exp_normalize takes two words")
+  | "log_normalize" ->
+      (match args with
+       | outputs :: x ->
+           String.concat " " (List.map show_bits
+             (x_log_normalize (z_of_u64 (hex outputs)) (List.map (fun x -> z_of_u64 (hex x)) x)))
+       | [] -> failwith "log_normalize takes an output length and words")
   | "exp2_entry" ->
       (match args with
        | [x] -> show_bits (x_exp2_entry (z_of_u64 (hex x)))

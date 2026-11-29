@@ -1510,3 +1510,21 @@ Print Assumptions LogSumExp.and_normalize_invalid_second.
 Print Assumptions LogSumExp.and_normalize_zero_mass.
 Print Assumptions LogSumExp.and_normalize_zero_subtrahend.
 Print Assumptions LogSumExp.and_normalize_finite.
+Print Assumptions LogSumExp.correction_bound.
+Require LogNormalize.
+Print Assumptions LogNormalize.normalize_length_mismatch.
+Print Assumptions LogNormalize.normalize_zero_mass.
+Print Assumptions LogNormalize.normalize_invalid.
+Print Assumptions LogNormalize.normalize_too_many.
+Print Assumptions LogNormalize.correction.
+Print Assumptions LogNormalize.entry_bound.
+Print Assumptions LogNormalize.radius_covers.
+Print Assumptions LogNormalize.radius_bound.
+Print Assumptions LogNormalize.general_success.
+Print Assumptions LogNormalize.validate_error.
+Print Assumptions LogNormalize.normalize_unrepresentable.
+Print Assumptions LogNormalize.pair_matches_general.
+Print Assumptions LogNormalize.normalize_is_general.
+Print Assumptions LogNormalize.normalize_bounded.
+Print Assumptions LogNormalize.normalize_singleton.
+Print Assumptions LogNormalize.pair_refusals_agree.

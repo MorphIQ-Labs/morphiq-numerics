@@ -644,9 +644,11 @@ hypothesis.
 
 ### Checks and limits
 
+`normalize_log_weights`, and the pair's agreement with its refusals, are
+covered in [log_normalize.md](log_normalize.md#machine-checked).
+
 The theorems are in the kernel axiom audit, and the formal job compares the
 extracted `log_diff_exp`, `log_sum_exp` and pair normalization with the Rust
-code bit for bit on the internal cross-check corpus. Not covered here: the
-`simd` lane paths, including `log_sum_exp_pairs` in lanes (decision 7; §9's
-tests compare them with the scalar path), `normalize_log_weights` and its
-agreement with the pair's refusals, and the compiler and processor.
+code bit for bit on the internal cross-check corpus. Not covered: the `simd`
+lane paths, including `log_sum_exp_pairs` in lanes (decision 7; §9's tests
+compare them with the scalar path), and the compiler and processor.
