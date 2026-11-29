@@ -186,3 +186,25 @@ gate): 5.8 ns per call for `x` uniform in `[−8, 8]`.
    24 mutants. The other two, `a < 2^−27` against `a ≤ 2^−27` or
    `a = 2^−27`, are equivalent: regime S is a shortcut, and below `2^−27`
    regime M returns the same `−C_HI` (§2's gap argument covers its sum).
+
+## 7. Machine-checked
+
+`formal/normal/LogNormPdf.v` transcribes the function through every regime of
+§1 and proves, for the transcription:
+
+| Theorem | Statement |
+| --- | --- |
+| `log_density` | `ln(e^(−x²/2)/√(2π)) = −S`, with `S = x²/2 + C` |
+| `constant_truncation` | `|C_HI + C_LO − C| ≤ 2^−109·C` |
+| `log_norm_pdf_outer` | for finite `x` with `|x| < 2^−27` or `|x| > 2^500`: the result is `−RN(S)`, or `−∞` exactly when `RN(S) ≥ 2^1024` |
+| `middle_error` | in regime M, `Z` is a double-word number with `|Z − S| ≤ 2^−104·S` |
+| `log_norm_pdf_middle` | in regime M the result is finite and within `(1/2 + 2^−50)·ulp` of `−S` |
+| `log_norm_pdf_middle_decided` | where §3's test passes, for any `EPS` in `[2^−80·(1 + 2^−50), 1]`, the result is `−RN(S)` |
+| `log_norm_pdf_upper` | every finite result is at most `−C_HI` |
+| `log_norm_pdf_symmetric`, `log_norm_pdf_nan`, `log_norm_pdf_infinities` | §1's symmetry and special values |
+
+Here `ulp` is that of the result. No published worst-case result is assumed.
+The theorems are in the kernel axiom audit, and the formal job compares the
+extracted function with the Rust code bit for bit on the
+internal cross-check corpus. Not covered: the compiler and processor, which are
+assumed to perform IEEE 754 binary64 operations as written.
