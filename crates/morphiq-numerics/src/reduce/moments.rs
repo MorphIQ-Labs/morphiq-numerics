@@ -98,6 +98,21 @@ impl Moments2 {
         }
     }
 
+    /// The count, anchor and both stored sums with their radii, as words.
+    #[cfg(test)]
+    pub(crate) fn crosscheck_words(&self) -> [u64; 8] {
+        [
+            self.count,
+            self.anchor.to_bits(),
+            self.sum.value.hi().to_bits(),
+            self.sum.value.lo().to_bits(),
+            self.sum.error.to_bits(),
+            self.squares.value.hi().to_bits(),
+            self.squares.value.lo().to_bits(),
+            self.squares.error.to_bits(),
+        ]
+    }
+
     /// Exact number of admitted samples.
     #[must_use]
     pub const fn count(&self) -> u64 {

@@ -108,6 +108,21 @@ let compute op args =
             | Some (h, l) -> show_bits h ^ " " ^ show_bits l
             | None -> "none")
        | _ -> failwith "checked_div takes four binary64 words")
+  | "checked_op" ->
+      (match args with
+       | [o; a; b; c; d] ->
+           let w x = z_of_u64 (hex x) in
+           String.concat " " (List.map show_bits (x_checked_op (w o) (w a) (w b) (w c) (w d)))
+       | _ -> failwith "checked_op takes an operation and four binary64 words")
+  | "moments" ->
+      (match args with
+       | k :: n :: samples ->
+           let n = Int64.to_int (hex n) in
+           let words = List.map (fun x -> z_of_u64 (hex x)) samples in
+           let xs = List.filteri (fun i _ -> i < n) words in
+           let ys = List.filteri (fun i _ -> i >= n) words in
+           String.concat " " (List.map show_bits (x_moments (z_of_u64 (hex k)) xs ys))
+       | _ -> failwith "moments takes the doublings, a count and the samples")
   | "quotient_range" ->
       (match args with
        | [_; _; _; _] ->

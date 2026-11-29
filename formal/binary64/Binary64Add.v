@@ -287,3 +287,203 @@ Proof.
   replace (xh + xl - (yh + yl)) with (xh + xl + (- yh + - yl)) in * by ring.
   apply add_bound; auto using generic_format_opp, dw_opp.
 Qed.
+
+(** * Every sum's result is a double-word number
+
+    Muller and Rideau state this for the normalized case; their reductions of
+    the bound to that case, by commutation, negation and scaling, carry the
+    property too. *)
+
+Lemma round_bpow_flx v e : rndX (v * bpow radix2 e) = rndX v * bpow radix2 e.
+Proof.
+  destruct (Req_dec v 0) as [-> | N].
+  { now rewrite Rmult_0_l, (round_0 radix2 (FLX_exp prec) (Znearest ne)), Rmult_0_l. }
+  unfold round, F2R. cbn [Fnum Fexp].
+  assert (C : cexp radix2 (FLX_exp prec) (v * bpow radix2 e)
+              = (cexp radix2 (FLX_exp prec) v + e)%Z).
+  { unfold cexp, FLX_exp. rewrite mag_mult_bpow by exact N. lia. }
+  rewrite C, bpow_plus.
+  replace (scaled_mantissa radix2 (FLX_exp prec) (v * bpow radix2 e))
+    with (scaled_mantissa radix2 (FLX_exp prec) v).
+  - ring.
+  - unfold scaled_mantissa. rewrite C, Rmult_assoc, <- bpow_plus.
+    f_equal. f_equal. ring.
+Qed.
+
+(** [add] with every rounding in the unbounded model. *)
+Definition add_unbounded (xh xl yh yl : R) : R * R :=
+  let V := F2Sum.Fast2Sum prec ne (TwoSum_sum prec ne xh yh)
+             (rndX (TwoSum_err prec ne xh yh + TwoSum_sum prec ne xl yl)) in
+  F2Sum.Fast2Sum prec ne (fst V) (rndX (TwoSum_err prec ne xl yl + snd V)).
+
+(** A map that distributes over sums and differences and commutes with
+    rounding commutes with the addition: negation, and scaling by [2^e]. *)
+Lemma add_unbounded_map (f : R -> R) :
+  (forall a b, f a + f b = f (a + b)) -> (forall a b, f a - f b = f (a - b)) ->
+  (forall v, rndX (f v) = f (rndX v)) ->
+  forall xh xl yh yl,
+    add_unbounded (f xh) (f xl) (f yh) (f yl) =
+    (f (fst (add_unbounded xh xl yh yl)), f (snd (add_unbounded xh xl yh yl))).
+Proof.
+  intros P M Rn xh xl yh yl.
+  unfold add_unbounded, TwoSum_sum, TwoSum_err, TwoSum, F2Sum.Fast2Sum, F2SumFLX.Fast2Sum.
+  cbn [fst snd].
+  repeat (rewrite ?P, ?M, ?Rn). reflexivity.
+Qed.
+
+Lemma add_unbounded_dw_pos xh xl yh yl :
+  double_word prec ne xh xl -> double_word prec ne yh yl ->
+  xh + xl + (yh + yl) <> 0 -> Rabs yh <= Rabs xh -> xh + yh <> 0 -> 0 < xh ->
+  double_word prec ne (fst (add_unbounded xh xl yh yl)) (snd (add_unbounded xh xl yh yl)).
+Proof.
+  intros Dx Dy Hn Hy Hs Hx.
+  pose proof Dx as [[Fxh Fxl] _]. pose proof Dy as [[Fyh Fyl] _].
+  destruct (@scale_generic_12 prec xh Fxh Hx) as [e Hxs].
+  set (f := fun v => v * bpow radix2 e).
+  assert (P : forall a b, f a + f b = f (a + b)) by (intros; unfold f; ring).
+  assert (M : forall a b, f a - f b = f (a - b)) by (intros; unfold f; ring).
+  assert (Rn : forall v, rndX (f v) = f (rndX v)).
+  { intro v. unfold f. apply round_bpow_flx. }
+  assert (E : 0 < bpow radix2 e) by apply bpow_gt_0.
+  assert (S : double_word prec ne (fst (add_unbounded (f xh) (f xl) (f yh) (f yl)))
+                (snd (add_unbounded (f xh) (f xl) (f yh) (f yl)))).
+  { assert (Dsx : double_word prec ne (f xh) (f xl)) by (apply (@DW_S prec (ltac:(unfold prec; lia)) ne); assumption).
+    assert (Dsy : double_word prec ne (f yh) (f yl)) by (apply (@DW_S prec (ltac:(unfold prec; lia)) ne); assumption).
+    assert (N1 : f xh + f xl + (f yh + f yl) <> 0).
+    { rewrite !P. unfold f. apply Rmult_integral_contrapositive_currified; lra. }
+    assert (N2 : Rabs (f yh) <= Rabs (f xh)).
+    { unfold f. rewrite !Rabs_mult. apply Rmult_le_compat_r; [apply Rabs_pos | exact Hy]. }
+    assert (N3 : f xh + f yh <> 0).
+    { rewrite P. unfold f. apply Rmult_integral_contrapositive_currified; lra. }
+    assert (N4 : 0 < f xh) by (unfold f; now apply Rmult_lt_0_compat).
+    destruct (@DWPlusDW_relerr_bound_pre prec (ltac:(unfold prec; lia)) ne eq_refl
+                (ltac:(unfold prec; lia)) (f xh) (f xl) (f yh) (f yl) Dsx Dsy N1 N2 N3
+                ltac:(lra) N4 (proj1 Hxs) (proj2 Hxs)) as [D _].
+    exact D. }
+  rewrite (add_unbounded_map f P M Rn) in S. cbn [fst snd] in S.
+  apply (@DW_S prec (ltac:(unfold prec; lia)) ne _ _ (- e)%Z) in S. unfold f in S.
+  rewrite !Rmult_assoc, <- !bpow_plus, !Z.add_opp_diag_r, !Rmult_1_r in S. exact S.
+Qed.
+
+Lemma double_word_zero_lead h l : double_word prec ne h l -> h = 0 -> l = 0.
+Proof.
+  intros [[_ Fl] E] Z. rewrite Z, Rplus_0_l in E.
+  rewrite round_generic in E; auto with typeclass_instances.
+Qed.
+
+Lemma add_unbounded_dw xh xl yh yl :
+  double_word prec ne xh xl -> double_word prec ne yh yl ->
+  xh + xl + (yh + yl) <> 0 ->
+  double_word prec ne (fst (add_unbounded xh xl yh yl)) (snd (add_unbounded xh xl yh yl)).
+Proof.
+  intros Dx Dy Hn.
+  assert (Ordered : forall xh xl yh yl,
+    double_word prec ne xh xl -> double_word prec ne yh yl ->
+    xh + xl + (yh + yl) <> 0 -> Rabs yh <= Rabs xh ->
+    double_word prec ne (fst (add_unbounded xh xl yh yl)) (snd (add_unbounded xh xl yh yl))).
+  { clear. intros xh xl yh yl Dx Dy Hn Hy.
+    pose proof Dx as [[Fxh Fxl] _]. pose proof Dy as [[Fyh Fyl] _].
+    destruct (Req_dec xh 0) as [X0 | X0].
+    { exfalso. apply Hn.
+      assert (Y0 : yh = 0).
+      { rewrite X0, Rabs_R0 in Hy. destruct (Req_dec yh 0) as [Q | Q]; [exact Q |].
+        pose proof (Rabs_pos_lt yh Q). lra. }
+      rewrite X0, Y0, (double_word_zero_lead _ _ Dx X0), (double_word_zero_lead _ _ Dy Y0). ring. }
+    destruct (Req_dec (xh + yh) 0) as [S0 | S0].
+    { (* The leading words cancel: the result is 2Sum of the trailing words. *)
+      pose proof (@DW_TwoSum prec (ltac:(unfold prec; lia)) ne eq_refl xl yl Fxl Fyl) as T.
+      assert (R0 : rndX 0 = 0) by apply (round_0 radix2 (FLX_exp prec) (Znearest ne)).
+      assert (Id : forall v, fmtX v -> rndX v = v)
+        by (intros v Fv; apply round_generic; auto with typeclass_instances).
+      pose proof T as [[Fs Ft] Es].
+      assert (Sh : TwoSum_sum prec ne xh yh = 0).
+      { unfold TwoSum_sum, TwoSum. cbn [fst]. now rewrite S0. }
+      assert (Sl : TwoSum_err prec ne xh yh = 0).
+      { unfold TwoSum_err, TwoSum. cbn [snd]. rewrite S0, R0.
+        assert (A : rndX (0 - yh) = - yh).
+        { rewrite Rminus_0_l. apply Id. now apply generic_format_opp. }
+        rewrite A. assert (C : rndX (0 - - yh) = yh).
+        { replace (0 - - yh) with yh by ring. now apply Id. }
+        rewrite C. replace (xh - - yh) with 0 by lra. rewrite R0.
+        replace (yh - yh) with 0 by ring. now rewrite R0, Rplus_0_l, R0. }
+      set (s := TwoSum_sum prec ne xl yl) in *.
+      set (t := TwoSum_err prec ne xl yl) in *.
+      assert (V : F2Sum.Fast2Sum prec ne 0 (rndX (0 + s)) = (s, 0)).
+      { rewrite Rplus_0_l, (Id s Fs).
+        unfold F2Sum.Fast2Sum, F2SumFLX.Fast2Sum.
+        rewrite Rplus_0_l, (Id s Fs), Rminus_0_r, (Id s Fs).
+        replace (s - s) with 0 by ring. now rewrite R0. }
+      assert (W : F2Sum.Fast2Sum prec ne s (rndX (t + 0)) = (s, t)).
+      { rewrite Rplus_0_r, (Id t Ft).
+        unfold F2Sum.Fast2Sum, F2SumFLX.Fast2Sum. rewrite <- Es.
+        replace (s - s) with 0 by ring. rewrite R0, Rminus_0_r, (Id t Ft). reflexivity. }
+      unfold add_unbounded. rewrite Sh, Sl. fold s t. rewrite V. cbn [fst snd]. rewrite W.
+      exact T. }
+    destruct (Rlt_or_le 0 xh) as [Pos | Neg].
+    { now apply add_unbounded_dw_pos. }
+    set (f := fun v => - v).
+    assert (P : forall a b, f a + f b = f (a + b)) by (intros; unfold f; ring).
+    assert (M : forall a b, f a - f b = f (a - b)) by (intros; unfold f; ring).
+    assert (Rn : forall v, rndX (f v) = f (rndX v)).
+    { intro v. unfold f. assert (Hne : ne = fun n => negb (Z.even n)) by reflexivity.
+      rewrite Hne. apply round_NE_opp. }
+    assert (S : double_word prec ne (fst (add_unbounded (f xh) (f xl) (f yh) (f yl)))
+                  (snd (add_unbounded (f xh) (f xl) (f yh) (f yl)))).
+    { apply add_unbounded_dw_pos; try (apply DW_asym; [reflexivity | assumption]);
+        unfold f; try (rewrite !Rabs_Ropp; exact Hy); try lra. }
+    rewrite (add_unbounded_map f P M Rn) in S. cbn [fst snd] in S.
+    apply DW_asym in S; [| reflexivity]. unfold f in S. now rewrite !Ropp_involutive in S. }
+  destruct (Rle_or_lt (Rabs yh) (Rabs xh)) as [H | H]; [now apply Ordered |].
+  pose proof Dx as [[Fxh Fxl] _]. pose proof Dy as [[Fyh Fyl] _].
+  assert (C : add_unbounded xh xl yh yl = add_unbounded yh yl xh xl).
+  { unfold add_unbounded, TwoSum_sum, TwoSum_err.
+    now rewrite (@TwoSumC prec (ltac:(unfold prec; lia)) ne eq_refl xh yh Fxh Fyh),
+      (@TwoSumC prec (ltac:(unfold prec; lia)) ne eq_refl xl yl Fxl Fyl). }
+  rewrite C. apply Ordered; try assumption; [| lra].
+  replace (yh + yl + (xh + xl)) with (xh + xl + (yh + yl)) by ring. exact Hn.
+Qed.
+
+Lemma add_unbounded_eq xh xl yh yl :
+  fmtF xh -> fmtF xl -> fmtF yh -> fmtF yl ->
+  add xh xl yh yl = add_unbounded xh xl yh yl.
+Proof.
+  intros Fxh Fxl Fyh Fyl. unfold add, add_unbounded.
+  rewrite (two_sum_eq xh yh Fxh Fyh), (two_sum_eq xl yl Fxl Fyl).
+  destruct (two_sum_fmt xh yh Fxh Fyh) as [Fsh Fsl].
+  destruct (two_sum_fmt xl yl Fxl Fyl) as [Fth Ftl].
+  rewrite (sum_round _ _ Fsl Fth).
+  assert (Fc : fmtF (rndX (TwoSum_err prec ne xh yh + TwoSum_sum prec ne xl yl)))
+    by (rewrite <- (sum_round _ _ Fsl Fth); apply fmtF_rnd).
+  rewrite (fast_two_sum_eq _ _ Fsh Fc).
+  destruct (fast_two_sum_fmt _ _ Fsh Fc) as [Fvh Fvl].
+  set (V := F2Sum.Fast2Sum prec ne (TwoSum_sum prec ne xh yh)
+              (rndX (TwoSum_err prec ne xh yh + TwoSum_sum prec ne xl yl))) in *.
+  clearbody V. destruct V as [vh vl]. cbn [fst snd] in Fvh, Fvl |- *.
+  rewrite (sum_round _ _ Ftl Fvl).
+  assert (Fw : fmtF (rndX (TwoSum_err prec ne xl yl + vl)))
+    by (rewrite <- (sum_round _ _ Ftl Fvl); apply fmtF_rnd).
+  now rewrite (fast_two_sum_eq _ _ Fvh Fw).
+Qed.
+
+Lemma add_fmt xh xl yh yl :
+  fmtF (fst (add xh xl yh yl)) /\ fmtF (snd (add xh xl yh yl)).
+Proof.
+  unfold add. destruct (two_sum xh yh) as [sh sl]. destruct (two_sum xl yl) as [th tl].
+  destruct (fast_two_sum sh (rndF (sl + th))) as [vh vl].
+  unfold fast_two_sum. split; apply fmtF_rnd.
+Qed.
+
+Theorem add_dw_all xh xl yh yl :
+  fmtF xh -> fmtF xl -> xh = rndF (xh + xl) ->
+  fmtF yh -> fmtF yl -> yh = rndF (yh + yl) ->
+  xh + xl + (yh + yl) <> 0 ->
+  let '(zh, zl) := add xh xl yh yl in zh = rndF (zh + zl).
+Proof.
+  intros Fxh Fxl Ex Fyh Fyl Ey Hn.
+  pose proof (add_unbounded_dw xh xl yh yl (dw_of_binary64 xh xl Fxh Fxl Ex)
+                (dw_of_binary64 yh yl Fyh Fyl Ey) Hn) as D.
+  rewrite <- add_unbounded_eq in D by assumption.
+  destruct (add_fmt xh xl yh yl) as [Fh Fl].
+  destruct (add xh xl yh yl) as [zh zl]. cbn [fst snd] in *.
+  destruct D as [_ D]. rewrite (sum_round _ _ Fh Fl). exact D.
+Qed.

@@ -140,12 +140,40 @@ scalar square root, and the radius covers both outward interval endpoints.
 `formal/binary64/Moments.v` proves the exact anchored sums, concatenation and
 anchor-translation identities, their mean and centred-second-moment readouts,
 nonnegativity, the Chan identity, and the real error-propagation rules above.
-Primitive double-word guarantees come from the existing checked arithmetic
-proofs. Outward rounding and square-root propagation use the existing
-[finite-interval](interval.md) contract. This is a real-arithmetic composition
-proof, not a machine-checked translation of Rust control flow or an addition to
-the OCaml extraction corpus. Rust-to-proof correspondence remains a reviewed
-source binding with independent numerical and cross-target checks.
+
+## Machine-checked
+
+`formal/ln/Moments2Ops.v` transcribes the accumulator on binary64: the radius
+arithmetic, `push`, `merge`, the three readouts and every refusal. It uses the
+[checked double-word operations](double-word.md#machine-checked-proofs) of
+`formal/binary64/CheckedOps.v` and the [interval](interval.md) square root of
+`formal/ln/IntervalOps.v`. `holds_samples m xs` states that `m` records the
+count and anchor of the samples `xs` and that both stored sums are within their
+radii of the exact anchored sums.
+
+| Theorem | Establishes |
+|---|---|
+| `mo_new_ok` | the empty accumulator holds no samples |
+| `mo_push_ok` | an accepted sample is finite and the result holds `xs ++ [sample]`; `NonFiniteSample` and `CountOverflow` only under their conditions; otherwise an arithmetic or range refusal |
+| `mo_merge_ok` | the result holds `xs ++ ys`; `CountOverflow` only above `2^53` |
+| `mo_mean_ok` | `value ± absolute_error` contains the exact mean; `Empty` only without samples |
+| `mo_variance_ok` | it contains the exact unbiased variance, with a nonnegative value; `InsufficientSamples` only below two samples |
+| `mo_standard_error_ok` | it contains `sqrt(variance / n)`, with a nonnegative value |
+
+Every readout value and radius is finite, the radius is nonnegative, and a zero
+value is `+0`. A refused update returns no accumulator, so the receiver and the
+right operand of a merge are unchanged by construction. The theorems do not
+characterize which finite inputs are refused by arithmetic or range: success on
+a given sample set is not claimed.
+
+**Assumed:** Rust's `f64` operations are IEEE 754 binary64 with
+round-to-nearest-even and no contraction, and `exact::sqrt` returns the
+correctly rounded root ([sqrt.md](sqrt.md)).
+
+**Tested, not proved:** that the Rust is the transcription. The extracted
+definitions are compared with the Rust on generated sample sets, including
+special values, boundary magnitudes and counts up to the limit, requiring
+identical state words, readout bits and refusals.
 
 `crates/reference/tests/moments.rs` independently evaluates sums and squares
 in exact integer arithmetic, clearing denominators before testing the returned
