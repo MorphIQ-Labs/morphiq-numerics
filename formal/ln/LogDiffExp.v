@@ -838,6 +838,31 @@ Proof.
       rewrite t74_75. lra.
 Qed.
 
+(** The reduction's tail is at most [u] times its leading word. *)
+Lemma reduction_tail x y dh dl : F x -> F y -> dh = rndF (x - y) -> dh + dl = x - y ->
+  Rabs dl <= u * Rabs dh.
+Proof.
+  intros Fx Fy Ed Es.
+  assert (U0 : 0 <= u) by (apply Rlt_le, Reduce.u_pos).
+  replace dl with (- (dh - (x - y))) by (clear - Es; lra). rewrite Rabs_Ropp.
+  destruct (Rlt_or_le (Rabs (x - y)) (bpow radix2 (-1021))) as [Small | Normal].
+  - assert (Exact : rndF (x - y) = x - y).
+    { apply round_generic; auto with typeclass_instances. unfold Rminus.
+      apply FLT_format_plus_small; auto with typeclass_instances; [apply generic_format_opp; exact Fy | ].
+      change (x + - y) with (x - y). apply Rlt_le, Rlt_le_trans with (1 := Small). apply bpow_le. unfold emin, prec. lia. }
+    rewrite Ed, Exact, Rminus_diag_eq, Rabs_R0 by reflexivity. apply Rmult_le_pos; [exact U0 | apply Rabs_pos].
+  - assert (Big : bpow radix2 (-1021) <= Rabs dh).
+    { rewrite Ed. apply abs_round_ge_generic; auto with typeclass_instances.
+      apply generic_format_bpow. unfold FLT_exp, emin, prec. lia. }
+    apply Rle_trans with (/ 2 * ulp radix2 (FLT_exp emin prec) dh).
+    + rewrite Ed. apply error_le_half_ulp_round; auto with typeclass_instances.
+    + pose proof (ulp_FLT_le radix2 emin prec dh) as G.
+      assert (K : bpow radix2 (emin + prec - 1) <= Rabs dh).
+      { apply Rle_trans with (2 := Big). apply bpow_le. unfold emin, prec. lia. }
+      specialize (G K). change (bpow radix2 (1 - prec)) with (/ 4503599627370496) in G.
+      unfold u, Reduce.u. lra.
+Qed.
+
 (** * The public function *)
 
 Lemma gap_underflow d : exp d <= 2 * ld_t74 -> d < 0 -> Rabs (gap_log d) <= 4 * ld_t74.
@@ -1019,24 +1044,8 @@ Proof.
   { rewrite Ed. apply Rle_lt_trans with (- ld_t74); [ | lra].
     apply round_le_generic; auto with typeclass_instances; [ | lra].
     apply generic_format_opp, generic_format_bpow. unfold FLT_exp, emin, prec. lia. }
-  assert (Tail : Rabs (B dl) <= u * Rabs (B dh)).
-  { replace (B dl) with (- (B dh - d)) by (clear - Es; lra). rewrite Rabs_Ropp.
-    destruct (Rlt_or_le (Rabs d) (bpow radix2 (-1021))) as [Small | Normal].
-    - assert (Exact : rndF d = d).
-      { apply round_generic; auto with typeclass_instances. unfold d, Rminus.
-        apply FLT_format_plus_small; auto with typeclass_instances; [apply B_fmt | apply generic_format_opp, B_fmt | ].
-        change (B b + - B a) with d. apply Rlt_le, Rlt_le_trans with (1 := Small). apply bpow_le. unfold emin, prec. lia. }
-      rewrite Ed, Exact, Rminus_diag_eq, Rabs_R0 by reflexivity. apply Rmult_le_pos; [lra | apply Rabs_pos].
-    - assert (Big : bpow radix2 (-1021) <= Rabs (B dh)).
-      { rewrite Ed. apply abs_round_ge_generic; auto with typeclass_instances.
-        apply generic_format_bpow. unfold FLT_exp, emin, prec. lia. }
-      apply Rle_trans with (/ 2 * ulp radix2 (FLT_exp emin prec) (B dh)).
-      + rewrite Ed. apply error_le_half_ulp_round; auto with typeclass_instances.
-      + pose proof (ulp_FLT_le radix2 emin prec (B dh)) as G.
-        assert (K : bpow radix2 (emin + prec - 1) <= Rabs (B dh)).
-        { apply Rle_trans with (2 := Big). apply bpow_le. unfold emin, prec. lia. }
-        specialize (G K). change (bpow radix2 (1 - prec)) with (/ 4503599627370496) in G.
-        unfold u, Reduce.u. lra. }
+  assert (Tail : Rabs (B dl) <= u * Rabs (B dh))
+    by (apply (reduction_tail (B b) (B a) (B dh) (B dl) (B_fmt b) (B_fmt a) Ed Es)).
   assert (Sum : B dh + B dl = d) by exact Es.
   cbv zeta. destruct (flt ld_T dh) eqn:Reg.
   - (* region A *)

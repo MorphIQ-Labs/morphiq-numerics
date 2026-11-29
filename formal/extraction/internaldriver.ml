@@ -497,6 +497,14 @@ let compute op args =
       (match args with
        | [a; b] -> show_bits (x_log_diff_exp (z_of_u64 (hex a)) (z_of_u64 (hex b)))
        | _ -> failwith "log_diff_exp takes two words")
+  | "log_sum_exp" ->
+      show_bits (x_log_sum_exp (List.map (fun x -> z_of_u64 (hex x)) args))
+  | "log_sum_exp_normalize" ->
+      (match args with
+       | [a; b] ->
+           let (sum, ((code, p), q)) = x_log_sum_exp_normalize (z_of_u64 (hex a)) (z_of_u64 (hex b)) in
+           String.concat " " (List.map show_bits [sum; code; p; q])
+       | _ -> failwith "log_sum_exp_normalize takes two words")
   | "exp2_entry" ->
       (match args with
        | [x] -> show_bits (x_exp2_entry (z_of_u64 (hex x)))

@@ -1490,3 +1490,23 @@ Print Assumptions LogDiffExp.region_b.
 Print Assumptions LogDiffExp.finish.
 Print Assumptions LogDiffExp.huge_difference.
 Print Assumptions LogDiffExp.log_diff_exp_bounded.
+Print Assumptions LogDiffExp.reduction_tail.
+Require LogSumExp.
+Print Assumptions LogSumExp.pair_is_general.
+Print Assumptions LogSumExp.log_sum_exp_general.
+Print Assumptions LogSumExp.log_sum_exp_first_nan.
+Print Assumptions LogSumExp.log_sum_exp_infinite.
+Print Assumptions LogSumExp.log_sum_exp_zero_mass.
+Print Assumptions LogSumExp.term_bound.
+Print Assumptions LogSumExp.terms_bound.
+Print Assumptions LogSumExp.stream_finite.
+Print Assumptions LogSumExp.stream_bound.
+Print Assumptions LogSumExp.finish_bound.
+Print Assumptions LogSumExp.log_sum_exp_bounded.
+Print Assumptions LogSumExp.log_sum_exp_single.
+Print Assumptions LogSumExp.and_normalize_sum.
+Print Assumptions LogSumExp.and_normalize_invalid_first.
+Print Assumptions LogSumExp.and_normalize_invalid_second.
+Print Assumptions LogSumExp.and_normalize_zero_mass.
+Print Assumptions LogSumExp.and_normalize_zero_subtrahend.
+Print Assumptions LogSumExp.and_normalize_finite.

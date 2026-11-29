@@ -20,8 +20,9 @@ The bounds below compose the proved contracts of the operations used, as
 evaluates every composed expression, higher-order terms included, in exact
 rational arithmetic, and checks that each claimed constant dominates it. That
 certifies the composition's arithmetic, not that the code follows the
-derivation. The reference fixtures check the code (§9). No Gappa certificate
-covers the composed operation sequences. Here `u = 2^−53`, `RN` is
+derivation. The reference fixtures check the code (§9), and §11 states what is
+machine-checked about transcriptions of the code. No Gappa certificate covers
+the composed operation sequences. Here `u = 2^−53`, `RN` is
 round-to-nearest-even, and `γ_k = k·u/(1 − k·u)`.
 
 For consumer budgets, [the absolute log-error contracts](log_error.md)
@@ -206,8 +207,10 @@ holds, and the pair is still exact wherever it is used:
   `s − xᵢ = −m`, both exact, and it returns `(xᵢ − m, 0)` without overflow.
 - **`xᵢ < m − 746`.** Then `dh = RN(xᵢ − m) ≤ −746`, or `−∞` if the
   subtraction overflows. `exp(dh)` is `+0`, and the term is skipped before
-  `dl`, which may then be NaN, is used. The dropped mass is below `2^−1075`
-  and lies inside `η`. Any term with `exp(dh) = 0` is skipped the same way.
+  `dl`, which may then be NaN, is used. Any term with `exp(dh) = 0` is
+  skipped the same way. The dropped mass is at most `2^−1075·(1 + 2^−43)`
+  and lies inside `η`: `exp(dh) = +0` gives `e^(dh) ≤ 2^−1075`, and the tail
+  can raise the mass by a factor `e^(dl)`.
 
 **Decision 4: streaming Sum2, not `reduce::sum2`.** `reduce::sum2` takes a
 slice, and this function is `no_std` with no allocation. The streaming form
@@ -314,10 +317,10 @@ subnormal, and otherwise has error at most `u·|m + L̂|`, where
 valid for `n ≤ 2^20 + 1`, with `L = ln(1 + t) ≤ ln n`.
 - The general formula keeps `γ²_{2k−1}`.
 - `η` collects, per term, the two possibly subnormal operations (`2^−1074`)
-  and the dropped mass (`2^−1075`), carried through the sum, plus `ln_1p`'s
-  subnormal half-ulp.
+  and the dropped mass (`2^−1075·(1 + 2^−43)`), carried through the sum,
+  plus `ln_1p`'s subnormal half-ulp.
 - The exact-rational check gives `β ≤ 3.00049` at `n = 2^20 + 1` (`3.00000000006`
-  at `n = 2`) and `η ≤ (1.5k + 0.5)·2^−1074 (1 + 2^−51)`.
+  at `n = 2`) and `η ≤ (1.5k + 0.5)·2^−1074 (1 + 2^−44)`.
 
 ## 5. `log_diff_exp`: algorithm (after [M])
 
@@ -354,7 +357,8 @@ bound is the same with or without it.
 - `L̂ = ln_1p(−ŵ)`, with argument in `[−1/2·(1 + O(u)), 0)`.
 
 If `exp(dh) = 0` (`d < −745`), the result is `a`, and `dl`, which may be NaN
-after an overflow, is not used. The dropped mass is below `2^−1075`.
+after an overflow, is not used. The dropped mass is at most
+`2^−1075·(1 + 2^−43)` (decision 3).
 
 **Decision 6: the region boundary is `T = RN(−ln 2)`, as in [M].** The bound
 below holds on both sides, so the boundary's own rounding needs no further
@@ -389,7 +393,7 @@ constants.
 
 The exact-rational check gives relative errors in `L̂` of `3.4427u`
 (region A) and `3.8854u` (region B), and
-so `β ≤ 3.88540` and `η ≤ 4.5·2^−1074 (1 + 2^−51)`. Region B's conditioning
+so `β ≤ 3.88540` and `η ≤ 4.5·2^−1074 (1 + 2^−44)`. Region B's conditioning
 bound uses that `w/((1 − w)·|ln(1 − w)|)` is `(e^x − 1)/x` in
 `x = −ln(1 − w)`, which increases in `x`.
 
@@ -596,10 +600,13 @@ timed loops; it is distinct from the per-loop wall measurements above.
   sign and a log-magnitude. They are #104, outside release 0.1.
 - **Correct rounding** (decision 2).
 
-## 11. Machine-checked: `log_diff_exp`
+## 11. Machine-checked
 
-`formal/ln/LogDiffExp.v` transcribes `log_diff_exp` over the proved entries of
-`exp`, `expm1`, `ln` and `ln_1p`, and proves, for the transcription:
+`formal/ln/LogDiffExp.v` and `formal/ln/LogSumExp.v` transcribe the scalar code
+over the proved entries of `exp`, `expm1`, `ln` and `ln_1p`. Every theorem
+below is about those transcriptions.
+
+### `log_diff_exp`
 
 | Theorem | Statement |
 | --- | --- |
@@ -616,8 +623,30 @@ published worst-case results give it:
   `2^−113` (relative to its binade) from a rounding midpoint ([exp §8.5](exp.md));
 - in region A, `ln q̂` lies at least `2^−118` from one ([ln.md](ln.md)).
 
-The theorems are in the kernel axiom audit, and the formal job compares the
-extracted function with the Rust code bit for bit on the internal cross-check
-corpus. Not covered here: `log_sum_exp`, its pair forms and normalization, and
-the compiler and processor.
+### `log_sum_exp` and `log_sum_exp_and_normalize`
 
+| Theorem | Statement |
+| --- | --- |
+| `log_sum_exp_first_nan`, `_infinite`, `_zero_mass`, `_single` | §1's special values |
+| `pair_is_general`, `log_sum_exp_general` | decision 9's pair specialization returns the general path's bits |
+| `term_bound`, `terms_bound` | each term's summands against `e^(xᵢ − m)`, dropped terms and operands beyond `2^1020` included |
+| `stream_finite`, `stream_bound` | the streaming Sum2 does not overflow, and Proposition 4.5's bound holds for its result |
+| `log_sum_exp_bounded` | for up to `2^20 + 1` finite elements the result is finite and §4's bound holds, with `β = 3 + 2^−8` and `η = (2k + 1)·2^−1074` |
+| `and_normalize_sum` | `log_sum_exp_and_normalize`'s log-sum is `log_sum_exp`'s, bit for bit |
+| `and_normalize_invalid_first`, `_invalid_second`, `_zero_mass`, `_zero_subtrahend` | §1's refusals and exact zero mass for the pair |
+| `and_normalize_finite` | two finite entries are refused as `Unrepresentable` exactly when `d = −∞`; otherwise the entries are §1's formula, finite, with `p[lo] ≤ p[hi] ≤ 0` |
+
+**Hypotheses.** `exp(dh)` is correctly rounded at the reductions that occur:
+where `dh` is inside `exp`'s range, `e^dh` lies at least `2^−113` from a
+rounding midpoint for `|dh| ≥ 2^−30`, and `2^−158` for
+`2^−54 ≤ |dh| < 2^−30` ([exp §8.5](exp.md)). The `ln_1p` steps need no
+hypothesis.
+
+### Checks and limits
+
+The theorems are in the kernel axiom audit, and the formal job compares the
+extracted `log_diff_exp`, `log_sum_exp` and pair normalization with the Rust
+code bit for bit on the internal cross-check corpus. Not covered here: the
+`simd` lane paths, including `log_sum_exp_pairs` in lanes (decision 7; §9's
+tests compare them with the scalar path), `normalize_log_weights` and its
+agreement with the pair's refusals, and the compiler and processor.
