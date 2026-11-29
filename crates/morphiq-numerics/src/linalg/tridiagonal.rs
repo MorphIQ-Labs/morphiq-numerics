@@ -380,11 +380,16 @@ impl<'a> Coefficients<'a> {
     // `DominantTridiagonal::factor_solve_into`'s single pass, after its shape
     // checks. Every nonfinite input makes a checked value nonfinite: d[0] is
     // tested directly; a later diagonal, lower or upper entry enters that
-    // row's pivot or normalized upper (an infinite lower times a zero
-    // normalized upper is NaN), and each RHS entry enters its forward value
-    // through a finite nonzero pivot. Row i computes, in the separate routes' order,
-    // the normalized upper of row i-1, the pivot and the forward value, and
-    // independently the row's dominance bound, which a latency-bound
+    // row's pivot, directly or through its normalized upper (a nonfinite
+    // normalized upper makes the pivot nonfinite, since an infinite or NaN
+    // product, including zero times infinity, is never cancelled to a finite
+    // value); and each RHS entry enters its forward value. A zero pivot makes
+    // its forward value nonfinite. A nonfinite forward value stays nonfinite
+    // through back substitution, which checks every value (zero times an
+    // infinite value is NaN), and row 0's is tested directly. So after row 0
+    // only the pivots need checking here. Row i computes, in the separate routes'
+    // order, the normalized upper of row i-1, the pivot and the forward value,
+    // and independently the row's dominance bound, which a latency-bound
     // recurrence can overlap. Returns the margin, or None on any refusal or
     // nonfinite step; the caller then reruns the separate sequence.
     fn factor_solve(
@@ -431,29 +436,26 @@ impl<'a> Coefficients<'a> {
             &mut normalized_upper[..rows],
             &mut out[1..=rows],
         );
+        // The checks are accumulated without a branch: `x * 0.0` is a signed
+        // zero for a finite x and NaN otherwise, so `check` stays a zero exactly
+        // when every pivot is finite. A refused pass continues to the
+        // end of the rows; its storage is discarded either way.
+        let mut check = 0.0;
         for i in 0..rows {
             let normalized = normalized_step(u[i], previous_pivot);
-            if !normalized.is_finite() {
-                return None;
-            }
             upper_out[i] = normalized;
             let pivot = pivot_step(d[i], l[i], normalized);
-            if !pivot.is_finite() || pivot == 0.0 {
-                return None;
-            }
             pivot_out[i] = pivot;
             let y = forward_step(r[i], l[i], previous, pivot);
-            if !y.is_finite() {
-                return None;
-            }
             value_out[i] = y;
+            check += pivot * 0.0;
             // The next row's upper coefficient, or a skipped zero for the last.
             let next = if i + 1 < rows { u[i + 1] } else { 0.0 };
             visit(row_bound(d[i], l[i], next));
             previous_pivot = pivot;
             previous = y;
         }
-        if !dominant {
+        if !dominant || check != 0.0 {
             return None;
         }
         let factors = Factors {

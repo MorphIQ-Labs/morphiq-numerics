@@ -175,12 +175,20 @@ further `solve_into`, `solve_many_into` or `certify` calls.
 
 There is no separate finiteness scan. Every entry reaches a checked step:
 `d[0]` is tested directly; a later diagonal, lower or upper entry enters its
-row's pivot or normalized upper, where an infinity or NaN makes the checked
-result nonfinite (an infinite lower coefficient times a zero normalized upper is
-NaN); and each RHS entry enters its forward value through a finite nonzero
-pivot. Any nonfinite step, zero pivot or nonpositive bound stops the pass and
-reruns the separate sequence, which then supplies the error in its own order
-(shape, finiteness, dominance, factorization, then solve). The cost of a
+row's pivot, directly or through the normalized upper, and a nonfinite
+normalized upper makes the pivot nonfinite (an infinite or NaN product, including
+an infinite lower coefficient times a zero normalized upper, is never cancelled
+to a finite value); and each RHS entry enters its forward value. A zero pivot
+makes its forward value nonfinite. A nonfinite forward value stays nonfinite
+through back substitution, which checks every value it computes (zero times an
+infinite value is NaN), and row 0's forward value is tested directly. After row 0
+the forward pass therefore checks only the pivots, and it accumulates those
+checks without a branch: `x · 0` is a signed zero for finite `x` and NaN
+otherwise, so the running sum stays a zero exactly when every pivot is finite.
+The forward pass runs to the last row; back substitution follows only if the
+sum is zero and every bound is positive. Any nonfinite step, zero pivot or nonpositive bound reruns the
+separate sequence, which then supplies the error in its own order (shape,
+finiteness, dominance, factorization, then solve). The cost of a
 refusal is therefore at most one extra pass. On any error all three buffers may be
 partially written and must be discarded; no factors escape.
 
@@ -193,6 +201,7 @@ row, precedence of dominance over a short RHS, and factor and solve range
 failures. The determinism digest records the combined route beside the
 separate one. The tridiagonal mutation gate requires these tests to catch:
 - a skipped dominance check;
+- ignored or unaccumulated pivot checks;
 - an unchecked first diagonal;
 - a skipped back substitution;
 - a maximum taken in place of the margin's minimum;
