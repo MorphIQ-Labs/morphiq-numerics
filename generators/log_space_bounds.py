@@ -21,6 +21,9 @@ from fractions import Fraction as F
 U = F(1, 2**53)
 TINY = F(1, 2**1074)  # the smallest positive subnormal
 HALF_TINY = F(1, 2**1075)
+# A dropped mass e^(dh + dl) with exp(dh) = +0 has e^dh <= 2^-1075, and the
+# tail can raise it by a factor e^dl <= 1 + 2^-43 (docs/log_space.md, decision 3).
+DROPPED = HALF_TINY * (1 + F(1, 2**43))
 
 # ln 2 = 0.693147180559945309417232121458176568075500134360255254120680...
 # Enclosed by its 40-digit truncation and that plus one unit in the last place.
@@ -89,8 +92,8 @@ def lse(k):
     # [ORO] Proposition 4.5, with the term errors.
     delta_t = eps_term + U * (1 + eps_term) + g2 * rho
     # Two possibly subnormal operations per term, carried through the sum,
-    # plus each dropped mass (exp underflow to +0, or decision 3) below 2^−1075.
-    eta_t = k * TINY * (1 + U + g2) + k * HALF_TINY
+    # plus each dropped mass (exp underflow to +0, or decision 3).
+    eta_t = k * TINY * (1 + U + g2) + k * DROPPED
     # ln(1 + t): |ΔL| ≤ δ_t/(1 − δ_t)·L + η_t/(1 − η_t), since t/(1+t) ≤ L.
     a = delta_t / (1 - delta_t)
     b = eta_t / (1 - eta_t)
@@ -145,9 +148,9 @@ def diff():
     worst = max(a_rel, b_rel)
     beta = (1 + U) * worst / U
     # Subnormal ŵ: three operations' half-ulps, propagated by 1/(1 − w);
-    # ln_1p's subnormal half-ulp; a dropped mass below 2^−1075 (decision 3).
+    # ln_1p's subnormal half-ulp; a dropped mass (decision 3).
     prop = 1 / (1 - w_max * (1 + eps_w))
-    eta = (1 + U) * (prop * 3 * HALF_TINY + HALF_TINY + prop * HALF_TINY)
+    eta = (1 + U) * (prop * 3 * HALF_TINY + HALF_TINY + prop * DROPPED)
     return beta, eta, {"region A": a_rel / U, "region B": b_rel / U}
 
 

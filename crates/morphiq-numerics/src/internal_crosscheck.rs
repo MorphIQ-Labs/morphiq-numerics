@@ -275,6 +275,9 @@ fn internal_crosscheck_corpus() {
     erfcx_public_entry_corpus(&mut out);
     exp_public_entry_corpus(&mut out);
     log_norm_pdf_corpus(&mut out);
+    log_diff_exp_corpus(&mut out);
+    log_sum_exp_corpus(&mut out);
+    log_normalize_corpus(&mut out);
     // Cover the corrected reciprocal's full exponent range, including each
     // power-of-two boundary and its adjacent binary64 values.
     let mut erfcx_rng = SplitMix64::new(0x6572_6663_785f_0001);
@@ -1576,6 +1579,298 @@ fn log_norm_pdf_corpus(out: &mut String) {
             log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction));
             log_norm_pdf_line(out, f64::from_bits(exponent << 52 | fraction & !0x1ff_ffff));
         }
+    }
+}
+
+fn log_diff_exp_line(out: &mut String, a: f64, b: f64) {
+    let y = crate::log_space::log_diff_exp(a, b);
+    writeln!(
+        out,
+        "log_diff_exp {:016x} {:016x} : {:016x}",
+        a.to_bits(),
+        b.to_bits(),
+        y.to_bits()
+    )
+    .unwrap();
+}
+
+/// Fixture pairs, every pairing of special values, both regions around their
+/// boundary, gaps at every scale and operands beyond `2^1020`.
+fn log_diff_exp_corpus(out: &mut String) {
+    let fixture = include_str!("../../reference/fixtures/log_space.json");
+    let section = &fixture[fixture
+        .find("\"log_diff_exp\":")
+        .expect("log_diff_exp section")..];
+    let mut a = None;
+    for line in section.lines().map(str::trim_start) {
+        if line.starts_with("\"a\":") {
+            a = Some(crate::test_exact::word(line, "a"));
+        } else if line.starts_with("\"b\":") {
+            log_diff_exp_line(
+                out,
+                a.take().expect("a"),
+                crate::test_exact::word(line, "b"),
+            );
+        }
+    }
+    let special = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        1.0,
+        -1.0,
+        -745.2,
+        710.0,
+        f64::MAX,
+        -f64::MAX,
+        f64::from_bits(0x7fb0_0000_0000_0000),
+        f64::from_bits(0x7fb0_0000_0000_0001),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0042),
+    ];
+    for a in special {
+        for b in special {
+            log_diff_exp_line(out, a, b);
+        }
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0022);
+    // Gaps at the region boundary, -ln 2, and its neighbours.
+    for k in 0..64_u64 {
+        let t = f64::from_bits(0xbfe6_2e42_fefa_39ef - 32 + k);
+        log_diff_exp_line(out, 0.0, t);
+        log_diff_exp_line(out, 1.0, 1.0 + t);
+    }
+    for _ in 0..2000 {
+        log_diff_exp_line(
+            out,
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        );
+        let a = (unit(&mut rng) - 0.5) * 1500.0;
+        log_diff_exp_line(out, a, a - unit(&mut rng));
+        log_diff_exp_line(out, a, a - 800.0 * unit(&mut rng));
+        // A gap of 2^-k below a, or of one encoding step.
+        let k = rng.next_u64() % 1075;
+        let gap = if k <= 1022 {
+            f64::from_bits((1023 - k) << 52)
+        } else {
+            f64::from_bits(1 << (1074 - k))
+        };
+        log_diff_exp_line(out, 0.0, -gap * (1.0 + unit(&mut rng)));
+        log_diff_exp_line(out, a, f64::from_bits(a.to_bits().wrapping_sub(1)));
+        // Near cancellation of the result, y = a + L near zero.
+        let w = unit(&mut rng);
+        log_diff_exp_line(out, -crate::elementary::ln_1p(-w), crate::elementary::ln(w));
+    }
+}
+
+fn log_sum_exp_line(out: &mut String, x: &[f64]) {
+    out.push_str("log_sum_exp");
+    for v in x {
+        write!(out, " {:016x}", v.to_bits()).unwrap();
+    }
+    writeln!(
+        out,
+        " : {:016x}",
+        crate::log_space::log_sum_exp(x).to_bits()
+    )
+    .unwrap();
+}
+
+/// A pair's log-sum, then its refusal code and index, or its normalized pair.
+fn log_sum_exp_normalize_line(out: &mut String, a: f64, b: f64) {
+    use crate::log_space::NormalizeError;
+    let [(sum, pair)] = crate::log_space::log_sum_exp_and_normalize(&[[a, b]]);
+    let (code, first, second) = match pair {
+        Ok([p, q]) => (0, p.to_bits(), q.to_bits()),
+        Err(NormalizeError::InvalidWeight(i)) => (1, i as u64, 0),
+        Err(NormalizeError::ZeroMass) => (2, 0, 0),
+        Err(NormalizeError::Unrepresentable(i)) => (3, i as u64, 0),
+        Err(error) => panic!("a pair is never refused with {error:?}"),
+    };
+    writeln!(
+        out,
+        "log_sum_exp_normalize {:016x} {:016x} : {:016x} {code:016x} {first:016x} {second:016x}",
+        a.to_bits(),
+        b.to_bits(),
+        sum.to_bits()
+    )
+    .unwrap();
+}
+
+/// Fixture slices, special values in every pairing and around other terms,
+/// gaps at every scale, ties, underflowing terms and operands beyond `2^1020`.
+fn log_sum_exp_corpus(out: &mut String) {
+    let fixture = include_str!("../../reference/fixtures/log_space.json");
+    for group in ["exact", "bounded"] {
+        for case in crate::test_exact::entries(fixture, &["log_sum_exp", group]) {
+            let x: std::vec::Vec<f64> = crate::test_exact::field(case, "x")
+                .split_whitespace()
+                .map(|bits| f64::from_bits(u64::from_str_radix(bits, 16).unwrap()))
+                .collect();
+            log_sum_exp_line(out, &x);
+            if let [a, b] = x[..] {
+                log_sum_exp_normalize_line(out, a, b);
+            }
+        }
+    }
+    let special = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        1.0,
+        -1.0,
+        -745.2,
+        -800.0,
+        710.0,
+        f64::MAX,
+        -f64::MAX,
+        f64::from_bits(0x7fb0_0000_0000_0000),
+        f64::from_bits(0x7fb0_0000_0000_0001),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0042),
+    ];
+    log_sum_exp_line(out, &[]);
+    for a in special {
+        log_sum_exp_line(out, &[a]);
+        for b in special {
+            log_sum_exp_line(out, &[a, b]);
+            log_sum_exp_normalize_line(out, a, b);
+            for c in [f64::NEG_INFINITY, -1.0, f64::MAX] {
+                log_sum_exp_line(out, &[a, b, c]);
+                log_sum_exp_line(out, &[c, a, b]);
+            }
+        }
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0023);
+    for _ in 0..1000 {
+        let (a, b) = (
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        );
+        log_sum_exp_line(out, &[a, b]);
+        log_sum_exp_normalize_line(out, a, b);
+        let m = (unit(&mut rng) - 0.5) * 1500.0;
+        for scale in [0.0, 1e-300, 1e-10, 1.0, 40.0, 800.0] {
+            let v = m - scale * unit(&mut rng);
+            log_sum_exp_line(out, &[m, v]);
+            log_sum_exp_normalize_line(out, m, v);
+            log_sum_exp_normalize_line(out, v, m);
+        }
+        let scale = [1e-8, 1.0, 40.0, 800.0][(rng.next_u64() % 4) as usize];
+        let length = 3 + (rng.next_u64() % 40) as usize;
+        let mut x: std::vec::Vec<f64> = (0..length).map(|_| m - scale * unit(&mut rng)).collect();
+        log_sum_exp_line(out, &x);
+        // Zero mass and a tied maximum among the same terms.
+        let at = (rng.next_u64() % length as u64) as usize;
+        x[at] = f64::NEG_INFINITY;
+        x[(at + 1) % length] = x[(at + 2) % length];
+        log_sum_exp_line(out, &x);
+    }
+}
+
+/// The refusal code and index, or the log total, radius and entries.
+fn log_normalize_line(out: &mut String, x: &[f64], outputs: usize) {
+    use crate::log_space::NormalizeError;
+    let mut entries = std::vec![0.0; outputs];
+    let words: std::vec::Vec<u64> = match crate::log_space::normalize_log_weights(x, &mut entries) {
+        Ok(result) => [0, result.log_sum().to_bits()]
+            .into_iter()
+            .chain([result.max_absolute_error().to_bits()])
+            .chain(entries.iter().map(|v| v.to_bits()))
+            .collect(),
+        Err(NormalizeError::LengthMismatch) => std::vec![1, 0],
+        Err(NormalizeError::ZeroMass) => std::vec![2, 0],
+        Err(NormalizeError::InvalidWeight(i)) => std::vec![3, i as u64],
+        Err(NormalizeError::TooManyFiniteTerms) => std::vec![4, 0],
+        Err(NormalizeError::Unrepresentable(i)) => std::vec![5, i as u64],
+    };
+    write!(out, "log_normalize {outputs:016x}").unwrap();
+    for v in x {
+        write!(out, " {:016x}", v.to_bits()).unwrap();
+    }
+    out.push_str(" :");
+    for w in words {
+        write!(out, " {w:016x}").unwrap();
+    }
+    out.push('\n');
+}
+
+/// Fixture slices, special values in every pairing and around other terms,
+/// shape mismatches, gaps at every scale, ties and zero mass. The refusal of
+/// more than `2^20 + 1` finite entries is proved and unit-tested only.
+fn log_normalize_corpus(out: &mut String) {
+    let fixture = include_str!("../../reference/fixtures/log_space.json");
+    for group in ["exact", "bounded"] {
+        for case in crate::test_exact::entries(fixture, &["log_sum_exp", group]) {
+            let x: std::vec::Vec<f64> = crate::test_exact::field(case, "x")
+                .split_whitespace()
+                .map(|bits| f64::from_bits(u64::from_str_radix(bits, 16).unwrap()))
+                .collect();
+            log_normalize_line(out, &x, x.len());
+        }
+    }
+    let special = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        1.0,
+        -1.0,
+        -745.2,
+        -800.0,
+        710.0,
+        f64::MAX,
+        -f64::MAX,
+        f64::from_bits(0x7fb0_0000_0000_0000),
+        f64::from_bits(0x7fb0_0000_0000_0001),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0042),
+    ];
+    log_normalize_line(out, &[], 0);
+    log_normalize_line(out, &[], 1);
+    for a in special {
+        for outputs in 0..3 {
+            log_normalize_line(out, &[a], outputs);
+        }
+        for b in special {
+            log_normalize_line(out, &[a, b], 2);
+            log_normalize_line(out, &[a, b], 1);
+            for c in [f64::NEG_INFINITY, -1.0, f64::MAX, -f64::MAX] {
+                log_normalize_line(out, &[a, b, c], 3);
+                log_normalize_line(out, &[c, a, b], 3);
+            }
+        }
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0024);
+    for _ in 0..1000 {
+        let (a, b) = (
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        );
+        log_normalize_line(out, &[a, b], 2);
+        let m = (unit(&mut rng) - 0.5) * 1500.0;
+        for scale in [0.0, 1e-300, 1e-10, 1.0, 40.0, 800.0] {
+            let v = m - scale * unit(&mut rng);
+            log_normalize_line(out, &[m, v], 2);
+            log_normalize_line(out, &[v, m], 2);
+        }
+        let scale = [1e-8, 1.0, 40.0, 800.0][(rng.next_u64() % 4) as usize];
+        let length = 3 + (rng.next_u64() % 40) as usize;
+        let mut x: std::vec::Vec<f64> = (0..length).map(|_| m - scale * unit(&mut rng)).collect();
+        log_normalize_line(out, &x, length);
+        let at = (rng.next_u64() % length as u64) as usize;
+        x[at] = f64::NEG_INFINITY;
+        x[(at + 1) % length] = x[(at + 2) % length];
+        log_normalize_line(out, &x, length);
     }
 }
 

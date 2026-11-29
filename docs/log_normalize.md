@@ -27,9 +27,10 @@ The only new numerical operations are the normalized-output subtractions and
 the returned error-radius construction. Their bounds are composed below and
 checked in exact rational arithmetic by `generators/log_space_bounds.py`.
 That generator also writes `normalize_constants.rs`, binding the runtime
-constants to these inequalities. This checks the arithmetic of the derivation;
-it does not constitute a machine-checked proof that Rust follows it. Independent
-interval fixtures check the implementation separately.
+constants to these inequalities. This checks the arithmetic of the derivation.
+[What is machine-checked](#machine-checked) is stated separately, about a
+transcription of the code. Independent interval fixtures check the
+implementation.
 
 ## Domain and failures
 
@@ -148,6 +149,34 @@ The radius bounds normalized log probabilities only. The returned log total
 retains its separate [log-sum bound](log_space.md#4-log_sum_exp-error-bound).
 Neither result asserts that a supplied model or observation is statistically
 appropriate, or that a callback represents a normalized emission measure.
+
+## Machine-checked
+
+`formal/ln/LogNormalize.v` transcribes the function, its two shortcuts included,
+over the transcription of the reduction in
+[log_space.md §11](log_space.md#11-machine-checked). Every theorem below is
+about that transcription.
+
+| Theorem | Statement |
+| --- | --- |
+| `normalize_length_mismatch` | different lengths are `LengthMismatch` |
+| `normalize_zero_mass` | empty input, or every entry `−∞`, is `ZeroMass` |
+| `normalize_invalid` | the first NaN or `+∞` is `InvalidWeight` at its index, when the finite entries before it are within the limit |
+| `normalize_too_many` | a finite entry after `2^20 + 1` finite ones is `TooManyFiniteTerms` |
+| `normalize_unrepresentable` | `Unrepresentable` is reported only at a finite entry whose normalized value is not finite |
+| `normalize_is_general`, `pair_matches_general`, `normalize_singleton` | both shortcuts return the general path's bits |
+| `normalize_bounded` | on every success: finite entries are finite and nonpositive, within `C·u·|p| + 2n·2^−1074` and within the returned radius, which is finite; `−∞` stays `−∞`; the log total is `log_sum_exp`'s bit for bit; a single finite entry gives `+0`, radius `+0` and its own bits as the total |
+| `pair_refusals_agree` | `log_sum_exp_and_normalize` refuses exactly the pairs this function refuses, with the same error |
+
+**Hypothesis.** `exp` is correctly rounded at the reductions that occur, as in
+[log_space.md §11](log_space.md#11-machine-checked). The `ln_1p` steps need none.
+
+**Not covered.** The output slice being unchanged on error follows from the
+code's order (every refusal precedes the first write), which the transcription
+does not model; the tests check it. Also not covered: the `simd` lane paths and
+the compiler and processor. The formal job compares the extracted function with
+the Rust code bit for bit on the internal cross-check corpus, which does not
+include more than `2^20 + 1` finite entries.
 
 ## Independent evidence
 
