@@ -25,53 +25,64 @@ impl<I: Iterator<Item = [f64; 2]>> WithSimd for Complex<I> {
         loop {
             let mut re = K::Array::default();
             let mut im = K::Array::default();
-            let mut count = 0;
-            for (re, im) in re.as_mut().iter_mut().zip(im.as_mut()) {
+            for count in 0..K::LANES {
                 let Some(pair) = self.pairs.next() else {
-                    break;
+                    if count != 0 {
+                        accumulate(k, re, im, count, &mut total, &mut first_nan);
+                    }
+                    // A partial packet is terminal, even for a non-fused iterator.
+                    return finish(total, first_nan);
                 };
-                *re = pair[0];
-                *im = pair[1];
-                count += 1;
+                re.as_mut()[count] = pair[0];
+                im.as_mut()[count] = pair[1];
             }
-            if count == 0 {
+            // Keep full-packet sizes constant; only the terminal path is partial.
+            accumulate(k, re, im, K::LANES, &mut total, &mut first_nan);
+        }
+    }
+}
+
+#[inline(always)]
+fn accumulate<K: Simd>(
+    k: K,
+    re: K::Array,
+    im: K::Array,
+    count: usize,
+    total: &mut Option<f64>,
+    first_nan: &mut Option<u64>,
+) {
+    let (rv, iv) = (k.load(re), k.load(im));
+    let terms = k.add(k.mul(rv, rv), k.mul(iv, iv));
+    // All non-NaN terms are nonnegative, including +infinity. Padding
+    // is zero and cannot create an exceptional lane.
+    if first_nan.is_none() && k.mask_bits(k.not_m(k.le(terms, k.splat(f64::INFINITY)))) != 0 {
+        for (&re, &im) in re.as_ref()[..count].iter().zip(&im.as_ref()[..count]) {
+            if re.is_nan() {
+                *first_nan = Some(re.to_bits());
                 break;
             }
-            let (rv, iv) = (k.load(re), k.load(im));
-            let terms = k.add(k.mul(rv, rv), k.mul(iv, iv));
-            // All non-NaN terms are nonnegative, including +infinity. Padding
-            // is zero and cannot create an exceptional lane.
-            if first_nan.is_none() && k.mask_bits(k.not_m(k.le(terms, k.splat(f64::INFINITY)))) != 0
-            {
-                for (&re, &im) in re.as_ref()[..count].iter().zip(&im.as_ref()[..count]) {
-                    if re.is_nan() {
-                        first_nan = Some(re.to_bits());
-                        break;
-                    }
-                    if im.is_nan() {
-                        first_nan = Some(im.to_bits());
-                        break;
-                    }
-                }
-            }
-            let terms = k.store(terms);
-            for &term in &terms.as_ref()[..count] {
-                total = Some(match total {
-                    None => term,
-                    Some(total) => total + term,
-                });
-            }
-            // Do not resume a non-fused iterator after its first None.
-            if count < K::LANES {
+            if im.is_nan() {
+                *first_nan = Some(im.to_bits());
                 break;
             }
         }
-        let total: f64 = total.unwrap_or(0.0);
-        if total.is_nan() {
-            f64::from_bits(first_nan.unwrap_or(CANONICAL_NAN))
-        } else {
-            total
-        }
+    }
+    let terms = k.store(terms);
+    for &term in &terms.as_ref()[..count] {
+        *total = Some(match *total {
+            None => term,
+            Some(total) => total + term,
+        });
+    }
+}
+
+#[inline]
+fn finish(total: Option<f64>, first_nan: Option<u64>) -> f64 {
+    let total = total.unwrap_or(0.0);
+    if total.is_nan() {
+        f64::from_bits(first_nan.unwrap_or(CANONICAL_NAN))
+    } else {
+        total
     }
 }
 

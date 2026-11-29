@@ -133,12 +133,8 @@ fn complex_energy_scalar(pairs: impl Iterator<Item = [f64; 2]>) -> f64 {
     let mut first_nan = None;
     let mut term = |[re, im]: [f64; 2]| {
         let value = re * re + im * im;
-        if first_nan.is_none() && value.is_nan() {
-            if re.is_nan() {
-                first_nan = Some(re.to_bits());
-            } else if im.is_nan() {
-                first_nan = Some(im.to_bits());
-            }
+        if value.is_nan() {
+            record_nan(&[re], &[im], &mut first_nan);
         }
         value
     };
@@ -150,5 +146,23 @@ fn complex_energy_scalar(pairs: impl Iterator<Item = [f64; 2]>) -> f64 {
         f64::from_bits(first_nan.unwrap_or(CANONICAL_NAN))
     } else {
         total
+    }
+}
+
+#[cfg(any(test, not(feature = "simd")))]
+#[cold]
+fn record_nan(re: &[f64], im: &[f64], first_nan: &mut Option<u64>) {
+    if first_nan.is_some() {
+        return;
+    }
+    for (&re, &im) in re.iter().zip(im) {
+        if re.is_nan() {
+            *first_nan = Some(re.to_bits());
+            return;
+        }
+        if im.is_nan() {
+            *first_nan = Some(im.to_bits());
+            return;
+        }
     }
 }

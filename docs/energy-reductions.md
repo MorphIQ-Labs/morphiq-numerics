@@ -47,6 +47,9 @@ left to right; packet width is not a reduction tree. The complex route
 stages at most one packet of original components so a signaling NaN's
 payload remains available without replaying the producer. Partial packets
 use zero padding only for term formation; padded terms are not accumulated.
+Full packets use a statically sized path. Encountering `None` processes any
+active partial packet and returns immediately, rather than rejoining the full
+packet loop or asking the producer for another item.
 The paired slice route uses one fused scalar loop, irrespective of features;
 the compiler may vectorize independent operations without reassociation.
 
@@ -70,6 +73,11 @@ does not take precedence over a later first input NaN.
 
 The complex iterator route retains the first NaN's bits during its sole
 traversal. Even a cloneable iterator need not reproduce its earlier values.
+Without `simd`, payload selection uses a cold helper called only for a NaN
+term. The SIMD path tests the packet's terms for NaNs and scans only its
+active original components when a first payload is still needed. Neither
+path replaces an already retained payload, skips subsequent input consumption,
+or replays the producer.
 Each field of `EnergyPair` has its own semantics: an infinite or NaN distance
 does not contaminate finite reference energy, or vice versa.
 

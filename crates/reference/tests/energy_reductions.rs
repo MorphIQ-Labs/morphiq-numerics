@@ -289,3 +289,34 @@ fn component_streams_need_no_layout_hint_length_hint_or_replay() {
     assert_eq!(complex_energy(stream).to_bits(), nan.to_bits());
     assert_eq!(calls, 10);
 }
+
+#[test]
+fn every_stream_prefix_stops_once_even_after_a_nan() {
+    let nan = f64::from_bits(0xfff0_0000_0000_0042);
+    for n in 0..=17_u32 {
+        for nan_at in 0..=n {
+            let calls = Cell::new(0);
+            let stream = std::iter::from_fn(|| {
+                let at = calls.get();
+                calls.set(at + 1);
+                assert!(at <= n, "resumed after None");
+                if at == n {
+                    None
+                } else if at == nan_at {
+                    Some([nan, 4.0])
+                } else {
+                    Some([3.0, 4.0])
+                }
+            });
+            let actual = complex_energy(stream);
+            // Each finite pair has exact energy 25; these sums are exact integers.
+            let expected = if nan_at < n { nan } else { 25.0 * f64::from(n) };
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "n={n}, nan_at={nan_at}"
+            );
+            assert_eq!(calls.get(), n + 1);
+        }
+    }
+}
