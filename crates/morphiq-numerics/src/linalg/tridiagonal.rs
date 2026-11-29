@@ -82,6 +82,66 @@ fn all_finite(values: &[f64]) -> bool {
     values.iter().fold(true, |finite, x| finite & x.is_finite())
 }
 
+// `f64::next_down` on every value admission can produce, as branch-free bit
+// selection: the predecessor of a positive value decrements its bits, of a
+// negative value increments them, and of either zero is the least negative
+// subnormal. Only -inf differs: it becomes a NaN, not -inf. Both are refusals
+// (`row > 0` fails), and -inf arises only on a row already nonpositive.
+#[inline(always)]
+fn step_down(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let magnitude = bits & !(1 << 63);
+    let next = if magnitude == 0 {
+        (1 << 63) | 1
+    } else if bits == magnitude {
+        bits - 1
+    } else {
+        bits + 1
+    };
+    f64::from_bits(next)
+}
+
+// Lower bound on one row's exact margin `|d| - |a| - |b|`. Exact zero
+// terms are skipped, so even a one-row subnormal diagonal has its exact
+// positive margin, without an unnecessary outward step. Otherwise each
+// predecessor encloses the exact difference, including underflow. Finite
+// inputs keep the first difference finite; a nonpositive intermediate
+// stays nonpositive (or becomes NaN after -inf, see `step_down`) through
+// the later step, so testing only `row > 0` on the final bound refuses
+// exactly the rows a test after each step would.
+#[inline(always)]
+fn row_bound(d: f64, a: f64, b: f64) -> f64 {
+    let row = d.abs();
+    let row = if a == 0.0 {
+        row
+    } else {
+        step_down(row - a.abs())
+    };
+    if b == 0.0 {
+        row
+    } else {
+        step_down(row - b.abs())
+    }
+}
+
+// The documented recurrence's row steps (docs/tridiagonal.md, Fixed-order
+// recurrence). The separate factor/solve and the combined single-pass route
+// call these same helpers, so the operation sequence is defined once.
+#[inline(always)]
+fn normalized_step(upper: f64, previous_pivot: f64) -> f64 {
+    upper / previous_pivot
+}
+
+#[inline(always)]
+fn pivot_step(diagonal: f64, lower: f64, normalized: f64) -> f64 {
+    diagonal - lower * normalized
+}
+
+#[inline(always)]
+fn forward_step(rhs: f64, lower: f64, previous: f64, pivot: f64) -> f64 {
+    (rhs - lower * previous) / pivot
+}
+
 fn point(x: f64) -> Result<FiniteInterval, Error> {
     FiniteInterval::point(x).map_err(|_| Error::NonFinite)
 }
@@ -107,36 +167,55 @@ impl<'a> DominantTridiagonal<'a> {
         if !all_finite(lower) || !all_finite(diagonal) || !all_finite(upper) {
             return Err(Error::NonFinite);
         }
-        let mut margin = f64::MAX;
-        for (i, d) in diagonal.iter().enumerate() {
-            let mut row = d.abs();
-            // Skip exact zero terms so even a one-row subnormal diagonal has
-            // its exact positive margin, without an unnecessary outward step.
-            for a in [lower.get(i.wrapping_sub(1)), upper.get(i)]
-                .into_iter()
-                .flatten()
-            {
-                if *a != 0.0 {
-                    // Only a lower bound is needed. A nonnegative row and
-                    // finite |a| make the subtraction finite. Its predecessor
-                    // encloses the exact difference, including underflow.
-                    row = (row - a.abs()).next_down();
-                    if row <= 0.0 {
-                        return Err(Error::NotDominant(i));
-                    }
+        // Every row bound is computed without an early exit, so the interior
+        // loop has no data-dependent branch; the first failing row is found
+        // again only on the cold refusal path. The bounds, margin and refused
+        // row are those of a sequential scan (docs/tridiagonal.md).
+        // Positive binary64 values order as their bit patterns, so the margin
+        // of an all-positive scan is the minimum bit pattern. A refused scan's
+        // margin is never used.
+        let mut margin = f64::MAX.to_bits();
+        let mut dominant = true;
+        Self::for_each_row_bound(lower, diagonal, upper, |row| {
+            dominant &= row > 0.0;
+            margin = margin.min(row.to_bits());
+        });
+        if !dominant {
+            let mut i = 0;
+            let mut first = None;
+            Self::for_each_row_bound(lower, diagonal, upper, |row| {
+                if first.is_none() && (row <= 0.0 || row.is_nan()) {
+                    first = Some(i);
                 }
-            }
-            if row <= 0.0 {
-                return Err(Error::NotDominant(i));
-            }
-            margin = margin.min(row);
+                i += 1;
+            });
+            return Err(Error::NotDominant(first.unwrap_or(0)));
         }
+        let margin = f64::from_bits(margin);
         Ok(Self {
             lower,
             diagonal,
             upper,
             margin: if n == 0 { 0.0 } else { margin },
         })
+    }
+
+    // Visit the row bounds in row order; shapes were checked by the caller.
+    #[inline(always)]
+    fn for_each_row_bound(lower: &[f64], diagonal: &[f64], upper: &[f64], mut f: impl FnMut(f64)) {
+        let n = diagonal.len();
+        if n == 0 {
+            return;
+        }
+        if n == 1 {
+            f(row_bound(diagonal[0], 0.0, 0.0));
+            return;
+        }
+        f(row_bound(diagonal[0], 0.0, upper[0]));
+        for ((&d, &a), &b) in diagonal[1..n - 1].iter().zip(lower).zip(&upper[1..]) {
+            f(row_bound(d, a, b));
+        }
+        f(row_bound(diagonal[n - 1], lower[n - 2], 0.0));
     }
 
     /// Matrix order.
@@ -200,6 +279,74 @@ impl<'a> DominantTridiagonal<'a> {
             margin: self.margin,
         })
     }
+
+    /// Admit, factor and solve one RHS in one pass over the rows.
+    ///
+    /// The result is that of [`Self::new`], [`Self::factor_into`] and
+    /// [`ThomasFactors::solve_into`] in sequence: the same factors, margin
+    /// and solution bits on success, and the same [`Error`] otherwise. The
+    /// pass computes each row's dominance bound, pivot, normalized upper and
+    /// forward value together, then back-substitutes; the factors remain
+    /// available for further solves. Finiteness is not scanned separately:
+    /// every entry reaches a checked step of the pass, and any refusal reruns
+    /// the separate sequence to determine its error (`docs/tridiagonal.md`).
+    /// Work is O(n), allocation-free.
+    ///
+    /// ```
+    /// use morphiq_numerics::linalg::tridiagonal::DominantTridiagonal;
+    /// let (mut pivots, mut upper, mut x) = ([0.0; 2], [0.0], [0.0; 2]);
+    /// let factors = DominantTridiagonal::factor_solve_into(
+    ///     &[1.0], &[2.0, 2.0], &[1.0], &mut pivots, &mut upper, &[3.0, 3.0], &mut x,
+    /// )
+    /// .unwrap();
+    /// assert_eq!(x, [1.0, 1.0]);
+    /// factors.solve_into(&[0.0, 3.0], &mut x).unwrap();
+    /// assert_eq!(x, [-1.0, 2.0]);
+    /// ```
+    ///
+    /// # Errors
+    /// Exactly the error of that sequence, in its order of shape, finiteness,
+    /// dominance and range checks. On any error the factor storage and `out`
+    /// may be partially written; discard them. No factors escape.
+    pub fn factor_solve_into<'w>(
+        lower: &'a [f64],
+        diagonal: &'a [f64],
+        upper: &'a [f64],
+        pivots: &'w mut [f64],
+        normalized_upper: &'w mut [f64],
+        rhs: &[f64],
+        out: &mut [f64],
+    ) -> Result<ThomasFactors<'a, 'w>, Error> {
+        let n = diagonal.len();
+        let off = n.saturating_sub(1);
+        let matrix = Coefficients {
+            lower,
+            diagonal,
+            upper,
+        };
+        let admissible = lower.len() == off
+            && upper.len() == off
+            && pivots.len() == n
+            && normalized_upper.len() == off
+            && rhs.len() == n
+            && out.len() == n;
+        if admissible && let Some(margin) = matrix.factor_solve(pivots, normalized_upper, rhs, out)
+        {
+            return Ok(ThomasFactors {
+                factors: Factors {
+                    matrix,
+                    pivots,
+                    normalized_upper,
+                },
+                margin,
+            });
+        }
+        // Cold path: the separate sequence defines every refusal, including
+        // its order among shape, finiteness, dominance and range errors.
+        let factors = Self::new(lower, diagonal, upper)?.factor_into(pivots, normalized_upper)?;
+        factors.solve_into(rhs, out)?;
+        Ok(factors)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -212,6 +359,94 @@ struct Coefficients<'a> {
 impl<'a> Coefficients<'a> {
     fn len(self) -> usize {
         self.diagonal.len()
+    }
+
+    // `DominantTridiagonal::factor_solve_into`'s single pass, after its shape
+    // checks. Every nonfinite input makes a checked value nonfinite: d[0] is
+    // tested directly; a later diagonal, lower or upper entry enters that
+    // row's pivot or normalized upper (an infinite lower times a zero
+    // normalized upper is NaN), and each RHS entry enters its forward value
+    // through a finite nonzero pivot. Row i computes, in the separate routes' order,
+    // the normalized upper of row i-1, the pivot and the forward value, and
+    // independently the row's dominance bound, which a latency-bound
+    // recurrence can overlap. Returns the margin, or None on any refusal or
+    // nonfinite step; the caller then reruns the separate sequence.
+    fn factor_solve(
+        self,
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        rhs: &[f64],
+        out: &mut [f64],
+    ) -> Option<f64> {
+        let Some(&first) = self.diagonal.first() else {
+            return Some(0.0);
+        };
+        let mut dominant = true;
+        let mut margin = f64::MAX.to_bits();
+        let mut visit = |bound: f64| {
+            dominant &= bound > 0.0;
+            margin = margin.min(bound.to_bits());
+        };
+        visit(row_bound(
+            first,
+            0.0,
+            self.upper.first().copied().unwrap_or(0.0),
+        ));
+        if !first.is_finite() || first == 0.0 {
+            return None;
+        }
+        pivots[0] = first;
+        let mut previous = rhs[0] / first;
+        if !previous.is_finite() {
+            return None;
+        }
+        out[0] = previous;
+        let mut previous_pivot = first;
+        // Rows 1..n with equal-length slices, so indexing needs no checks.
+        let rows = self.lower.len();
+        let (d, l, u, r) = (
+            &self.diagonal[1..=rows],
+            &self.lower[..rows],
+            &self.upper[..rows],
+            &rhs[1..=rows],
+        );
+        let (pivot_out, upper_out, value_out) = (
+            &mut pivots[1..=rows],
+            &mut normalized_upper[..rows],
+            &mut out[1..=rows],
+        );
+        for i in 0..rows {
+            let normalized = normalized_step(u[i], previous_pivot);
+            if !normalized.is_finite() {
+                return None;
+            }
+            upper_out[i] = normalized;
+            let pivot = pivot_step(d[i], l[i], normalized);
+            if !pivot.is_finite() || pivot == 0.0 {
+                return None;
+            }
+            pivot_out[i] = pivot;
+            let y = forward_step(r[i], l[i], previous, pivot);
+            if !y.is_finite() {
+                return None;
+            }
+            value_out[i] = y;
+            // The next row's upper coefficient, or a skipped zero for the last.
+            let next = if i + 1 < rows { u[i + 1] } else { 0.0 };
+            visit(row_bound(d[i], l[i], next));
+            previous_pivot = pivot;
+            previous = y;
+        }
+        if !dominant {
+            return None;
+        }
+        let factors = Factors {
+            matrix: self,
+            pivots,
+            normalized_upper,
+        };
+        factors.backward(out.iter_mut()).ok()?;
+        Some(f64::from_bits(margin))
     }
 
     fn factor_into<'w>(
@@ -242,11 +477,11 @@ impl<'a> Coefficients<'a> {
                 .zip(normalized_upper.iter_mut())
                 .zip(remaining);
             for (i, ((((&diagonal, &lower), &upper), upper_out), pivot_out)) in rows.enumerate() {
-                *upper_out = upper / previous;
+                *upper_out = normalized_step(upper, previous);
                 if !upper_out.is_finite() {
                     return Err(Error::Range);
                 }
-                let pivot = diagonal - lower * *upper_out;
+                let pivot = pivot_step(diagonal, lower, *upper_out);
                 if !pivot.is_finite() {
                     return Err(Error::Range);
                 }
@@ -454,13 +689,7 @@ impl UnpivotedThomasFactors<'_, '_> {
     /// This is not a condition estimate, exact-pivot bound or singularity test.
     #[must_use]
     pub fn min_abs_pivot(&self) -> Option<f64> {
-        // Private factors contain finite nonzero pivots, so absolute values
-        // are positive and need neither NaN handling nor signed-zero selection.
-        self.factors
-            .pivots
-            .iter()
-            .map(|p| p.abs())
-            .reduce(|a, b| if a < b { a } else { b })
+        self.factors.min_abs_pivot()
     }
 
     /// Shared O(n), allocation-free fixed-order solve; finite output on success.
@@ -542,6 +771,15 @@ struct Factors<'a, 'w> {
 }
 
 impl Factors<'_, '_> {
+    fn min_abs_pivot(&self) -> Option<f64> {
+        // Private factors contain finite nonzero pivots, so absolute values
+        // are positive and need neither NaN handling nor signed-zero selection.
+        self.pivots
+            .iter()
+            .map(|p| p.abs())
+            .reduce(|a, b| if a < b { a } else { b })
+    }
+
     pub fn solve_into(&self, rhs: &[f64], out: &mut [f64]) -> Result<(), Error> {
         let n = self.matrix.len();
         if rhs.len() != n || out.len() != n {
@@ -572,7 +810,7 @@ impl Factors<'_, '_> {
         }
         let mut previous = *first;
         for (((&rhs, &pivot), value), &lower) in rows.zip(self.matrix.lower) {
-            *value = (rhs - lower * previous) / pivot;
+            *value = forward_step(rhs, lower, previous, pivot);
             if !value.is_finite() {
                 return Err(Error::Range);
             }
@@ -788,6 +1026,27 @@ pub struct ThomasFactors<'a, 'w> {
 }
 
 impl ThomasFactors<'_, '_> {
+    /// Smallest absolute computed pivot, or None for an empty matrix.
+    /// O(n), allocation-free, with no rounding beyond exact absolute value.
+    /// Comparing it to a caller's positive floor is equivalent to comparing
+    /// every computed pivot. In exact arithmetic every pivot of an admitted
+    /// matrix has magnitude at least [`DominantTridiagonal::dominance_margin`]
+    /// (`docs/tridiagonal.md`); no such bound is proved for this computed
+    /// statistic. It is not a condition estimate or singularity test.
+    ///
+    /// ```
+    /// use morphiq_numerics::linalg::tridiagonal::DominantTridiagonal;
+    /// let matrix = DominantTridiagonal::new(&[1.0], &[2.0, 2.0], &[1.0]).unwrap();
+    /// let mut pivots = [0.0; 2];
+    /// let mut upper = [0.0];
+    /// let factors = matrix.factor_into(&mut pivots, &mut upper).unwrap();
+    /// assert_eq!(factors.min_abs_pivot(), Some(1.5));
+    /// ```
+    #[must_use]
+    pub fn min_abs_pivot(&self) -> Option<f64> {
+        self.factors.min_abs_pivot()
+    }
+
     /// Solve a new RHS in O(n) work without allocation or refactorization.
     ///
     /// Each multiplication, subtraction and division is separately rounded.
