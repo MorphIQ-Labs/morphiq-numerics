@@ -472,11 +472,26 @@ fn sum_contiguous_rows(rows: RowBatch<'_>, out: &mut [f64]) {
             row_slice(row + 3),
         );
         let (mut sa, mut sb, mut sc, mut sd) = (a[0], b[0], c[0], d[0]);
-        for (((&a, &b), &c), &d) in a[1..].iter().zip(&b[1..]).zip(&c[1..]).zip(&d[1..]) {
+        let (ap, at) = a[1..].as_chunks::<2>();
+        let (bp, bt) = b[1..].as_chunks::<2>();
+        let (cp, ct) = c[1..].as_chunks::<2>();
+        let (dp, dt) = d[1..].as_chunks::<2>();
+        // Consecutive loads can pair; each row still has one ordered accumulator.
+        for (((a, b), c), d) in ap.iter().zip(bp).zip(cp).zip(dp) {
+            sa += a[0];
+            sb += b[0];
+            sc += c[0];
+            sd += d[0];
+            sa += a[1];
+            sb += b[1];
+            sc += c[1];
+            sd += d[1];
+        }
+        if let Some(&a) = at.first() {
             sa += a;
-            sb += b;
-            sc += c;
-            sd += d;
+            sb += bt[0];
+            sc += ct[0];
+            sd += dt[0];
         }
         output[0] = super::defined(sa, a, &[]);
         output[1] = super::defined(sb, b, &[]);

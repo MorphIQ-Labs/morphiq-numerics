@@ -58,7 +58,8 @@ Qed.
 
 (** A full packet stays within the admitted row interval. Instantiate [width]
     with LANES for the remainder, 2*LANES for interleaved sum packets,
-    or four for the contiguous-row scalar groups. *)
+    or four for the contiguous-row groups. The same argument covers column
+    pairs with start one and width two after first-term initialization. *)
 Theorem packet_end_bound rows start width :
   (start <= rows)%nat -> (0 < width)%nat ->
   (start + (rows - start) / width * width <= rows)%nat.
@@ -78,6 +79,26 @@ Proof.
   assert (Next : (Nat.succ packet <= (rows - start) / width)%nat) by exact P.
   pose proof (Nat.mul_le_mono_r (Nat.succ packet) ((rows - start) / width) width Next) as M.
   nia.
+Qed.
+
+Fixpoint paired_fold {A B : Type} (step : B -> A -> B) (initial : B)
+    (xs : list A) : B :=
+  match xs with
+  | [] => initial
+  | [x] => step initial x
+  | x :: y :: rest => paired_fold step (step (step initial x) y) rest
+  end.
+
+(** Grouping consecutive steps changes neither their order nor their state.
+    No associativity assumption is made, including for binary64 addition. *)
+Lemma paired_fold_ordered {A B : Type} (step : B -> A -> B) :
+  forall xs initial, paired_fold step initial xs = fold_left step xs initial.
+Proof.
+  fix IH 1.
+  intros [|x [|y rest]] initial; simpl.
+  - reflexivity.
+  - reflexivity.
+  - apply IH.
 Qed.
 
 Definition row (v : view) (r : nat) : list f64 :=

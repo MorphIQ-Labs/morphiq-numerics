@@ -102,7 +102,7 @@ fn every_layout_preserves_scalar_bits_and_row_isolation() {
     ];
     let mut words = Words::new(0x0378_ba7c_0000_0001);
     for rows in [0, 1, 2, 3, 4, 7, 8, 9, 32] {
-        for columns in [0, 1, 2, 7, 8, 9, 17, 65] {
+        for columns in [0, 1, 2, 3, 7, 8, 9, 17, 31, 32, 33, 65] {
             let real: Vec<Vec<f64>> = (0..rows)
                 .map(|r| {
                     (0..columns)
