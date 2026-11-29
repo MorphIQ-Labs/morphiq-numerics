@@ -8,7 +8,7 @@ From Coq Require Import ZArith List Extraction ExtrOcamlBasic.
 From Flocq Require Import IEEE754.Binary IEEE754.Bits.
 From Binary64 Require Import IEEE64 IEEE64Add IEEE64Mul IEEE64Div IEEE64Sqrt SqrtAlgorithm.
 Require DwExp.
-From Binary64 Require Reduce.
+From Binary64 Require Reduce Energy.
 
 Definition of_bits (z : Z) : f64 := b64_of_bits z.
 Definition pair_bits (p : f64 * f64) : Z * Z := (bits_of_b64 (fst p), bits_of_b64 (snd p)).
@@ -42,7 +42,12 @@ Definition x_dot2 x y := bits_of_b64 (Reduce.dot2_64 (of_list x) (of_list y)).
 Definition x_sum_squares x := bits_of_b64 (Reduce.sum_squares64 (of_list x)).
 Definition x_sum_squares2 x := bits_of_b64 (Reduce.sum_squares2_64 (of_list x)).
 Definition x_max_abs x := bits_of_b64 (Reduce.max_abs64 (of_list x)).
+Definition x_distance_energy x y :=
+  pair_bits (Energy.distance_energy64 (combine (of_list x) (of_list y))).
+Definition x_complex_energy x y :=
+  bits_of_b64 (Energy.complex64 (combine (of_list x) (of_list y))).
 
 Extraction "crosscheck.ml" x_sum x_sum2 x_dot x_dot2 x_sum_squares x_sum_squares2 x_max_abs
+  x_distance_energy x_complex_energy
   x_two_sum x_fast_two_sum x_two_prod x_add_f64 x_add x_sub
   x_mul_f64 x_mul x_div_f64 x_div x_sqrt x_exp_split.

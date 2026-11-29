@@ -20,6 +20,9 @@
 
 use crate::eft::{two_prod_kernel as two_prod, two_sum_kernel as two_sum};
 
+mod energy;
+pub use energy::{EnergyPair, ReductionError, complex_energy, distance_energy};
+
 mod moments;
 pub use moments::{MomentEstimate, Moments2, MomentsError};
 

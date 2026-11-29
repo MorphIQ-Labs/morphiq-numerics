@@ -152,6 +152,24 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
     emit("sum_squares", &[&x], reduce::sum_squares(&x));
     emit("sum_squares2", &[&x], reduce::sum_squares2(&x));
     emit("max_abs", &[&x], reduce::max_abs(&x));
+    emit(
+        "complex_energy",
+        &[&x, &y],
+        reduce::complex_energy(x.iter().zip(&y).map(|(&x, &y)| [x, y])),
+    );
+    let energy = reduce::distance_energy(&x, &y).expect("equal lengths");
+    let inputs: String = x
+        .iter()
+        .chain(&y)
+        .map(|&v| format!(" {}", hex(v)))
+        .collect();
+    writeln!(
+        out,
+        "distance_energy{inputs} : {} {}",
+        hex(energy.squared_distance),
+        hex(energy.reference_energy),
+    )
+    .expect("write");
 }
 
 fn main() {

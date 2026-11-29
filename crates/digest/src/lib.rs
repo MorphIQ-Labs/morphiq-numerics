@@ -1168,8 +1168,54 @@ pub fn corpus_digest() -> [u8; 32] {
     trig_slice_section(&mut r);
     reduce_non_finite_section(&mut r);
     eft_non_finite_section(&mut r);
+    energy_section(&mut r);
 
     r.0.finalize().into()
+}
+
+// A local stream leaves every earlier digest section and seed unchanged.
+fn energy_section(r: &mut Recorder) {
+    use morphiq_numerics::reduce::{complex_energy, distance_energy};
+
+    r.label("ordered_energies");
+    let mut words = Words::new(0x0378_e0e0_d165_0001);
+    let mut x = [0.0; 65];
+    let mut y = [0.0; 65];
+    for len in 0..=65 {
+        for (a, b) in x.iter_mut().zip(&mut y).take(len) {
+            *a = normal_in(&mut words, -550, 520);
+            *b = normal_in(&mut words, -550, 520);
+        }
+        let (x, y) = (&x[..len], &y[..len]);
+        let pair = distance_energy(x, y).expect("equal lengths");
+        r.f64(pair.squared_distance);
+        r.f64(pair.reference_energy);
+        r.f64(complex_energy(x.iter().zip(y).map(|(&x, &y)| [x, y])));
+    }
+    let values = [
+        0,
+        1 << 63,
+        1,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for a in values {
+        for b in values {
+            for c in values {
+                let x = [a, b, c];
+                let y = [c, a, b];
+                let pair = distance_energy(&x, &y).expect("equal lengths");
+                r.f64(pair.squared_distance);
+                r.f64(pair.reference_energy);
+                r.f64(complex_energy(x.into_iter().zip(y).map(|(x, y)| [x, y])));
+            }
+        }
+    }
 }
 
 // Literal encodings only, appended so every earlier section is unchanged.

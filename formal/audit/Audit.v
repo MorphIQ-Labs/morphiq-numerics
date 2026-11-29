@@ -143,3 +143,13 @@ Print Assumptions Reduce.sum2_nan.
 Print Assumptions Reduce.dot_nan.
 Print Assumptions Reduce.dot2_nan.
 Print Assumptions Reduce.defined_created.
+
+From Binary64 Require Energy.
+Print Assumptions Energy.distance_bound.
+Print Assumptions Energy.reference_energy_bound.
+Print Assumptions Energy.complex_bound.
+Print Assumptions Energy.distance_nan.
+Print Assumptions Energy.complex_nan.
+Print Assumptions Energy.energy_created.
+Print Assumptions Energy.reference_energy_identity.
+Print Assumptions Energy.empty_energies.

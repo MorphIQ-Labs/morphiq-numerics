@@ -43,7 +43,8 @@ let halves l =
   if n mod 2 <> 0 then failwith "a dot product takes two slices of one length";
   (List.filteri (fun i _ -> i < n / 2) l, List.filteri (fun i _ -> i >= n / 2) l)
 
-let reductions = ["sum"; "sum2"; "dot"; "dot2"; "sum_squares"; "sum_squares2"; "max_abs"]
+let reductions = ["sum"; "sum2"; "dot"; "dot2"; "sum_squares"; "sum_squares2"; "max_abs";
+                  "distance_energy"; "complex_energy"]
 
 let reduce op z =
   match op with
@@ -53,12 +54,14 @@ let reduce op z =
   | "dot2" -> let (x, y) = halves z in x_dot2 x y
   | "sum_squares" -> x_sum_squares z
   | "sum_squares2" -> x_sum_squares2 z
+  | "complex_energy" -> let (x, y) = halves z in x_complex_energy x y
   | _ -> x_max_abs z
 
 let compute op ins =
   let z = List.map z_of_u64 ins in
   let pair (h, l) = [u64_of_z h; u64_of_z l] in
   match op, z with
+  | "distance_energy", _ -> let (x, y) = halves z in pair (x_distance_energy x y)
   | _ when List.mem op reductions -> [u64_of_z (reduce op z)]
   | "two_sum", [a; b] -> pair (x_two_sum a b)
   | "fast_two_sum", [a; b] -> pair (x_fast_two_sum a b)
