@@ -35,6 +35,7 @@ fn tridiagonal_exact_solutions_and_residuals_are_inside_the_reported_bounds() {
         let mut pivots = vec![0.0; n];
         let mut normalized_upper = vec![0.0; n.saturating_sub(1)];
         let f = a.factor_into(&mut pivots, &mut normalized_upper).unwrap();
+        let minimum = f.min_abs_pivot();
         let mut out = vec![0.0; n];
         f.solve_into(&rhs, &mut out).unwrap();
         // Check both the solver result and an unrelated candidate. The
@@ -86,6 +87,8 @@ fn tridiagonal_exact_solutions_and_residuals_are_inside_the_reported_bounds() {
                 );
             }
         }
+        // The minimum must be the smallest stored computed pivot magnitude.
+        assert_eq!(minimum, pivots.iter().map(|p| p.abs()).reduce(f64::min));
     }
 }
 
