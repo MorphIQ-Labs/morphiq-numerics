@@ -19,7 +19,22 @@ Absent neighbours contribute zero. Starting with `abs(d[i])`, subtract each
 nonzero neighbour magnitude and take `next_down` after each subtraction. This
 establishes a lower bound on the exact row margin using only its needed lower
 endpoint. Reject a nonpositive intermediate bound; otherwise m is the minimum
-row bound. Exact zero neighbours are skipped. Near the boundary, a strictly dominant matrix can be refused if
+row bound. Exact zero neighbours are skipped.
+
+The implementation computes every row's bound without an early exit and
+refuses the first row whose final bound is not positive, found by a second scan
+only on refusal. This is the sequential rule: a nonpositive intermediate bound
+stays nonpositive, since subtracting a magnitude and stepping down cannot make
+it positive. The one exception to finiteness, a step below −`f64::MAX`, gives
+a NaN rather than −∞, and a NaN bound is also refused. The predecessor is a
+branch-free bit selection equal to `f64::next_down` on every finite value
+(decrement a positive pattern, increment a negative one, and map either zero to
+the least negative subnormal), tested on edge values and 10,000 random
+patterns. The margin is the minimum bound, taken over bit patterns, which order
+like the values when every bound is positive. The admitted matrices, refused
+rows and margins are those of the sequential scan.
+
+Near the boundary, a strictly dominant matrix can be refused if
 its positive margin cannot be enclosed above zero. Signs need not be positive
 or form an M-matrix. An empty matrix is admitted with margin zero. A one-row
 matrix admits every finite nonzero diagonal, including the least subnormal.
@@ -37,6 +52,18 @@ it cannot be passed an unrelated matrix. Mutable output cannot overlap the RHS,
 matrix or factors. New coefficients require admission and factorization again.
 No pointer identity or matrix hash substitutes for equality. There is no hidden
 cache, allocation, one-shot duplicate algorithm or automatic pivoted fallback.
+
+`ThomasFactors::min_abs_pivot()` returns the smallest absolute computed pivot,
+or `None` for n=0. It is the same private O(n), allocation-free scan as the
+unpivoted factors' method (below), so the two agree bit for bit on a common
+matrix. Comparing it to a caller's positive floor is equivalent to comparing
+every computed pivot; the API imposes no floor. In exact arithmetic every pivot
+of an admitted matrix has magnitude at least the dominance margin: `|p[0]| =
+|d[0]|`, and if `|p[i−1]| > |u[i−1]|` then `|c[i−1]| < 1`, so
+`|p[i]| ≥ |d[i]| − |l[i−1]| ≥ |u[i]| + m`, where m is the exact minimum row
+margin, at least `dominance_margin()`. This is a paper argument about exact
+pivots only. No bound relates the computed minimum to `dominance_margin()`, and
+neither value is a condition estimate or a singularity test.
 
 ## Positive-diagonal, opposite-sign-link domain
 
@@ -129,6 +156,57 @@ Flushing subnormals or changing the rounding mode is outside the contract.
 solve arithmetic failures can leave partially written buffers; discard those
 contents. No factors escape a failed factorization. No operation changes matrix
 or RHS entries. Empty operations succeed without indexing a buffer.
+
+## Single-pass admission, factorization and solve
+
+`DominantTridiagonal::factor_solve_into(lower, diagonal, upper, pivots,
+normalized_upper, rhs, out)` returns what `new`, `factor_into` and `solve_into`
+return in sequence: the same factors, dominance margin, solution bits and
+certificate, or the same error. It is for a matrix that changes on every solve.
+Separately, those three operations pass over the rows at least four times (finite scans,
+dominance bounds, factorization, forward substitution) before back
+substitution. The combined route checks shapes, then, for each row, evaluates
+the previous row's normalized upper coefficient, the pivot and the forward value,
+using the same row-step helpers as the separate routes and so the same
+separately rounded operations, together with that row's dominance bound. The
+recurrence is latency-bound; the independent bound arithmetic overlaps it.
+Back substitution follows. The returned factors keep the margin and accept
+further `solve_into`, `solve_many_into` or `certify` calls.
+
+There is no separate finiteness scan. Every entry reaches a checked step:
+`d[0]` is tested directly; a later diagonal, lower or upper entry enters its
+row's pivot, directly or through the normalized upper, and a nonfinite
+normalized upper makes the pivot nonfinite (an infinite or NaN product, including
+an infinite lower coefficient times a zero normalized upper, is never cancelled
+to a finite value); and each RHS entry enters its forward value. A zero pivot
+makes its forward value nonfinite. A nonfinite forward value stays nonfinite
+through back substitution, which checks every value it computes (zero times an
+infinite value is NaN), and row 0's forward value is tested directly. After row 0
+the forward pass therefore checks only the pivots, and it accumulates those
+checks without a branch: `x · 0` is a signed zero for finite `x` and NaN
+otherwise, so the running sum stays a zero exactly when every pivot is finite.
+The forward pass runs to the last row; back substitution follows only if the
+sum is zero and every bound is positive. Any nonfinite step, zero pivot or nonpositive bound reruns the
+separate sequence, which then supplies the error in its own order (shape,
+finiteness, dominance, factorization, then solve). The cost of a
+refusal is therefore at most one extra pass. On any error all three buffers may be
+partially written and must be discarded; no factors escape.
+
+Tests compare every buffer, solution and certificate bit with the separate
+route on 192 generated systems of orders 0–47 at subnormal, unit and 2¹⁰⁰⁰
+scales, plus exact zero links and signed zeros. Error tests place NaN and ±∞ in
+every coefficient and RHS row, including an infinite lower coefficient behind a
+zero link, and cover each shape mismatch, refused rows behind an overflowing
+row, precedence of dominance over a short RHS, and factor and solve range
+failures. The determinism digest records the combined route beside the
+separate one. The tridiagonal mutation gate requires these tests to catch:
+- a skipped dominance check;
+- ignored or unaccumulated pivot checks;
+- an unchecked first diagonal;
+- a skipped back substitution;
+- a maximum taken in place of the margin's minimum;
+- an admission that accepts refused rows or reports the last refused row;
+- a predecessor stepping the wrong way.
 
 ## Obstacle solves
 
@@ -360,6 +438,32 @@ single-cell output alone is not qualification. On `sign-intersection`, its
 existing `--one` mode uses the same coefficients with dominant admission;
 certificate comparisons must distinguish residual-only work from the dominant
 solution-error bound. Packing and consumer cache costs remain separately owned.
+
+`bench-tridiagonal --splines` times dominant systems whose matrix changes on
+every call: the interior system of a natural cubic spline in the textbook
+second-derivative form, with diagonal `2*(x[i+1]−x[i−1])`, off-diagonal
+spacings and slope-difference right-hand sides on synthetic dyadic knots.
+Kinds `spline-uniform`, `spline-irregular` (integer gaps 1–8 from a fixed
+generator) and `spline-graded` (spacings 1 and 2⁻²⁰) are exactly constructed
+and strictly dominant. Method `fresh` times admission, factorization and
+`rhs_count` single solves per call; `fresh_batched` times admission,
+factorization and one `solve_many_into` over `rhs_count` columns. Method
+`combined` times `factor_solve_into` followed by `rhs_count − 1` further
+solves. These pair with `legacy`, the fused factor-and-forward recurrence, and
+with `reused`, `admit` and `copy_control` for the same orders and RHS counts;
+`combined` also pairs with `fresh`. Before timing, every kind's `qualify` step
+checks that `combined` matches the separate route bit for bit.
+In the single-process `--splines` sweep, buffer placement left by earlier
+kinds changed some cells by up to about 3× against fresh-process runs of the
+same cell. Decision measurements therefore use
+`scripts/bench_tridiagonal_splines.py BINARY [CPU]`, which runs each
+calibration, warm-up and retained ABBA sample as a fresh `--one` process
+(pinned with `taskset` when a CPU is given), using the same pairs and the
+`summarize_tridiagonal_bench.py` format. Bit equality
+with `legacy` is checked before timing, including `--one` runs of these kinds.
+Building the system from knots and evaluating the spline are consumer work,
+excluded from every timed interval, so these cells do not qualify a consumer
+by themselves.
 
 ## General checked unpivoted contract
 

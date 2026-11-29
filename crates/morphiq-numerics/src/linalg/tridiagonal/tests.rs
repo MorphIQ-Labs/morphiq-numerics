@@ -29,6 +29,45 @@ fn empty_and_singleton_include_signed_zero_and_subnormals() {
 }
 
 #[test]
+fn dominant_minimum_pivot_is_the_smallest_computed_magnitude() {
+    let a = DominantTridiagonal::new(&[], &[], &[]).unwrap();
+    assert_eq!(
+        a.factor_into(&mut [], &mut []).unwrap().min_abs_pivot(),
+        None
+    );
+    for d in [f64::from_bits(1), -1.0, f64::MAX] {
+        let diagonal = [d];
+        let a = DominantTridiagonal::new(&[], &diagonal, &[]).unwrap();
+        let mut p = [0.0];
+        let f = a.factor_into(&mut p, &mut []).unwrap();
+        assert_eq!(f.min_abs_pivot().map(f64::to_bits), Some(d.abs().to_bits()));
+    }
+    // Pivots 4, 3: the minimum is the last pivot.
+    let a = DominantTridiagonal::new(&[2.0], &[4.0, 4.0], &[2.0]).unwrap();
+    let (mut p, mut c) = ([0.0; 2], [0.0]);
+    assert_eq!(
+        a.factor_into(&mut p, &mut c).unwrap().min_abs_pivot(),
+        Some(3.0)
+    );
+    // Pivots -4, 4.5, -(4 + 4/9): the minimum magnitude is the negative first
+    // pivot, distinct from the largest magnitude and the smallest signed value.
+    let (lower, diagonal, upper) = ([2.0, 2.0], [-4.0, 4.0, -4.0], [1.0, 1.0]);
+    let a = DominantTridiagonal::new(&lower, &diagonal, &upper).unwrap();
+    let (mut p, mut c) = ([0.0; 3], [0.0; 2]);
+    let f = a.factor_into(&mut p, &mut c).unwrap();
+    assert_eq!(f.min_abs_pivot(), Some(4.0));
+    let mut q = [0.0; 3];
+    let mut d = [0.0; 2];
+    let g = UnpivotedTridiagonal::new(&lower, &diagonal, &upper)
+        .unwrap()
+        .factor_into(&mut q, &mut d)
+        .unwrap();
+    assert_eq!(f.min_abs_pivot(), g.min_abs_pivot());
+    assert_eq!(p.map(f64::to_bits), q.map(f64::to_bits));
+    assert_eq!(p[1], 4.5);
+}
+
+#[test]
 fn repeated_right_hand_sides_use_the_same_factors() {
     let a = DominantTridiagonal::new(&[1.0], &[2.0, 2.0], &[1.0]).unwrap();
     let mut pivots = [0.0; 2];
@@ -1223,5 +1262,250 @@ fn obstacle_checks_preserve_range_refusal_when_scale_sums_overflow() {
             .factors
             .check_complementarity(&[rhs; 2], &[0.0; 2], &[f64::MAX; 2]),
         Err(Error::Range)
+    );
+}
+
+// The separate sequence that `factor_solve_into` must reproduce: factors,
+// margin (through its certificate), solution bits, or the same error.
+type Route = Result<
+    (
+        std::vec::Vec<u64>,
+        std::vec::Vec<u64>,
+        std::vec::Vec<u64>,
+        Certificate,
+    ),
+    Error,
+>;
+
+fn bits(values: &[f64]) -> std::vec::Vec<u64> {
+    values.iter().map(|x| x.to_bits()).collect()
+}
+
+fn separate_route(
+    l: &[f64],
+    d: &[f64],
+    u: &[f64],
+    rhs: &[f64],
+    np: usize,
+    nc: usize,
+    nx: usize,
+) -> Route {
+    let (mut p, mut c, mut x) = (std::vec![0.0; np], std::vec![0.0; nc], std::vec![0.0; nx]);
+    let f = DominantTridiagonal::new(l, d, u)?.factor_into(&mut p, &mut c)?;
+    f.solve_into(rhs, &mut x)?;
+    let certificate = f.certify(rhs, &x).unwrap_or(Certificate {
+        residual: f64::NAN,
+        error: f64::NAN,
+    });
+    let minimum = f.min_abs_pivot();
+    assert_eq!(minimum, p.iter().map(|p| p.abs()).reduce(f64::min));
+    Ok((bits(&p), bits(&c), bits(&x), certificate))
+}
+
+fn combined_route(
+    l: &[f64],
+    d: &[f64],
+    u: &[f64],
+    rhs: &[f64],
+    np: usize,
+    nc: usize,
+    nx: usize,
+) -> Route {
+    let (mut p, mut c, mut x) = (std::vec![0.0; np], std::vec![0.0; nc], std::vec![0.0; nx]);
+    let f = DominantTridiagonal::factor_solve_into(l, d, u, &mut p, &mut c, rhs, &mut x)?;
+    let certificate = f.certify(rhs, &x).unwrap_or(Certificate {
+        residual: f64::NAN,
+        error: f64::NAN,
+    });
+    // The returned factors keep solving with the separate route's bits.
+    let mut again = std::vec![0.0; nx];
+    f.solve_into(rhs, &mut again).unwrap();
+    assert_eq!(bits(&again), bits(&x));
+    Ok((bits(&p), bits(&c), bits(&x), certificate))
+}
+
+fn same_route(l: &[f64], d: &[f64], u: &[f64], rhs: &[f64]) {
+    let n = d.len();
+    let off = n.saturating_sub(1);
+    let expected = separate_route(l, d, u, rhs, n, off, rhs.len());
+    let actual = combined_route(l, d, u, rhs, n, off, rhs.len());
+    match (&expected, &actual) {
+        (Ok((p, c, x, e)), Ok((q, k, y, a))) => {
+            assert_eq!((p, c, x), (q, k, y), "{l:?} {d:?} {u:?} {rhs:?}");
+            assert_eq!(e.residual.to_bits(), a.residual.to_bits());
+            assert_eq!(e.error.to_bits(), a.error.to_bits());
+        }
+        _ => assert_eq!(expected, actual, "{l:?} {d:?} {u:?} {rhs:?}"),
+    }
+}
+
+#[test]
+fn single_pass_route_reproduces_the_separate_route_bits() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for n in 0..48_usize {
+        // 2^-1034 and 2^-1060 (subnormal), 1 and 2^1000.
+        for scale in [
+            f64::from_bits(1 << 40),
+            f64::from_bits(1 << 14),
+            1.0,
+            f64::from_bits(2023 << 52),
+        ] {
+            let off = n.saturating_sub(1);
+            let tight = n > 3 && next() % 4 == 0;
+            let mut value = |bias: f64| {
+                let r = next();
+                let magnitude = f64::from(u32::try_from(r >> 44).unwrap()) / f64::from(1_u32 << 20);
+                let sign = if r & 1 == 0 { 1.0 } else { -1.0 };
+                sign * (magnitude + bias) * scale
+            };
+            let l: std::vec::Vec<f64> = (0..off).map(|_| value(0.0)).collect();
+            let u: std::vec::Vec<f64> = (0..off).map(|_| value(0.0)).collect();
+            let mut d: std::vec::Vec<f64> = (0..n).map(|_| value(2.5)).collect();
+            if tight {
+                // A zero link and a nearly tight row.
+                d[1] = (l[0].abs() + u[1].abs()) * (1.0 + f64::EPSILON);
+            }
+            let rhs: std::vec::Vec<f64> = (0..n).map(|_| value(0.0) / scale).collect();
+            same_route(&l, &d, &u, &rhs);
+        }
+    }
+    // Exact zero links and signed zeros.
+    same_route(
+        &[0.0, -0.0],
+        &[1.0, -1.0, 0.5],
+        &[-0.0, 0.0],
+        &[-0.0, 0.0, 1.0],
+    );
+    same_route(&[], &[], &[], &[]);
+    same_route(&[], &[f64::from_bits(1)], &[], &[0.0]);
+}
+
+#[test]
+fn single_pass_route_reports_the_separate_route_errors() {
+    let (l, d, u) = ([1.0, 1.0], [4.0, 4.0, 4.0], [1.0, 1.0]);
+    let rhs = [1.0, 2.0, 3.0];
+    // Shapes of every argument; storage contents after an error are unspecified.
+    for (np, nc, nx, nr) in [
+        (2, 2, 3, 3),
+        (3, 1, 3, 3),
+        (3, 2, 2, 3),
+        (3, 2, 3, 2),
+        (3, 2, 4, 3),
+    ] {
+        let (mut p, mut c, mut x) = (
+            std::vec![42.0; np],
+            std::vec![42.0; nc],
+            std::vec![42.0; nx],
+        );
+        assert_eq!(
+            DominantTridiagonal::factor_solve_into(&l, &d, &u, &mut p, &mut c, &rhs[..nr], &mut x)
+                .unwrap_err(),
+            Error::Shape
+        );
+        assert_eq!(
+            separate_route(&l, &d, &u, &rhs[..nr], np, nc, nx).unwrap_err(),
+            Error::Shape
+        );
+    }
+    // Precedence: a non-dominant matrix with a short RHS is refused for
+    // dominance first, as by the separate sequence.
+    same_route(&l, &[4.0, 1.5, 4.0], &u, &rhs[..2]);
+    assert_eq!(
+        combined_route(&l[..1], &d, &u, &rhs, 3, 2, 3).unwrap_err(),
+        Error::Shape
+    );
+    // Every nonfinite entry, at each row, with zero links that hide an
+    // infinite lower coefficient from the product with a zero normalized upper.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for row in 0..3 {
+            let mut d2 = d;
+            d2[row] = bad;
+            same_route(&l, &d2, &u, &rhs);
+            let mut r2 = rhs;
+            r2[row] = bad;
+            same_route(&l, &d, &u, &r2);
+            if row < 2 {
+                let (mut l2, mut u2) = (l, u);
+                l2[row] = bad;
+                same_route(&l2, &d, &u, &rhs);
+                same_route(&l2, &d, &[0.0, 0.0], &rhs);
+                u2[row] = bad;
+                same_route(&l, &d, &u2, &rhs);
+            }
+        }
+        same_route(&[], &[bad], &[], &[1.0]);
+        same_route(&[], &[1.0], &[], &[bad]);
+    }
+    // Refused rows, including one whose earlier rows overflow, and the
+    // separate route's precedence of NonFinite over NotDominant.
+    same_route(&l, &[4.0, 1.5, 4.0], &u, &rhs);
+    same_route(&l, &[4.0, 4.0, 0.5], &u, &rhs);
+    same_route(&[], &[0.0], &[], &[1.0]);
+    same_route(
+        &[-f64::MAX / 2.0, 1.0],
+        &[2.0, f64::MAX, 0.5],
+        &[1.0, 1.0],
+        &rhs,
+    );
+    same_route(
+        &[1.0, 1.0],
+        &[0.5, 4.0, 4.0],
+        &[1.0, 1.0],
+        &[1.0, f64::NAN, 1.0],
+    );
+    // Factor and solve range failures.
+    same_route(&[-f64::MAX / 2.0], &[2.0, f64::MAX], &[1.0], &[1.0, 1.0]);
+    same_route(&[], &[f64::from_bits(1)], &[], &[1.0]);
+    same_route(&[1.0], &[4.0, 4.0], &[1.0], &[f64::MAX, f64::MAX]);
+    same_route(&[1.0], &[0.5, 4.0], &[0.25], &[f64::MAX, -f64::MAX]);
+}
+
+#[test]
+fn admission_predecessor_and_refused_row_match_a_sequential_scan() {
+    for x in [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        -f64::MIN_POSITIVE,
+        1.0,
+        -1.0,
+        1.5,
+        f64::MAX,
+        -f64::MAX,
+        f64::INFINITY,
+    ] {
+        assert_eq!(step_down(x).to_bits(), x.next_down().to_bits(), "{x}");
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    for _ in 0..10_000 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let x = f64::from_bits(state);
+        if x.is_finite() {
+            assert_eq!(step_down(x).to_bits(), x.next_down().to_bits(), "{x}");
+        }
+    }
+    // A row refused after its first subtraction stays refused, including when
+    // the second step leaves the finite range, and the first refused row wins.
+    assert_eq!(
+        DominantTridiagonal::new(&[f64::MAX, 1.0], &[4.0, 1.0, 4.0], &[1.0, f64::MAX]).unwrap_err(),
+        Error::NotDominant(1)
+    );
+    assert_eq!(
+        DominantTridiagonal::new(&[1.0, 8.0], &[4.0, 2.0, 4.0], &[1.0, 1.0]).unwrap_err(),
+        Error::NotDominant(1)
+    );
+    assert_eq!(
+        DominantTridiagonal::new(&[1.0, 1.0], &[4.0, 4.0, 1.0], &[1.0, 1.0]).unwrap_err(),
+        Error::NotDominant(2)
     );
 }

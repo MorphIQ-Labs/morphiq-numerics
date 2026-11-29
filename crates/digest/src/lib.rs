@@ -1503,6 +1503,41 @@ fn tridiagonal_system<const N: usize>(r: &mut Recorder, scale: f64) {
         upper[i] = -sign * 0.5 * scale;
     }
     let off = N.saturating_sub(1);
+    // The single-pass route on the first RHS pattern: its bits, certificate
+    // or error must match the separate route's on every target.
+    {
+        let mut first_rhs = [0.0; N];
+        for (i, x) in first_rhs.iter_mut().enumerate() {
+            *x = f64::from(u32::try_from(i % 7).unwrap()) * scale;
+        }
+        let (mut p, mut c, mut out) = ([0.0; N], [0.0; N], [0.0; N]);
+        match DominantTridiagonal::factor_solve_into(
+            &lower[..off],
+            &diagonal,
+            &upper[..off],
+            &mut p,
+            &mut c[..off],
+            &first_rhs,
+            &mut out,
+        ) {
+            Ok(f) => {
+                r.u64(0);
+                r.f64(f.min_abs_pivot().unwrap_or(0.0));
+                for x in out {
+                    r.f64(x);
+                }
+                match f.certify(&first_rhs, &out) {
+                    Ok(c) => {
+                        r.u64(0);
+                        r.f64(c.max_residual());
+                        r.f64(c.max_solution_error());
+                    }
+                    Err(e) => tridiagonal_error(r, e),
+                }
+            }
+            Err(e) => tridiagonal_error(r, e),
+        }
+    }
     let a = match DominantTridiagonal::new(&lower[..off], &diagonal, &upper[..off]) {
         Ok(a) => a,
         Err(e) => {
@@ -1524,6 +1559,7 @@ fn tridiagonal_system<const N: usize>(r: &mut Recorder, scale: f64) {
         }
     };
     r.u64(0);
+    r.f64(f.min_abs_pivot().unwrap_or(0.0));
     for offset in 0..3 {
         for (i, x) in rhs.iter_mut().enumerate() {
             *x = f64::from(u32::try_from((i + offset) % 7).unwrap()) * scale;
