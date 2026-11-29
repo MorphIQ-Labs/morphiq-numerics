@@ -361,6 +361,22 @@ existing `--one` mode uses the same coefficients with dominant admission;
 certificate comparisons must distinguish residual-only work from the dominant
 solution-error bound. Packing and consumer cache costs remain separately owned.
 
+`bench-tridiagonal --splines` times dominant systems whose matrix changes on
+every call: the interior system of a natural cubic spline in the textbook
+second-derivative form, with diagonal `2*(x[i+1]−x[i−1])`, off-diagonal
+spacings and slope-difference right-hand sides on synthetic dyadic knots.
+Kinds `spline-uniform`, `spline-irregular` (integer gaps 1–8 from a fixed
+generator) and `spline-graded` (spacings 1 and 2⁻²⁰) are exactly constructed
+and strictly dominant. Method `fresh` times admission, factorization and
+`rhs_count` single solves per call; `fresh_batched` times admission,
+factorization and one `solve_many_into` over `rhs_count` columns. Both pair
+with `legacy`, the fused factor-and-forward recurrence, and with `reused`,
+`admit` and `copy_control` for the same orders and RHS counts. Bit equality
+with `legacy` is checked before timing, including `--one` runs of these kinds.
+Building the system from knots and evaluating the spline are consumer work,
+excluded from every timed interval, so these cells do not qualify a consumer
+by themselves.
+
 ## General checked unpivoted contract
 
 `UnpivotedTridiagonal` admits only compact shapes and finite coefficients. It

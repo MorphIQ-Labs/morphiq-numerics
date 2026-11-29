@@ -44,8 +44,66 @@ struct Work {
     old_scratch: Vec<f64>,
 }
 
+// Interior system of a natural cubic spline with n+2 synthetic knots, in the
+// textbook second-derivative form (Burden and Faires, Numerical Analysis,
+// §3.5): row j couples knot i = j+1 to its neighbours through the spacings
+// h[i-1] and h[i], with diagonal 2*(x[i+1]-x[i-1]) and right-hand side
+// 3*((y[i+1]-y[i])/h[i] - (y[i]-y[i-1])/h[i-1]). Knots are dyadic, so every
+// spacing and diagonal is exact. Strict row dominance holds by construction.
+// Building the system and evaluating the spline are consumer-owned work
+// outside every timed interval.
+fn spline_system(n: usize, kind: &str) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let spacing: Vec<f64> = (0..=n)
+        .map(|k| match kind {
+            "spline-uniform" => 1.0,
+            "spline-irregular" => {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                f64::from(u32::try_from(1 + (state >> 61)).unwrap())
+            }
+            "spline-graded" => {
+                if k % 4 == 1 {
+                    1.0 / f64::from(1_u32 << 20)
+                } else {
+                    1.0
+                }
+            }
+            _ => panic!("unknown spline kind"),
+        })
+        .collect();
+    let mut x = vec![0.0; n + 2];
+    for k in 0..=n {
+        x[k + 1] = x[k] + spacing[k];
+    }
+    let h: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(h, spacing);
+    let y: Vec<f64> = (0..n + 2)
+        .map(|k| f64::from(u32::try_from(k * 7919 % 13).unwrap()) - 6.0)
+        .collect();
+    let diagonal = (1..=n).map(|i| 2.0 * (x[i + 1] - x[i - 1])).collect();
+    let rhs = (1..=n)
+        .map(|i| 3.0 * ((y[i + 1] - y[i]) / h[i] - (y[i] - y[i - 1]) / h[i - 1]))
+        .collect();
+    (diagonal, h[1..n.max(1)].to_vec(), rhs)
+}
+
 impl Work {
     fn new(n: usize, kind: &str) -> Self {
+        if kind.starts_with("spline") {
+            let (diagonal, off, rhs) = spline_system(n, kind);
+            return Self {
+                lower: off.clone(),
+                diagonal,
+                upper: off,
+                rhs,
+                pivots: vec![0.0; n],
+                normalized: vec![0.0; n.saturating_sub(1)],
+                out: vec![0.0; n],
+                old_scratch: vec![0.0; n],
+            };
+        }
         let scale = if kind == "subnormal" || kind == "sign-subnormal" {
             f64::MIN_POSITIVE / 16.0
         } else {
@@ -120,7 +178,10 @@ impl Work {
         } else {
             rhs_count
         };
-        let bank: Vec<Vec<f64>> = if matches!(method, "independent8" | "independent" | "batched") {
+        let bank: Vec<Vec<f64>> = if matches!(
+            method,
+            "independent8" | "independent" | "batched" | "fresh_batched"
+        ) {
             (1..=bank_count)
                 .map(|k| {
                     self.rhs
@@ -250,6 +311,48 @@ impl Work {
                             black_box(&self.out);
                         }
                     }
+                    black_box(f);
+                }
+            }
+            // A new matrix on every call, as when knots change between
+            // solves: admission, factorization and the RHS solves are timed.
+            "fresh" => {
+                for _ in 0..count {
+                    let a = DominantTridiagonal::new(
+                        black_box(&self.lower),
+                        black_box(&self.diagonal),
+                        black_box(&self.upper),
+                    )
+                    .unwrap();
+                    let f = a
+                        .factor_into(black_box(&mut self.pivots), black_box(&mut self.normalized))
+                        .unwrap();
+                    for _ in 0..rhs_count {
+                        f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
+                            .unwrap();
+                        black_box(&self.out);
+                    }
+                    black_box(f);
+                }
+            }
+            "fresh_batched" => {
+                for _ in 0..count {
+                    let a = DominantTridiagonal::new(
+                        black_box(&self.lower),
+                        black_box(&self.diagonal),
+                        black_box(&self.upper),
+                    )
+                    .unwrap();
+                    let f = a
+                        .factor_into(black_box(&mut self.pivots), black_box(&mut self.normalized))
+                        .unwrap();
+                    f.solve_many_into(
+                        bank_count,
+                        black_box(&interleaved),
+                        black_box(&mut batch_out),
+                    )
+                    .unwrap();
+                    black_box(&batch_out);
                     black_box(f);
                 }
             }
@@ -541,6 +644,9 @@ fn main() {
     if args.get(1).is_some_and(|s| s == "--one") {
         let n = args[2].parse().unwrap();
         let mut work = Work::new(n, &args[3]);
+        if args[3].starts_with("spline") {
+            work.qualify(true);
+        }
         let calls = args[5].parse().unwrap();
         let rhs = args[6].parse().unwrap();
         println!("{}", work.measure(&args[4], calls, rhs));
@@ -549,8 +655,16 @@ fn main() {
     println!("kind,n,rhs,pair,method,round,position,calls,elapsed_ns");
     let batches = args.get(1).is_some_and(|s| s == "--batches");
     let compositions = args.get(1).is_some_and(|s| s == "--compositions");
-    for n in [1, 3, 17, 401, 4096] {
-        let kinds: &[&str] = if compositions {
+    let splines = args.get(1).is_some_and(|s| s == "--splines");
+    let orders: &[usize] = if splines {
+        &[1, 3, 17, 64, 401, 4096]
+    } else {
+        &[1, 3, 17, 401, 4096]
+    };
+    for &n in orders {
+        let kinds: &[&str] = if splines {
+            &["spline-uniform", "spline-irregular", "spline-graded"]
+        } else if compositions {
             &["conservative"]
         } else {
             &["ordinary", "mixed", "near", "subnormal"]
@@ -576,6 +690,22 @@ fn main() {
                 pairs = [1, 2, 3, 4, 7, 8, 9, 17, 64]
                     .into_iter()
                     .map(|rhs| ("batched", "independent", rhs))
+                    .collect();
+            }
+            // Fresh matrices against the fused factor-and-forward recurrence:
+            // the decision cells for a combined operation (#377).
+            if splines {
+                pairs = [1, 2, 8]
+                    .into_iter()
+                    .flat_map(|rhs| {
+                        [
+                            ("fresh", "legacy", rhs),
+                            ("reused", "legacy", rhs),
+                            ("admit", "copy_control", rhs),
+                            ("fresh_batched", "reused", rhs),
+                            ("fresh_batched", "legacy", rhs),
+                        ]
+                    })
                     .collect();
             }
             for (a, b, rhs) in pairs {
