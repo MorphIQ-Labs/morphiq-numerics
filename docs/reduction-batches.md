@@ -109,6 +109,17 @@ still visits columns in order. A remaining single packet and scalar rows
 use the same recurrence. Other reductions retain one packet at a time.
 Column-major rows load contiguous lane packets. Other strides use bounded
 lane gathers directly from the checked storage, never a packed matrix copy.
+On aarch64, sums whose column stride is one instead slice four logical rows
+up front and advance four independent scalar accumulators. Four rows retain
+the grouping of two NEON-width packets, but this route is scalar arithmetic.
+Every row slice
+has exactly `columns` entries, so the zipped iteration visits every remaining
+column without inner-loop extent checks. Padding, overlapping rows and zero
+row strides remain supported; the grouping requires neither dense storage nor
+alignment. The final zero to three rows reuse the scalar sum. This route
+uses constant scratch space and the same first-term initialization, ordered
+additions and row-local NaN normalization as the packet route. It is not
+selected on x86, whose packet scheduling is unchanged.
 For contiguous maximum rows, evaluation reuses the existing scalar kernel
 instead of gathering across rows; its arithmetic is already the required
 contract. This layout-specific choice does not affect result bits.
@@ -116,9 +127,10 @@ Full packets use the available NEON/SSE2/AVX2/AVX-512 backend; x86 cascades
 through narrower available widths before scalar remainders. Zero-sized
 batches/rows return without dispatch.
 
-`formal/binary64/ReductionBatch.v` proves the last-offset admission argument
-and full-packet index bounds, and lifts the scalar binary64 contracts pointwise
-to rows. The extracted
+`formal/binary64/ReductionBatch.v` proves the last-offset admission argument,
+the exclusive end bound for contiguous row slices and full-packet index bounds
+(also instantiated with width four for the sliced groups), and lifts the scalar
+binary64 contracts pointwise to rows. The extracted
 model reads raw storage using the supplied dimensions and strides; corpus
 inputs are not pre-gathered through the implementation. Source bindings,
 exact scalar-bit/reference tests, explicit shape/error witnesses and the

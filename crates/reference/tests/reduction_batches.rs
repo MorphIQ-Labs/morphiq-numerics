@@ -11,6 +11,7 @@ enum Layout {
     Row,
     Column,
     Padded,
+    PaddedContiguous,
 }
 
 struct Storage {
@@ -28,6 +29,7 @@ impl Storage {
             Layout::Row => (columns, 1),
             Layout::Column => (1, rows),
             Layout::Padded => (columns * 3 + 5, 3),
+            Layout::PaddedContiguous => (columns + 5, 1),
         };
         let extent = if rows == 0 || columns == 0 {
             0
@@ -148,7 +150,12 @@ fn every_layout_preserves_scalar_bits_and_row_isolation() {
                     })
                     .collect(),
             ];
-            for layout in [Layout::Row, Layout::Column, Layout::Padded] {
+            for layout in [
+                Layout::Row,
+                Layout::Column,
+                Layout::Padded,
+                Layout::PaddedContiguous,
+            ] {
                 let re = Storage::new(&real, columns, layout);
                 assert_eq!(re.view().rows(), rows);
                 assert_eq!(re.view().columns(), columns);
@@ -188,6 +195,49 @@ fn every_layout_preserves_scalar_bits_and_row_isolation() {
             }
         }
     }
+}
+
+#[test]
+fn contiguous_sums_preserve_order_special_values_and_overlapping_rows() {
+    // IEEE binary64: 2^53 + 1 rounds to 2^53, before the cancellation.
+    let large = 9_007_199_254_740_992.0;
+    let first_nan = f64::from_bits(0xfff0_0000_0000_0042);
+    let later_nan = f64::from_bits(0x7ff8_0000_0000_1234);
+    let tiny = f64::from_bits(1);
+    let logical = [
+        vec![large, 1.0, -large, 3.0],
+        vec![-0.0; 4],
+        vec![f64::MAX, f64::MAX, -f64::MAX, -f64::MAX],
+        vec![f64::INFINITY, f64::NEG_INFINITY, 1.0, 2.0],
+        vec![first_nan, 1.0, later_nan, 0.0],
+        vec![1.0, 2.0, 3.0, later_nan],
+        vec![tiny; 4],
+        vec![-large, -1.0, large, -3.0],
+        vec![1.0, 2.0, 3.0, 4.0],
+    ];
+    let expected = [
+        3.0,
+        -0.0,
+        f64::INFINITY,
+        f64::from_bits(0x7ff8_0000_0000_0000),
+        first_nan,
+        later_nan,
+        f64::from_bits(4),
+        -3.0,
+        10.0,
+    ];
+    for count in 0..=logical.len() {
+        let storage = Storage::new(&logical[..count], 4, Layout::PaddedContiguous);
+        let mut out = vec![f64::NAN; count];
+        sum_rows_into(storage.view(), &mut out).unwrap();
+        assert_bits(&out, &expected[..count]);
+    }
+
+    // Sliding windows overlap, but each recurrence still visits its own columns.
+    let overlap = [large, 1.0, -large, 3.0].repeat(3);
+    let mut out = [f64::NAN; 9];
+    sum_rows_into(RowBatch::strided(&overlap, 9, 4, 1, 1).unwrap(), &mut out).unwrap();
+    assert_bits(&out, &[3.0, 4.0, 4.0, 4.0, 3.0, 4.0, 4.0, 4.0, 3.0]);
 }
 
 #[test]

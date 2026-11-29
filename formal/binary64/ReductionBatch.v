@@ -33,6 +33,18 @@ Proof.
   lia.
 Qed.
 
+(** With unit column stride, the exclusive slice end is admitted as well.
+    Every sliced row therefore has exactly [column_count] entries. *)
+Theorem checked_contiguous_end v r : checked_extent v ->
+  column_stride v = 1%nat ->
+  (r < row_count v)%nat -> (0 < column_count v)%nat ->
+  (r * row_stride v + column_count v <= length (storage v))%nat.
+Proof.
+  intros H S R C.
+  pose proof (checked_offset v r (Nat.pred (column_count v)) H R ltac:(lia)) as B.
+  unfold offset in B. rewrite S in B. lia.
+Qed.
+
 (** The same upper bound covers the intermediate nonnegative products, so an
     accepted last offset within a machine-sized slice cannot hide overflow. *)
 Theorem checked_products v r c limit : checked_extent v ->
@@ -45,7 +57,8 @@ Proof.
 Qed.
 
 (** A full packet stays within the admitted row interval. Instantiate [width]
-    with LANES for the remainder or 2*LANES for interleaved sum packets. *)
+    with LANES for the remainder, 2*LANES for interleaved sum packets,
+    or four for the contiguous-row scalar groups. *)
 Theorem packet_end_bound rows start width :
   (start <= rows)%nat -> (0 < width)%nat ->
   (start + (rows - start) / width * width <= rows)%nat.

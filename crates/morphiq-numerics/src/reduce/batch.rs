@@ -278,6 +278,15 @@ impl Operation for Sum {
     #[cfg(feature = "simd")]
     const INTERLEAVE_PACKETS: bool = true;
 
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        if rows.column_stride != 1 {
+            return false;
+        }
+        sum_contiguous_rows(rows, out);
+        true
+    }
+
     #[inline]
     fn term(&self, value: f64, _: usize, _: usize) -> f64 {
         value
@@ -442,6 +451,43 @@ fn evaluate<O: Operation>(
         *value = scalar_row(rows, &operation, row);
     }
     Ok(())
+}
+
+#[cfg(target_arch = "aarch64")]
+fn sum_contiguous_rows(rows: RowBatch<'_>, out: &mut [f64]) {
+    // Slicing establishes each row's extent once, outside the element loop.
+    // Four independent scalar recurrences overlap addition latency without
+    // gather checks, horizontal reductions or input-alignment assumptions.
+    let row_slice = |row: usize| {
+        let start = row * rows.row_stride;
+        &rows.data[start..start + rows.columns]
+    };
+    let (groups, tail) = out.as_chunks_mut::<4>();
+    for (group, output) in groups.iter_mut().enumerate() {
+        let row = group * 4;
+        let (a, b, c, d) = (
+            row_slice(row),
+            row_slice(row + 1),
+            row_slice(row + 2),
+            row_slice(row + 3),
+        );
+        let (mut sa, mut sb, mut sc, mut sd) = (a[0], b[0], c[0], d[0]);
+        for (((&a, &b), &c), &d) in a[1..].iter().zip(&b[1..]).zip(&c[1..]).zip(&d[1..]) {
+            sa += a;
+            sb += b;
+            sc += c;
+            sd += d;
+        }
+        output[0] = super::defined(sa, a, &[]);
+        output[1] = super::defined(sb, b, &[]);
+        output[2] = super::defined(sc, c, &[]);
+        output[3] = super::defined(sd, d, &[]);
+    }
+    // The remainder has fewer than four rows and uses the same row origin.
+    let start = rows.rows - tail.len();
+    for (offset, output) in tail.iter_mut().enumerate() {
+        *output = super::sum(row_slice(start + offset));
+    }
 }
 
 fn scalar_row<O: Operation>(rows: RowBatch<'_>, operation: &O, row: usize) -> f64 {

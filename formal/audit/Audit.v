@@ -156,6 +156,7 @@ Print Assumptions Energy.empty_energies.
 
 From Binary64 Require ReductionBatch.
 Print Assumptions ReductionBatch.checked_offset.
+Print Assumptions ReductionBatch.checked_contiguous_end.
 Print Assumptions ReductionBatch.checked_products.
 Print Assumptions ReductionBatch.packet_end_bound.
 Print Assumptions ReductionBatch.packet_index_bound.
