@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.32](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.31...v0.0.32) - 2026-11-29
+
+### Added
+
+- *(linalg)* single-pass dominant Thomas solve and minimum pivot ([#380](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/380))
+
 ## [0.0.31](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.30...v0.0.31) - 2026-11-29
 
 ### Added
