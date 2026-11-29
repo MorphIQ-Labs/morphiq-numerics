@@ -511,6 +511,17 @@ let compute op args =
            String.concat " " (List.map show_bits
              (x_log_normalize (z_of_u64 (hex outputs)) (List.map (fun x -> z_of_u64 (hex x)) x)))
        | [] -> failwith "log_normalize takes an output length and words")
+  | "interval" ->
+      (match args with
+       | [code; al; au; bl; bu] ->
+           let w x = z_of_u64 (hex x) in
+           String.concat " " (List.map show_bits (x_interval (w code) (w al) (w au) (w bl) (w bu)))
+       | _ -> failwith "interval takes an operation and four words")
+  | "interval_contains" ->
+      (match args with
+       | [al; au; v] ->
+           show_bits (x_interval_contains (z_of_u64 (hex al)) (z_of_u64 (hex au)) (z_of_u64 (hex v)))
+       | _ -> failwith "interval_contains takes three words")
   | "exp2_entry" ->
       (match args with
        | [x] -> show_bits (x_exp2_entry (z_of_u64 (hex x)))

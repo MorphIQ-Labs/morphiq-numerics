@@ -79,19 +79,51 @@ no fitted-model assumptions enter them.
 The proof assumes each primitive's published contract: IEEE nearest-even
 `+`, `-`, `*`, `/`, Rust `next_down`/`next_up` representable neighbours, and
 this crate's correctly rounded [ln](ln.md), [exp](exp.md) and
-[sqrt](sqrt.md). It is a real-arithmetic propagation proof, **not a
-machine-checked translation of Rust control flow**. Existing elementary
-kernel proofs establish those kernels' separate contracts. The new theorem
-source, Rust implementation, fixtures, generator and derivation are hashed
-in `formal/binding.sha256`; the formal lane recompiles the proof and audits
-its axioms. The interval orchestration is not part of the existing OCaml
-extraction corpus. Rust-to-proof correspondence is reviewed, tested against
-independent endpoints, and checked across targets by the determinism digest.
+[sqrt](sqrt.md). It is a real-arithmetic propagation proof; the
+translation of the Rust control flow is [below](#machine-checked).
 
 The mathematical sources are IEEE 754-2019 sections 3–5 (binary formats,
 rounding and arithmetic), and the named Flocq 3.4.3 predecessor/successor
 rounding theorems. Only theorem interfaces were consulted; no external
 implementation source was used.
+
+## Machine-checked
+
+`formal/ln/IntervalOps.v` transcribes `interval.rs` on binary64, including
+overflow to an infinity, `next_up`, `next_down` and the minima and maxima.
+It proves the following for all valid intervals (finite endpoints with
+`lower <= upper`):
+
+| Statement | Theorems |
+| --- | --- |
+| `new` accepts exactly finite ordered endpoints; `point` contains exactly its input | `it_new_ok`, `it_point_ok` |
+| `contains` is true exactly for a finite value between the endpoints | `it_contains_ok` |
+| outward widening succeeds exactly when the lower nearest result is above `-f64::MAX` and the upper one below `f64::MAX`, overflow included; the result is ordered and encloses the exact values | `outward_ok` |
+| a success of `checked_add`, `checked_sub`, `checked_mul`, `checked_square` or `checked_exp` encloses every exact result; the only refusal is `Range` | `it_add_ok`, `it_sub_ok`, `it_mul_ok`, `it_square_ok`, `it_exp_ok` |
+| `checked_div`, `checked_ln` and `checked_sqrt` return `Domain` exactly as the table above states; otherwise they behave as the operations above | `it_div_ok`, `it_ln_ok`, `it_sqrt_ok` |
+| `negated`, `abs` and `max` give valid intervals with the exact range | `it_negated_ok`, `it_abs_ok`, `it_maximum_ok` |
+| a widened lower endpoint is never `-0`, and exchanging the operands of an endpoint minimum or maximum cannot change its bits when equal zeros agree in sign | `outward_ok`, `it_min_comm`, `it_max_comm`, `it_max_zero_comm` |
+
+The assumptions are:
+
+- **Published worst cases (cited).** `it_ln_ok` and `it_exp_ok` take as
+  hypotheses that `ln` and `exp` at the two endpoints are at least the
+  published distance from a rounding breakpoint; [ln.md](ln.md) and
+  [exp.md](exp.md) give the sources.
+- **Square root.** The transcription is IEEE 754's `squareRoot`. That the
+  integer root computes it is proved separately
+  (`formal/binary64/SqrtAlgorithm.v`); that the hardware instruction does is
+  the target assumption of [sqrt.md](sqrt.md).
+- **Platform.** The compiler and processor preserve the source's operations
+  and implement IEEE 754 binary64 nearest-even arithmetic and comparisons,
+  and Rust's `next_up`, `next_down`, `min` and `max` as documented.
+
+The extracted transcription is compared with the Rust code bit for bit,
+refusals and zero signs included, on the internal cross-check corpus
+(**tested**). The transcription itself is reviewed, not derived mechanically.
+The theorem sources, Rust implementation, fixtures, generator and this
+document are hashed in `formal/binding.sha256`; the formal lane recompiles
+the proofs and audits their axioms.
 
 ## Independent checks and cost
 
