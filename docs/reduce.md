@@ -22,6 +22,10 @@ squared-distance/reference-energy pairs and complex squared-energy sums.
 Their term formation, input interfaces and additive-underflow budgets are
 specified separately; they do not change the reductions below.
 
+[`RowBatch` and the five row reductions](reduction-batches.md) evaluate
+independent rows into caller-owned outputs. They preserve the corresponding
+scalar operation's bits and bounds, including first-NaN semantics.
+
 **The order is part of the contract.** Every function evaluates its terms in one
 fixed order, so its result is the same on every target. A vectorized or parallel
 evaluation is allowed only where it reproduces these bits; none exists yet.

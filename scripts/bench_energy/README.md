@@ -68,7 +68,40 @@ It always reports `qualified: false`, even for a large measured gain.
 Screening selects candidates and exposes costs; it is not a substitute for
 the ten-process qualification or for absent hardware cells.
 
-This harness covers the retained single-reduction primitives. It does not
-claim a batch API, batch-layout qualification, consumer end-to-end speedup,
-or complete x86 backend coverage. Scope decisions and run outcomes belong
-in #378, not in timing snapshots committed to the repository.
+## Independent row batches
+
+The same worker/controller supports `batch-sum`, `batch-dot`, `batch-squares`,
+`batch-maximum` and `batch-complex`. `--length` is the column count;
+`--rows` selects 0,1,2,3,4,7,8,9,32 independent outputs. Use `--layout row-major`
+or `--layout column-major`. These are naturally stored inputs, not a timed
+transpose disguised as a free operation. Complex rows use two component
+views; dot rows share one vector. `mixed` selects mixed-sign/cancelling real
+rows for these batch workloads.
+
+```sh
+python3.15 scripts/bench_energy/run.py \
+  --binary target/release/bench-energies --out target/batch-arm-sum-column-32x256 \
+  --host-notes target/energy-host.txt --operation batch-sum --layout column-major \
+  --rows 32 --length 256 --population ordinary --mode throughput --against scalar
+```
+
+Views are constructed once and reused outside timings. Output/vector/secondary
+shape checks in each public call remain timed. The `scalar` reference is
+independent per-row public calls for contiguous rows and complex iterators;
+column-strided real rows use a direct ordered scalar recurrence with the same
+NaN semantics. `composition` explicitly gathers each row into preallocated
+row-sized scratch before calling the scalar API. Its gather/memory passes are
+timed, not its scratch allocation. It is a separate comparison, not a substitute
+for the direct-layout reference. No candidate packs inputs.
+
+The proposed required throughput cells are rows 8/32, columns 32/256/4096,
+both populations and both storage orders, for all five operations on each
+native performance product. Every required paired upper ratio must be <= 1.0.
+Short/empty/remainder batches are mandatory diagnostics; dependent-address
+latency is measured separately with `--mode chain`. Screening remains explicitly
+unqualified, and neither a subset nor unavailable x86 cells constitute full
+qualification.
+
+Scope decisions and run outcomes belong in #378, not in timing snapshots
+committed to the repository. These workloads do not establish consumer
+end-to-end speedups or complete x86 backend coverage.

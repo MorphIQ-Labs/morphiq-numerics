@@ -1169,8 +1169,93 @@ pub fn corpus_digest() -> [u8; 32] {
     reduce_non_finite_section(&mut r);
     eft_non_finite_section(&mut r);
     energy_section(&mut r);
+    reduction_batch_section(&mut r);
 
     r.0.finalize().into()
+}
+
+fn reduction_batch_section(r: &mut Recorder) {
+    use morphiq_numerics::reduce::{
+        RowBatch, complex_energy_rows_into, dot_rows_into, max_abs_rows_into, sum_rows_into,
+        sum_squares_rows_into,
+    };
+
+    r.label("reduction_batches");
+    let mut words = Words::new(0x0378_ba7c_d165_0001);
+    let specials = [
+        0,
+        1 << 63,
+        1,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for rows in [0, 1, 2, 3, 4, 7, 8, 9] {
+        for columns in [0, 1, 7, 8, 9, 17] {
+            let mut real_rows = [0.0; 153];
+            let mut real_columns = [0.0; 153];
+            let mut imaginary_rows = [0.0; 153];
+            let mut imaginary_columns = [0.0; 153];
+            let mut shared = [0.0; 17];
+            for row in 0..rows {
+                for column in 0..columns {
+                    let at = row * columns + column;
+                    let real = if at % 13 == 0 {
+                        specials[(row + column) % specials.len()]
+                    } else {
+                        normal_in(&mut words, -550, 520)
+                    };
+                    let imaginary = if at % 17 == 0 {
+                        specials[(row * 3 + column) % specials.len()]
+                    } else {
+                        normal_in(&mut words, -550, 520)
+                    };
+                    real_rows[at] = real;
+                    imaginary_rows[at] = imaginary;
+                    real_columns[column * rows + row] = real;
+                    imaginary_columns[column * rows + row] = imaginary;
+                }
+            }
+            for (column, value) in shared[..columns].iter_mut().enumerate() {
+                *value = if column % 7 == 0 {
+                    specials[column % specials.len()]
+                } else {
+                    normal_in(&mut words, -20, 20)
+                };
+            }
+            let len = rows * columns;
+            let variants = [
+                (
+                    RowBatch::row_major(&real_rows[..len], rows, columns).unwrap(),
+                    RowBatch::column_major(&imaginary_columns[..len], rows, columns).unwrap(),
+                ),
+                (
+                    RowBatch::column_major(&real_columns[..len], rows, columns).unwrap(),
+                    RowBatch::row_major(&imaginary_rows[..len], rows, columns).unwrap(),
+                ),
+            ];
+            for (real, imaginary) in variants {
+                let mut buffer = [0.0; 9];
+                let out = &mut buffer[..rows];
+                for operation in 0..5 {
+                    match operation {
+                        0 => sum_rows_into(real, out),
+                        1 => dot_rows_into(real, &shared[..columns], out),
+                        2 => sum_squares_rows_into(real, out),
+                        3 => max_abs_rows_into(real, out),
+                        _ => complex_energy_rows_into(real, imaginary, out),
+                    }
+                    .unwrap();
+                    for &value in out.iter() {
+                        r.f64(value);
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A local stream leaves every earlier digest section and seed unchanged.

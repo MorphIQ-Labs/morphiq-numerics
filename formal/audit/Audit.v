@@ -153,3 +153,16 @@ Print Assumptions Energy.complex_nan.
 Print Assumptions Energy.energy_created.
 Print Assumptions Energy.reference_energy_identity.
 Print Assumptions Energy.empty_energies.
+
+From Binary64 Require ReductionBatch.
+Print Assumptions ReductionBatch.checked_offset.
+Print Assumptions ReductionBatch.checked_products.
+Print Assumptions ReductionBatch.packet_end_bound.
+Print Assumptions ReductionBatch.packet_index_bound.
+Print Assumptions ReductionBatch.row_identity.
+Print Assumptions ReductionBatch.sum_rows_bound.
+Print Assumptions ReductionBatch.dot_rows_bound.
+Print Assumptions ReductionBatch.squares_rows_bound.
+Print Assumptions ReductionBatch.maximum_rows_exact.
+Print Assumptions ReductionBatch.maximum_rows_nan.
+Print Assumptions ReductionBatch.complex_rows_bound.

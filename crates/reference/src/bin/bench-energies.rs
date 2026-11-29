@@ -6,6 +6,9 @@ use std::{
     time::Instant,
 };
 
+#[path = "bench_energies/batches.rs"]
+mod batches;
+
 #[derive(Clone, Copy)]
 struct Complex {
     re: f64,
@@ -230,6 +233,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if before_end.clone().any(|arg| arg == "--help") {
         println!(
             "bench-energies [--] distance|complex split|pairs|typed LENGTH ordinary|near throughput|chain\n\
+                  bench-energies [--] batch-sum|batch-dot|batch-squares|batch-maximum|batch-complex row-major|column-major COLUMNS ordinary|mixed throughput|chain ROWS\n\
                   Reads 'candidate|scalar|composition ITERATIONS' or 'quit' from stdin.\n\
                   This worker emits native samples; scripts/bench_energy/run.py owns the protocol."
         );
@@ -242,6 +246,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = args
         .strip_prefix(&[std::string::String::from("--")])
         .unwrap_or(&args);
+    if args.first().is_some_and(|arg| arg.starts_with("batch-")) {
+        return batches::run(args);
+    }
     let [operation, layout, n, population, mode] = args else {
         return Err("expected five workload arguments; use --help".into());
     };
@@ -288,6 +295,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             expected[0], expected[1]
         );
     }
+    serve(|method, count| {
+        measure(
+            &banks,
+            &mut scratch,
+            operation,
+            layout,
+            method,
+            chain,
+            count,
+        )
+    })
+}
+
+fn serve(
+    mut measure: impl FnMut(Method, usize) -> (u128, u64),
+) -> Result<(), Box<dyn std::error::Error>> {
     println!("ENERGY ready");
     io::stdout().flush()?;
     for line in io::stdin().lock().lines() {
@@ -306,15 +329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if count == 0 {
             return Err("iteration count must be positive".into());
         }
-        let (ns, checksum) = measure(
-            &banks,
-            &mut scratch,
-            operation,
-            layout,
-            method,
-            chain,
-            count,
-        );
+        let (ns, checksum) = measure(method, count);
         println!("ENERGY sample {count} {ns} {checksum:016x}");
         io::stdout().flush()?;
     }

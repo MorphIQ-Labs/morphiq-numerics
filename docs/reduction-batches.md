@@ -1,0 +1,130 @@
+# Independent ordered row reductions
+
+`reduce::RowBatch` is an immutable checked view of binary64 rows. The five
+caller-output operations are:
+
+| Operation | Per-row contract |
+| --- | --- |
+| `sum_rows_into(rows, out)` | `sum(row)` |
+| `dot_rows_into(rows, shared, out)` | `dot(row, shared)` |
+| `sum_squares_rows_into(rows, out)` | `sum_squares(row)` |
+| `max_abs_rows_into(rows, out)` | `max_abs(row)` |
+| `complex_energy_rows_into(real, imaginary, out)` | `complex_energy` over paired row components |
+
+Each result is the corresponding scalar result **bit for bit**. There is
+no horizontal/tree reduction, FMA accumulation, implicit compensation,
+rescaling, or NaN omission. Input row order, neighbouring rows, grouping
+and SIMD width do not change a row's result. No parallel scheduler is provided.
+
+## Checked layout and ownership
+
+For logical row `r` and column `c`, the view selects
+
+```text
+data[r * row_stride + c * column_stride]
+```
+
+Strides count binary64 elements. Slice the input to choose an origin.
+`row_major` uses `(columns, 1)`, `column_major` uses `(1, rows)`, and both
+require exactly `rows * columns` input elements, with checked multiplication.
+`strided` accepts explicit nonnegative strides and permits unused padding
+and trailing storage. A zero stride explicitly repeats a row or component;
+immutable read views may overlap. Negative strides are not represented.
+
+For a nonempty view, construction checks both products and their sum in
+the last accessed offset:
+
+```text
+(rows - 1) * row_stride + (columns - 1) * column_stride < data.len()
+```
+
+Every earlier offset is no larger, so this establishes addressability and
+absence of integer overflow for evaluation. Empty dimensions access no
+elements, irrespective of the strides. An immutable borrow keeps the storage
+and validation tied together. Rust prevents a simultaneous mutable output
+borrow from overlapping the input; there is no unsafe aliasing escape hatch.
+
+Every output has exactly `rows` elements. The shared dot vector has exactly
+`columns` elements. Complex views have equal logical shapes but may use
+different strides and storage. These checks occur before any output write,
+including on empty batches. Invalid dimensions/extents return
+`ReductionError::Shape`, leaving the complete output unchanged.
+
+The view is reusable: construction is O(1) and does not inspect numerical
+values. Evaluation is O(rows * columns + rows), with bounded O(ISA width)
+stack storage and no heap allocation, packing, or full-size temporary.
+The caller owns output allocation and any conversion of its original storage.
+
+## Complex storage
+
+Two component views support split real/imaginary storage and scalar
+interleaving without a new complex type. Native `[[f64; 2]]` arrays can be
+borrowed using safe `as_flattened()`, with a component stride of two:
+
+```rust
+use morphiq_numerics::reduce::{RowBatch, complex_energy_rows_into};
+let pairs = [[3.0, 4.0], [0.0, 0.0], [5.0, 12.0], [0.0, 0.0]];
+let flat = pairs.as_flattened();
+let re = RowBatch::strided(flat, 2, 2, 4, 2).unwrap();
+let im = RowBatch::strided(&flat[1..], 2, 2, 4, 2).unwrap();
+let mut out = [0.0; 2];
+complex_energy_rows_into(re, im, &mut out).unwrap();
+assert_eq!(out, [25.0, 169.0]);
+```
+
+For empty interleaved storage use empty component slices; do not take an
+out-of-bounds `&flat[1..]` before constructing the empty view. Arbitrary
+foreign complex structs are not promised a safe slice reinterpretation.
+Their existing single-reduction component iterator remains available.
+No purity-dependent accessor callback or extensible numeric trait is needed.
+
+## Arithmetic and exceptional values
+
+Nonempty sum, dot, squares and complex rows initialize from the first term,
+then visit columns left to right. A singleton negative-zero sum retains its
+sign. Empty rows return positive zero. Maximum takes absolute values and
+propagates a NaN if any input is NaN; all-zero maximum is positive zero.
+
+NaN payload precedence is per row and logical column, independent of layout.
+For dot, the row operand precedes the shared vector at the same column.
+For complex energy, real precedes imaginary. The first original NaN is
+returned unchanged, including its sign and signaling payload. Without an
+input NaN, an arithmetic-created NaN is the canonical quiet NaN
+`0x7ff8000000000000`. NaN results require a cold scan of that row's inputs;
+one exceptional lane cannot change any other row's result.
+
+Infinities, product underflow and intermediate overflow follow the selected
+scalar recurrence. The bounds and their domains in [reduce.md](reduce.md)
+apply independently to sums, dots and sums of squares; maximum is exact on
+finite input. [Complex energy's bound](energy-reductions.md) includes its
+additive product-underflow term. Batching neither tightens nor weakens these
+contracts, and no bound is inferred from sampled agreement.
+
+## SIMD and assurance
+
+Each SIMD lane is one independent row, with the row's original recurrence.
+For sums, two independent full packets advance together to overlap the
+addition dependency chains. Their accumulators are never merged; each row
+still visits columns in order. A remaining single packet and scalar rows
+use the same recurrence. Other reductions retain one packet at a time.
+Column-major rows load contiguous lane packets. Other strides use bounded
+lane gathers directly from the checked storage, never a packed matrix copy.
+For contiguous maximum rows, evaluation reuses the existing scalar kernel
+instead of gathering across rows; its arithmetic is already the required
+contract. This layout-specific choice does not affect result bits.
+Full packets use the available NEON/SSE2/AVX2/AVX-512 backend; x86 cascades
+through narrower available widths before scalar remainders. Zero-sized
+batches/rows return without dispatch.
+
+`formal/binary64/ReductionBatch.v` proves the last-offset admission argument
+and full-packet index bounds, and lifts the scalar binary64 contracts pointwise
+to rows. The extracted
+model reads raw storage using the supplied dimensions and strides; corpus
+inputs are not pre-gathered through the implementation. Source bindings,
+exact scalar-bit/reference tests, explicit shape/error witnesses and the
+determinism corpus support the model-to-execution correspondence. They do
+not claim a verified compiler or processor.
+
+Performance qualification must distinguish natural row/column layouts and
+any consumer packing cost, short/tail batches, public-call overhead and
+dependent-call latency. SIMD structure alone is not a speedup claim.

@@ -3,11 +3,25 @@ import math
 import io
 import unittest
 from unittest.mock import Mock
+from types import SimpleNamespace
 
-from scripts.bench_energy.run import Worker, upper_ratio
+from scripts.bench_energy.run import Worker, cell_arguments, upper_ratio
 
 
 class Decisions(unittest.TestCase):
+    def test_batch_and_single_cells_have_explicit_distinct_shapes(self):
+        single = SimpleNamespace(operation="complex", layout="typed", length=32,
+                                 population="near", mode="chain", rows=1)
+        self.assertEqual(cell_arguments(single), ["complex", "typed", "32", "near", "chain"])
+        batch = SimpleNamespace(operation="batch-dot", layout="column-major", length=256,
+                                population="mixed", mode="throughput", rows=8)
+        self.assertEqual(cell_arguments(batch),
+                         ["batch-dot", "column-major", "256", "mixed", "throughput", "8"])
+        for field, value in (("layout", "split"), ("population", "near")):
+            invalid = SimpleNamespace(**(vars(batch) | {field: value}))
+            with self.assertRaises(ValueError):
+                cell_arguments(invalid)
+
     def test_constant_ratios(self):
         self.assertAlmostEqual(upper_ratio([(1.0, 2.0)] * 10), 0.5)
         self.assertAlmostEqual(upper_ratio([(2.0, 1.0)] * 10), 2.0)

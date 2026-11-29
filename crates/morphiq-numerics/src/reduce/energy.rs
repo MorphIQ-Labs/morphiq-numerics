@@ -1,6 +1,6 @@
 //! Ordered squared energies, with no intermediate input-sized buffer.
 
-use super::{CANONICAL_NAN, defined};
+use super::{CANONICAL_NAN, ReductionError, defined};
 
 #[cfg(feature = "simd")]
 mod lanes;
@@ -15,13 +15,6 @@ pub struct EnergyPair {
     pub squared_distance: f64,
     /// Ordered sum of `y[i] * y[i]`, with [`super::sum_squares`]'s bits.
     pub reference_energy: f64,
-}
-
-/// Invalid dimensions for a checked reduction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReductionError {
-    /// The two input slices have different lengths.
-    Shape,
 }
 
 /// Squared distance from `x` to `y` and squared energy of `y`, in one pass.

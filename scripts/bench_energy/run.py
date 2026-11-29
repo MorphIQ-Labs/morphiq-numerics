@@ -23,6 +23,22 @@ from protocol import calibrate, MINIMUM_NS, PROCESSES, ROUNDS, T9_ONE_SIDED_95
 from python_pin import require_pinned_python
 
 LENGTHS = (0, 1, 2, 7, 8, 9, 31, 32, 33, 256, 4096)
+BATCH_OPERATIONS = ("batch-sum", "batch-dot", "batch-squares", "batch-maximum", "batch-complex")
+
+def cell_arguments(args):
+    batch = args.operation in BATCH_OPERATIONS
+    if args.operation == "distance" and args.layout != "split":
+        raise ValueError("distance accepts split layout only")
+    if batch != (args.layout in ("row-major", "column-major")):
+        raise ValueError("batch operations require row-major/column-major; single reductions require split/pairs/typed")
+    if not batch and args.rows != 1:
+        raise ValueError("--rows applies only to batch operations")
+    if (batch and args.population == "near") or (not batch and args.population == "mixed"):
+        raise ValueError("use mixed for cancelling batch rows, near for near-equal single reductions")
+    cell = [args.operation, args.layout, str(args.length), args.population, args.mode]
+    if batch:
+        cell.append(str(args.rows))
+    return cell
 
 
 def upper_ratio(pairs):
@@ -98,18 +114,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--operation", choices=("distance", "complex"), required=True)
-    parser.add_argument("--layout", choices=("split", "pairs", "typed"), default="split")
+    parser.add_argument("--operation", choices=("distance", "complex", *BATCH_OPERATIONS), required=True)
+    parser.add_argument("--layout", choices=("split", "pairs", "typed", "row-major", "column-major"), default="split")
     parser.add_argument("--length", type=int, choices=LENGTHS, required=True)
-    parser.add_argument("--population", choices=("ordinary", "near"), default="ordinary")
+    parser.add_argument("--rows", type=int, choices=(0, 1, 2, 3, 4, 7, 8, 9, 32), default=1)
+    parser.add_argument("--population", choices=("ordinary", "near", "mixed"), default="ordinary")
     parser.add_argument("--mode", choices=("throughput", "chain"), default="throughput")
     parser.add_argument("--against", choices=("scalar", "composition"), default="scalar")
     parser.add_argument("--screen", action="store_true", help="five paired rounds; NOT qualification")
     parser.add_argument("--host-notes", type=Path, required=True)
     args = parser.parse_args()
     require_pinned_python()
-    if args.operation == "distance" and args.layout != "split":
-        parser.error("distance accepts split layout only")
+    try:
+        cell = cell_arguments(args)
+    except ValueError as error:
+        parser.error(str(error))
     binary = args.binary.resolve(strict=True)
     notes = args.host_notes.read_text()
     if not notes.strip():
@@ -117,7 +136,6 @@ def main():
     out = args.out.resolve()
     out.relative_to(ROOT / "target")
     out.mkdir(parents=True, exist_ok=False)
-    cell = [args.operation, args.layout, str(args.length), args.population, args.mode]
     identity = hashlib.sha256(binary.read_bytes()).hexdigest()
     frozen_binary = out / "worker"
     shutil.copy2(binary, frozen_binary)
@@ -125,9 +143,12 @@ def main():
     source_paths = [
         ROOT / "crates/morphiq-numerics/src/reduce.rs",
         ROOT / "crates/morphiq-numerics/src/reduce/energy.rs",
+        ROOT / "crates/morphiq-numerics/src/reduce/batch.rs",
         ROOT / "crates/reference/src/bin/bench-energies.rs",
         ROOT / "Cargo.lock", ROOT / "rust-toolchain.toml",
         *sorted((ROOT / "crates/morphiq-numerics/src/reduce/energy").rglob("*.rs")),
+        *sorted((ROOT / "crates/morphiq-numerics/src/reduce/batch").rglob("*.rs")),
+        *sorted((ROOT / "crates/reference/src/bin/bench_energies").rglob("*.rs")),
         *sorted((ROOT / "scripts/bench_energy").glob("*.py")),
         ROOT / "scripts/bench_fast/protocol.py", ROOT / "scripts/bench_fast/python_pin.py",
     ]

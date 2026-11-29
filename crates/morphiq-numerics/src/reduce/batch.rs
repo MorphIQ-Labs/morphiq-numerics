@@ -1,0 +1,478 @@
+//! Checked row views and independent ordered reductions.
+
+use super::{CANONICAL_NAN, ReductionError};
+
+#[cfg(feature = "simd")]
+mod lanes;
+
+/// An immutable, checked rectangular view of binary64 rows.
+///
+/// Element `(row, column)` is `data[row * row_stride + column * column_stride]`.
+/// Construction establishes that every element is addressable without integer
+/// overflow; evaluation does not repeat that validation. Strides count elements,
+/// not bytes. Zero strides explicitly repeat inputs; read-only rows may overlap.
+/// Negative strides are not represented. Slice the input to select an origin.
+///
+/// This is a reduction input, not an owning matrix. It allocates nothing and
+/// may be reused with multiple outputs or shared dot-product vectors.
+///
+/// The immutable borrow prevents stale validation and input/output aliasing:
+///
+/// ```compile_fail
+/// use morphiq_numerics::reduce::{RowBatch, sum_rows_into};
+/// let mut data = [1.0, 2.0];
+/// let rows = RowBatch::row_major(&data, 2, 1).unwrap();
+/// sum_rows_into(rows, &mut data).unwrap();
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct RowBatch<'a> {
+    data: &'a [f64],
+    rows: usize,
+    columns: usize,
+    row_stride: usize,
+    column_stride: usize,
+}
+
+impl<'a> RowBatch<'a> {
+    /// Borrow an entire row-major buffer with exactly `rows * columns` elements.
+    ///
+    /// # Errors
+    /// [`ReductionError::Shape`] for a size mismatch or dimension-product overflow.
+    pub fn row_major(data: &'a [f64], rows: usize, columns: usize) -> Result<Self, ReductionError> {
+        Self::contiguous(data, rows, columns, columns, 1)
+    }
+
+    /// Borrow an entire column-major buffer with exactly `rows * columns` elements.
+    ///
+    /// Independent rows are adjacent at each column, which permits contiguous
+    /// SIMD loading without changing any row's accumulation order.
+    ///
+    /// # Errors
+    /// [`ReductionError::Shape`] for a size mismatch or dimension-product overflow.
+    pub fn column_major(
+        data: &'a [f64],
+        rows: usize,
+        columns: usize,
+    ) -> Result<Self, ReductionError> {
+        Self::contiguous(data, rows, columns, 1, rows)
+    }
+
+    fn contiguous(
+        data: &'a [f64],
+        rows: usize,
+        columns: usize,
+        row_stride: usize,
+        column_stride: usize,
+    ) -> Result<Self, ReductionError> {
+        if rows.checked_mul(columns) != Some(data.len()) {
+            return Err(ReductionError::Shape);
+        }
+        Self::strided(data, rows, columns, row_stride, column_stride)
+    }
+
+    /// Borrow a strided view; unused padding and trailing storage are permitted.
+    ///
+    /// No elements are accessed when either dimension is zero, including when
+    /// strides are very large. For a nonempty view, the last logical offset
+    /// must be representable and strictly below `data.len()`. Zero strides
+    /// permit repeated rows/components without duplicating storage.
+    ///
+    /// # Errors
+    /// [`ReductionError::Shape`] if any required offset overflows or is outside
+    /// the supplied slice. Validation is O(1) and does not inspect input values.
+    pub fn strided(
+        data: &'a [f64],
+        rows: usize,
+        columns: usize,
+        row_stride: usize,
+        column_stride: usize,
+    ) -> Result<Self, ReductionError> {
+        if rows != 0 && columns != 0 {
+            let last = (rows - 1)
+                .checked_mul(row_stride)
+                .and_then(|r| (columns - 1).checked_mul(column_stride)?.checked_add(r));
+            if !last.is_some_and(|last| last < data.len()) {
+                return Err(ReductionError::Shape);
+            }
+        }
+        Ok(Self {
+            data,
+            rows,
+            columns,
+            row_stride,
+            column_stride,
+        })
+    }
+
+    /// Number of independent reductions (and required output elements).
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.rows
+    }
+
+    /// Number of terms in each row.
+    #[must_use]
+    pub const fn columns(self) -> usize {
+        self.columns
+    }
+
+    #[inline]
+    fn value(self, row: usize, column: usize) -> f64 {
+        self.data[row * self.row_stride + column * self.column_stride]
+    }
+}
+
+/// Write each row's [`super::sum`] result, bit for bit.
+///
+/// Add from the first term left to right. An empty row produces `+0`, while a
+/// singleton `-0` stays negative. NaNs use the first original row payload.
+/// Work is O(rows * columns + rows), with constant bounded stack storage and no
+/// allocation or packing. With `simd`, lanes evaluate independent rows, not a
+/// reduction tree. The scalar error bound applies separately to every row.
+///
+/// # Errors
+/// [`ReductionError::Shape`] if `out.len() != rows.rows()`, before any write.
+///
+/// ```
+/// use morphiq_numerics::reduce::{RowBatch, sum_rows_into};
+/// let rows = RowBatch::row_major(&[1.0, 2.0, 3.0, 4.0], 2, 2).unwrap();
+/// let mut out = [0.0; 2];
+/// sum_rows_into(rows, &mut out).unwrap();
+/// assert_eq!(out, [3.0, 7.0]);
+/// ```
+pub fn sum_rows_into(rows: RowBatch<'_>, out: &mut [f64]) -> Result<(), ReductionError> {
+    evaluate(rows, Sum, out)
+}
+
+/// Dot every row with one shared vector, preserving [`super::dot`]'s bits.
+///
+/// Products and additions round separately; no FMA accumulation. A NaN result
+/// uses the first input NaN by column, row operand before shared-vector operand,
+/// unchanged; an arithmetic-created NaN is canonical. Each row has the scalar
+/// bound and its hypotheses. Inputs may overlap, since both are immutable.
+///
+/// # Errors
+/// [`ReductionError::Shape`] for a shared-vector/column or output/row length
+/// mismatch. The entire output stays unchanged.
+pub fn dot_rows_into(
+    rows: RowBatch<'_>,
+    shared: &[f64],
+    out: &mut [f64],
+) -> Result<(), ReductionError> {
+    if shared.len() != rows.columns {
+        return Err(ReductionError::Shape);
+    }
+    evaluate(rows, Dot(shared), out)
+}
+
+/// Write each row's [`super::sum_squares`] result, bit for bit.
+///
+/// Each square and each ordered addition round separately, with the scalar
+/// bound and its hypotheses. Empty rows produce positive zero.
+///
+/// # Errors
+/// [`ReductionError::Shape`] if the output length differs from the row count,
+/// leaving the entire output unchanged.
+pub fn sum_squares_rows_into(rows: RowBatch<'_>, out: &mut [f64]) -> Result<(), ReductionError> {
+    evaluate(rows, Squares, out)
+}
+
+/// Write each row's [`super::max_abs`] result, bit for bit.
+///
+/// Empty/all-zero rows produce `+0`. A NaN anywhere returns the first original
+/// NaN in that row, unchanged, including its sign and signaling payload.
+/// NaNs are not omitted. Finite maxima and infinite magnitudes are exact.
+///
+/// # Errors
+/// [`ReductionError::Shape`] if the output length differs from the row count,
+/// leaving the entire output unchanged.
+pub fn max_abs_rows_into(rows: RowBatch<'_>, out: &mut [f64]) -> Result<(), ReductionError> {
+    evaluate(rows, Maximum, out)
+}
+
+/// Write each row's [`super::complex_energy`] result from two component views.
+///
+/// The views have equal logical shapes, but can have different storage and
+/// strides. Real precedes imaginary for NaNs at the same column. Each row uses
+/// separately rounded squares, pair addition, and left-to-right accumulation,
+/// with the existing complex-energy bound, including its underflow term.
+///
+/// Split and interleaved storage require no packing. Native pair arrays can
+/// be borrowed through safe `as_flattened()`:
+///
+/// ```
+/// use morphiq_numerics::reduce::{RowBatch, complex_energy_rows_into};
+/// let pairs = [[3.0, 4.0], [0.0, 0.0], [5.0, 12.0], [0.0, 0.0]];
+/// let data = pairs.as_flattened();
+/// let re = RowBatch::strided(data, 2, 2, 4, 2).unwrap();
+/// let im = RowBatch::strided(&data[1..], 2, 2, 4, 2).unwrap();
+/// let mut out = [0.0; 2];
+/// complex_energy_rows_into(re, im, &mut out).unwrap();
+/// assert_eq!(out, [25.0, 169.0]);
+/// ```
+///
+/// # Errors
+/// [`ReductionError::Shape`] if component shapes differ or the output length
+/// differs from the row count. The entire output stays unchanged.
+pub fn complex_energy_rows_into(
+    real: RowBatch<'_>,
+    imaginary: RowBatch<'_>,
+    out: &mut [f64],
+) -> Result<(), ReductionError> {
+    if real.rows != imaginary.rows || real.columns != imaginary.columns {
+        return Err(ReductionError::Shape);
+    }
+    evaluate(real, Complex(imaginary), out)
+}
+
+// Private, fixed operations, not a callback-defined map/reduce API. The public
+// boundary validates secondary shapes before constructing these kernel inputs.
+trait Operation {
+    // Sum's measured bottleneck is its dependent additions. Keep other
+    // operations on their existing schedule until separately qualified.
+    #[cfg(feature = "simd")]
+    const INTERLEAVE_PACKETS: bool = false;
+
+    fn term(&self, value: f64, row: usize, column: usize) -> f64;
+
+    fn contiguous(&self, _rows: RowBatch<'_>, _out: &mut [f64]) -> bool {
+        false
+    }
+
+    fn combine(&self, accumulated: f64, term: f64) -> f64 {
+        accumulated + term
+    }
+
+    fn other(&self, _row: usize, _column: usize) -> Option<f64> {
+        None
+    }
+
+    #[cfg(feature = "simd")]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        value: K::F,
+        row: usize,
+        column: usize,
+    ) -> K::F;
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_combine<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        accumulated: K::F,
+        term: K::F,
+    ) -> K::F {
+        k.add(accumulated, term)
+    }
+}
+
+struct Sum;
+struct Squares;
+struct Maximum;
+struct Dot<'a>(&'a [f64]);
+struct Complex<'a>(RowBatch<'a>);
+
+impl Operation for Sum {
+    #[cfg(feature = "simd")]
+    const INTERLEAVE_PACKETS: bool = true;
+
+    #[inline]
+    fn term(&self, value: f64, _: usize, _: usize) -> f64 {
+        value
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        _: K,
+        value: K::F,
+        _: usize,
+        _: usize,
+    ) -> K::F {
+        value
+    }
+}
+
+impl Operation for Squares {
+    #[inline]
+    fn term(&self, value: f64, _: usize, _: usize) -> f64 {
+        value * value
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        value: K::F,
+        _: usize,
+        _: usize,
+    ) -> K::F {
+        k.mul(value, value)
+    }
+}
+
+impl Operation for Maximum {
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        if rows.column_stride != 1 {
+            return false;
+        }
+        // The checked view owns the extent, and evaluate owns the output shape.
+        for (row, value) in out.iter_mut().enumerate() {
+            let start = row * rows.row_stride;
+            *value = super::max_abs(&rows.data[start..start + rows.columns]);
+        }
+        true
+    }
+
+    #[inline]
+    fn term(&self, value: f64, _: usize, _: usize) -> f64 {
+        value.abs()
+    }
+
+    #[inline]
+    fn combine(&self, accumulated: f64, term: f64) -> f64 {
+        if term.is_nan() || term > accumulated {
+            term
+        } else {
+            accumulated
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        value: K::F,
+        _: usize,
+        _: usize,
+    ) -> K::F {
+        k.abs(value)
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_combine<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        accumulated: K::F,
+        term: K::F,
+    ) -> K::F {
+        let replace = k.or_m(
+            k.not_m(k.le(term, k.splat(f64::INFINITY))),
+            k.lt(accumulated, term),
+        );
+        k.select(replace, term, accumulated)
+    }
+}
+
+impl Operation for Dot<'_> {
+    #[inline]
+    fn term(&self, value: f64, _: usize, column: usize) -> f64 {
+        value * self.0[column]
+    }
+
+    #[inline]
+    fn other(&self, _: usize, column: usize) -> Option<f64> {
+        Some(self.0[column])
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        value: K::F,
+        _: usize,
+        column: usize,
+    ) -> K::F {
+        k.mul(value, k.splat(self.0[column]))
+    }
+}
+
+impl Operation for Complex<'_> {
+    #[inline]
+    fn term(&self, value: f64, row: usize, column: usize) -> f64 {
+        let imaginary = self.0.value(row, column);
+        value * value + imaginary * imaginary
+    }
+
+    #[inline]
+    fn other(&self, row: usize, column: usize) -> Option<f64> {
+        Some(self.0.value(row, column))
+    }
+
+    #[cfg(feature = "simd")]
+    #[inline(always)]
+    fn vector_term<K: morphiq_numerics_arch::Simd>(
+        &self,
+        k: K,
+        value: K::F,
+        row: usize,
+        column: usize,
+    ) -> K::F {
+        let imaginary = lanes::load(k, self.0, row, column);
+        k.add(k.mul(value, value), k.mul(imaginary, imaginary))
+    }
+}
+
+fn evaluate<O: Operation>(
+    rows: RowBatch<'_>,
+    operation: O,
+    out: &mut [f64],
+) -> Result<(), ReductionError> {
+    if out.len() != rows.rows {
+        return Err(ReductionError::Shape);
+    }
+    if rows.columns == 0 || rows.rows == 0 {
+        out.fill(0.0);
+        return Ok(());
+    }
+    if operation.contiguous(rows, out) {
+        return Ok(());
+    }
+    #[cfg(feature = "simd")]
+    lanes::evaluate(rows, operation, out);
+    #[cfg(not(feature = "simd"))]
+    for (row, value) in out.iter_mut().enumerate() {
+        *value = scalar_row(rows, &operation, row);
+    }
+    Ok(())
+}
+
+fn scalar_row<O: Operation>(rows: RowBatch<'_>, operation: &O, row: usize) -> f64 {
+    let mut total = operation.term(rows.value(row, 0), row, 0);
+    for column in 1..rows.columns {
+        total = operation.combine(total, operation.term(rows.value(row, column), row, column));
+    }
+    finish(rows, operation, row, total)
+}
+
+#[inline]
+fn finish<O: Operation>(rows: RowBatch<'_>, operation: &O, row: usize, result: f64) -> f64 {
+    if result.is_nan() {
+        first_nan(rows, operation, row)
+    } else {
+        result
+    }
+}
+
+#[cold]
+fn first_nan<O: Operation>(rows: RowBatch<'_>, operation: &O, row: usize) -> f64 {
+    for column in 0..rows.columns {
+        let value = rows.value(row, column);
+        if value.is_nan() {
+            return value;
+        }
+        if let Some(value) = operation.other(row, column)
+            && value.is_nan()
+        {
+            return value;
+        }
+    }
+    f64::from_bits(CANONICAL_NAN)
+}
