@@ -341,8 +341,24 @@ impl<'a> DominantTridiagonal<'a> {
                 margin,
             });
         }
-        // Cold path: the separate sequence defines every refusal, including
-        // its order among shape, finiteness, dominance and range errors.
+        Self::factor_solve_separately(lower, diagonal, upper, pivots, normalized_upper, rhs, out)
+    }
+
+    // The separate sequence, which defines every refusal of the single pass,
+    // including its order among shape, finiteness, dominance and range
+    // errors. Kept out of line so the single pass carries no register or
+    // stack cost for it.
+    #[cold]
+    #[inline(never)]
+    fn factor_solve_separately<'w>(
+        lower: &'a [f64],
+        diagonal: &'a [f64],
+        upper: &'a [f64],
+        pivots: &'w mut [f64],
+        normalized_upper: &'w mut [f64],
+        rhs: &[f64],
+        out: &mut [f64],
+    ) -> Result<ThomasFactors<'a, 'w>, Error> {
         let factors = Self::new(lower, diagonal, upper)?.factor_into(pivots, normalized_upper)?;
         factors.solve_into(rhs, out)?;
         Ok(factors)
