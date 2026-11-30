@@ -225,3 +225,23 @@ Proof.
   { apply Rmult_le_compat_l; [lra | ]. apply Rle_trans with (1 := Rabs_triang _ _). lra. }
   apply Rle_trans with (2 := Hch). unfold u in *. lra.
 Qed.
+
+(** [mul_f64]'s result is a double-word number (Muller and Rideau's
+    [DWTimesFP]). *)
+Theorem mul_f64_dw xh xl y :
+  fmtF xh -> fmtF xl -> fmtF y -> xh = rndF (xh + xl) ->
+  in_two_prod_domain xh y -> normal_or_zero (xl * y) ->
+  let '(zh, zl) := mul_f64 xh xl y in zh = rndF (zh + zl).
+Proof.
+  intros Fxh Fxl Fy E Dh Dl.
+  assert (F : fmtF (fst (mul_f64 xh xl y)) /\ fmtF (snd (mul_f64 xh xl y))).
+  { unfold mul_f64. destruct (two_prod xh y) as [ch cl1].
+    destruct (fast_two_sum ch (rndF (xl * y))) as [th tl1].
+    unfold fast_two_sum. split; apply fmtF_rnd. }
+  pose proof (@DWTimesFP_correct prec ne eq_refl (ltac:(unfold prec; lia))
+                Instances.fast2mult_exact (TwoProd_Fast2Mult prec ne) xh xl y
+                (dw_of_binary64 xh xl Fxh Fxl E) (fmtF_fmtX y Fy)) as T.
+  rewrite <- (mul_f64_eq xh xl y Fxh Fxl Fy Dh Dl) in T.
+  destruct (mul_f64 xh xl y) as [zh zl]. cbn [fst snd] in F. destruct F as [Fh Fl].
+  cbv zeta in T. destruct T as [_ [_ D]]. rewrite (sum_round _ _ Fh Fl). exact D.
+Qed.

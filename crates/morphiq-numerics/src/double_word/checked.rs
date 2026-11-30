@@ -233,6 +233,24 @@ impl DoubleWord {
             .map(|z| (z.hi.to_bits(), z.lo.to_bits()))
     }
 
+    /// Checked operation `op` on raw, possibly invalid, words.
+    #[cfg(test)]
+    pub(crate) fn crosscheck_checked(op: u8, words: [f64; 4]) -> Result<Self, CheckError> {
+        let [a, b, c, d] = words;
+        let (x, y) = (Self { hi: a, lo: b }, Self { hi: c, lo: d });
+        match op {
+            0 => Self::checked_sum(a, b),
+            1 => Self::checked_product(a, b),
+            2 => x.checked_add_f64(c),
+            3 => x.checked_add(y),
+            4 => x.checked_sub(y),
+            5 => x.checked_mul_f64(c),
+            6 => x.checked_mul(y),
+            7 => x.checked_div_f64(c),
+            _ => x.checked_div(y),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn crosscheck_quotient_range(words: [f64; 4]) -> (bool, [i32; 4]) {
         assert!(words.iter().all(|w| w.is_finite()));
