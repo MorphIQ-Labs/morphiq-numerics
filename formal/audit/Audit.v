@@ -166,6 +166,7 @@ Print Assumptions ReductionBatch.packet_end_bound.
 Print Assumptions ReductionBatch.packet_index_bound.
 Print Assumptions ReductionBatch.paired_column_index_bound.
 Print Assumptions ReductionBatch.paired_fold_ordered.
+Print Assumptions ReductionBatch.interleaved_fold_row.
 Print Assumptions ReductionBatch.row_identity.
 Print Assumptions ReductionBatch.sum_rows_bound.
 Print Assumptions ReductionBatch.dot_rows_bound.

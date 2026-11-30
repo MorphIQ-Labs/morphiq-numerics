@@ -493,11 +493,41 @@ fn evaluate<O: Operation>(
     }
     #[cfg(feature = "simd")]
     lanes::evaluate(rows, operation, out);
-    #[cfg(not(feature = "simd"))]
+    #[cfg(all(not(feature = "simd"), target_arch = "aarch64"))]
+    scalar_rows(rows, &operation, out);
+    #[cfg(all(not(feature = "simd"), not(target_arch = "aarch64")))]
     for (row, value) in out.iter_mut().enumerate() {
         *value = scalar_row(rows, &operation, row);
     }
     Ok(())
+}
+
+#[cfg(all(not(feature = "simd"), target_arch = "aarch64"))]
+fn scalar_rows<O: Operation>(rows: RowBatch<'_>, operation: &O, out: &mut [f64]) {
+    // Interleave independent rows, not partial sums of the same row. Strided
+    // columns can reuse nearby input cache lines without packing the views.
+    let (groups, tail) = out.as_chunks_mut::<4>();
+    for (group, output) in groups.iter_mut().enumerate() {
+        let row = group * 4;
+        let mut totals: [f64; 4] = core::array::from_fn(|offset| {
+            operation.term(rows.value(row + offset, 0), row + offset, 0)
+        });
+        for column in 1..rows.columns {
+            for (offset, total) in totals.iter_mut().enumerate() {
+                *total = operation.combine(
+                    *total,
+                    operation.term(rows.value(row + offset, column), row + offset, column),
+                );
+            }
+        }
+        for (offset, (output, total)) in output.iter_mut().zip(totals).enumerate() {
+            *output = finish(rows, operation, row + offset, total);
+        }
+    }
+    let start = rows.rows - tail.len();
+    for (offset, output) in tail.iter_mut().enumerate() {
+        *output = scalar_row(rows, operation, start + offset);
+    }
 }
 
 #[cfg(target_arch = "aarch64")]

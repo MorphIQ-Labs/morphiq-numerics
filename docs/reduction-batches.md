@@ -142,14 +142,25 @@ Full packets use the available NEON/SSE2/AVX2/AVX-512 backend; x86 cascades
 through narrower available widths before scalar remainders. Zero-sized
 batches/rows return without dispatch.
 
+Without the `simd` feature on aarch64, the remaining strided layouts advance
+four independent rows together, one logical column at a time. This shares
+nearby input cache lines on column-major storage and overlaps row dependencies
+without assuming equal component layouts. Every row starts with its own first
+term; each of the remaining columns updates that row's accumulator once.
+The zero to three remaining rows use the original scalar row recurrence.
+This route uses four accumulators, no packing, and the same checked addressing
+and post-fold NaN restoration. Other targets retain their scalar-row schedule.
+
 `formal/binary64/ReductionBatch.v` proves the last-offset admission argument,
 the exclusive end bound for contiguous row slices and full-packet index bounds
-(also instantiated with width four for the sliced groups), and lifts the scalar
+(also instantiated with width four for sliced and strided groups), and lifts the scalar
 binary64 contracts pointwise to rows. `paired_column_index_bound` applies
 that bound to two-column chunks starting at column one, including dot's shared
 vector indexing; `paired_fold_ordered` proves that
 two successive steps per iteration equal the original ordered fold for any
-step function, including binary64 addition. The extracted
+step function, including binary64 addition. `interleaved_fold_row` proves that
+projecting one row from an interleaved fold gives its original fold, without
+assuming associativity or commutativity. The extracted
 model reads raw storage using the supplied dimensions and strides; corpus
 inputs are not pre-gathered through the implementation. Source bindings,
 exact scalar-bit/reference tests, explicit shape/error witnesses and the

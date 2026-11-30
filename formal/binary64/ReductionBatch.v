@@ -58,7 +58,7 @@ Qed.
 
 (** A full packet stays within the admitted row interval. Instantiate [width]
     with LANES for the remainder, 2*LANES for interleaved sum packets,
-    or four for the contiguous-row groups. The same argument covers column
+    or four for contiguous or strided row groups. The same argument covers column
     pairs with start one and width two after first-term initialization. *)
 Theorem packet_end_bound rows start width :
   (start <= rows)%nat -> (0 < width)%nat ->
@@ -107,6 +107,22 @@ Proof.
   fix IH 1.
   intros [|x [|y rest]] initial; simpl.
   - reflexivity.
+  - reflexivity.
+  - apply IH.
+Qed.
+
+(* Projecting any independent row from an interleaved fold gives that row's
+   original fold. No associativity or commutativity of [step] is assumed. *)
+Lemma interleaved_fold_row {A B : Type} (step : B -> A -> B)
+    (input : nat -> nat -> A) :
+  forall columns initial row,
+    (fold_left
+      (fun totals column => fun lane => step (totals lane) (input lane column))
+      columns initial) row =
+    fold_left (fun total column => step total (input row column))
+      columns (initial row).
+Proof.
+  induction columns as [|column columns IH]; intros initial row; simpl.
   - reflexivity.
   - apply IH.
 Qed.

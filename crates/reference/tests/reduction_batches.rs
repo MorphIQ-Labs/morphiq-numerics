@@ -242,51 +242,53 @@ fn contiguous_sums_preserve_order_special_values_and_overlapping_rows() {
 
 #[test]
 fn closed_form_integer_rows_are_exact() {
-    let (rows, columns) = (9, 7);
-    let real: Vec<Vec<_>> = (0..rows)
-        .map(|r| (0..columns).map(|c| f64::from(r + c)).collect())
-        .collect();
-    let imaginary: Vec<Vec<_>> = (0..rows)
-        .map(|r| {
-            (0..columns)
-                .map(|c| 2.0 * f64::from(c) - f64::from(r))
-                .collect()
-        })
-        .collect();
-    let shared: Vec<_> = (0..columns).map(|c| f64::from(c + 1)).collect();
-    let re = Storage::new(&real, columns as usize, Layout::Column);
-    let im = Storage::new(&imaginary, columns as usize, Layout::Row);
-    let mut out = [0.0; 9];
-    let n = f64::from(columns);
-    let sum_c = n * (n - 1.0) / 2.0;
-    let sum_c2 = n * (n - 1.0) * (2.0 * n - 1.0) / 6.0;
-    sum_rows_into(re.view(), &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        assert_eq!(actual, n * f64::from(r) + sum_c);
-    }
-    dot_rows_into(re.view(), &shared, &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        assert_eq!(actual, f64::from(r) * (sum_c + n) + sum_c2 + sum_c);
-    }
-    sum_squares_rows_into(re.view(), &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        let r = f64::from(r);
-        assert_eq!(actual, n * r * r + 2.0 * r * sum_c + sum_c2);
-    }
-    max_abs_rows_into(re.view(), &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        assert_eq!(actual, f64::from(r + columns - 1));
-    }
-    complex_energy_rows_into(re.view(), im.view(), &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        let r = f64::from(r);
-        assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
-    }
-    let re = Storage::new(&real, columns as usize, Layout::PaddedContiguous);
-    complex_energy_rows_into(re.view(), im.view(), &mut out).unwrap();
-    for (r, actual) in (0..rows).zip(out) {
-        let r = f64::from(r);
-        assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
+    // Full groups, every scalar remainder count, and a singleton column.
+    for (rows, columns) in [(4, 1), (5, 2), (6, 7), (7, 32), (9, 7)] {
+        let real: Vec<Vec<_>> = (0..rows)
+            .map(|r| (0..columns).map(|c| f64::from(r + c)).collect())
+            .collect();
+        let imaginary: Vec<Vec<_>> = (0..rows)
+            .map(|r| {
+                (0..columns)
+                    .map(|c| 2.0 * f64::from(c) - f64::from(r))
+                    .collect()
+            })
+            .collect();
+        let shared: Vec<_> = (0..columns).map(|c| f64::from(c + 1)).collect();
+        let re = Storage::new(&real, columns as usize, Layout::Column);
+        let im = Storage::new(&imaginary, columns as usize, Layout::Row);
+        let mut out = vec![0.0; rows as usize];
+        let n = f64::from(columns);
+        let sum_c = n * (n - 1.0) / 2.0;
+        let sum_c2 = n * (n - 1.0) * (2.0 * n - 1.0) / 6.0;
+        sum_rows_into(re.view(), &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            assert_eq!(actual, n * f64::from(r) + sum_c);
+        }
+        dot_rows_into(re.view(), &shared, &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            assert_eq!(actual, f64::from(r) * (sum_c + n) + sum_c2 + sum_c);
+        }
+        sum_squares_rows_into(re.view(), &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            let r = f64::from(r);
+            assert_eq!(actual, n * r * r + 2.0 * r * sum_c + sum_c2);
+        }
+        max_abs_rows_into(re.view(), &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            assert_eq!(actual, f64::from(r + columns - 1));
+        }
+        complex_energy_rows_into(re.view(), im.view(), &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            let r = f64::from(r);
+            assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
+        }
+        let re = Storage::new(&real, columns as usize, Layout::PaddedContiguous);
+        complex_energy_rows_into(re.view(), im.view(), &mut out).unwrap();
+        for (r, actual) in (0..rows).zip(out.iter().copied()) {
+            let r = f64::from(r);
+            assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
+        }
     }
 }
 
