@@ -555,6 +555,14 @@ Qed.
 Lemma exb_k2_is : B k2 = 2. Proof. exact (proj1 (proj2 exb_k2)). Qed.
 
 (** Halving and quartering are exact away from the subnormal range. *)
+(** Halving, with its one rounding. *)
+Lemma exb_half_rnd a r E : exb a r E -> (cl E <= 1000)%Z -> exb (fdiv a k2) (rndF (r / 2)) (cl E).
+Proof.
+  intros Ha Hc.
+  pose proof (exb_div_one a k2 r 2 E 1 Ha exb_k2 ltac:(lia) ltac:(rewrite Rabs_pos_eq by lra; lra) ltac:(unfold cl in Hc; unfold cl; lia)) as H.
+  replace (cl (E + 0)) with (cl E) in H by (unfold cl; f_equal; lia). exact H.
+Qed.
+
 Lemma exb_half a r E : exb a r E -> (r = 0 \/ bpow radix2 (-1000) <= Rabs r) -> (cl E <= 1000)%Z ->
   exb (fdiv a k2) (r / 2) (cl E).
 Proof.
