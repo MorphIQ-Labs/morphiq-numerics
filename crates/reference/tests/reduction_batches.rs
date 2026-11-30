@@ -282,6 +282,80 @@ fn closed_form_integer_rows_are_exact() {
         let r = f64::from(r);
         assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
     }
+    let re = Storage::new(&real, columns as usize, Layout::PaddedContiguous);
+    complex_energy_rows_into(re.view(), im.view(), &mut out).unwrap();
+    for (r, actual) in (0..rows).zip(out) {
+        let r = f64::from(r);
+        assert_eq!(actual, 2.0 * n * r * r - 2.0 * r * sum_c + 5.0 * sum_c2);
+    }
+}
+
+#[test]
+fn complex_batches_support_independent_component_layouts() {
+    let special = [
+        -0.0,
+        1.0,
+        f64::from_bits(1),
+        f64::MAX,
+        f64::INFINITY,
+        f64::from_bits(0xfff0_0000_0000_0042),
+        f64::from_bits(0x7ff8_0000_0000_1234),
+    ];
+    for rows in [0, 1, 2, 3, 4, 7, 8, 9] {
+        for columns in [0, 1, 2, 3, 8, 9, 17] {
+            let re: Vec<Vec<_>> = (0..rows)
+                .map(|r| {
+                    (0..columns)
+                        .map(|c| special[(r + c) % special.len()])
+                        .collect()
+                })
+                .collect();
+            let im: Vec<Vec<_>> = (0..rows)
+                .map(|r| {
+                    (0..columns)
+                        .map(|c| special[(2 * r + c + 1) % special.len()])
+                        .collect()
+                })
+                .collect();
+            let expected: Vec<_> = re
+                .iter()
+                .zip(&im)
+                .map(|(re, im)| {
+                    reduce::complex_energy(re.iter().zip(im).map(|(&re, &im)| [re, im]))
+                })
+                .collect();
+            for real_layout in [
+                Layout::Row,
+                Layout::Column,
+                Layout::Padded,
+                Layout::PaddedContiguous,
+            ] {
+                for imaginary_layout in [
+                    Layout::Row,
+                    Layout::Column,
+                    Layout::Padded,
+                    Layout::PaddedContiguous,
+                ] {
+                    let real = Storage::new(&re, columns, real_layout);
+                    let imaginary = Storage::new(&im, columns, imaginary_layout);
+                    let mut out = vec![0.0; rows];
+                    complex_energy_rows_into(real.view(), imaginary.view(), &mut out).unwrap();
+                    assert_bits(&out, &expected);
+                    for split in 0..=rows {
+                        for (start, end) in [(0, split), (split, rows)] {
+                            complex_energy_rows_into(
+                                real.subview(start, end),
+                                imaginary.subview(start, end),
+                                &mut out[start..end],
+                            )
+                            .unwrap();
+                        }
+                        assert_bits(&out, &expected);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

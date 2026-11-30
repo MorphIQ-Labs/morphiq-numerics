@@ -433,6 +433,24 @@ impl Operation for Dot<'_> {
 }
 
 impl Operation for Complex<'_> {
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        if self.0.column_stride != 1 {
+            return false;
+        }
+        ordered_contiguous_rows(rows, self, out)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64 {
+        super::complex_energy(
+            contiguous_row(rows, row)
+                .iter()
+                .zip(contiguous_row(self.0, row))
+                .map(|(&re, &im)| [re, im]),
+        )
+    }
+
     #[inline]
     fn term(&self, value: f64, row: usize, column: usize) -> f64 {
         let imaginary = self.0.value(row, column);

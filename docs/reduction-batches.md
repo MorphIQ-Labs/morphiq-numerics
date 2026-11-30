@@ -109,7 +109,7 @@ still visits columns in order. A remaining single packet and scalar rows
 use the same recurrence. Other reductions retain one packet at a time.
 Column-major rows load contiguous lane packets. Other strides use bounded
 lane gathers directly from the checked storage, never a packed matrix copy.
-On aarch64, sum, dot and sum-of-squares batches whose column stride is one
+On aarch64, sum, dot, sum-of-squares and complex-energy batches whose column stride is one
 share a kernel that slices four logical rows up front and advances four
 independent row accumulators. The fixed private operation supplies each term
 and its original scalar tail kernel; dot uses the checked shared vector at
@@ -119,6 +119,12 @@ accumulator receives the earlier column before the later column; there are
 no partial sums to merge. This exposes consecutive loads and lets the compiler
 vectorize across rows using ordinary Rust binary64 expressions. Correctness
 does not depend on that vectorization.
+
+Complex energy uses this route only when both component views have unit
+column stride. Their row strides may still differ. The existing complex term
+operation reads the imaginary component at the same logical row and column,
+and tail rows pair the two checked row slices without casting or packing.
+Mixed/interleaved column strides retain the generic route.
 
 Every row slice has exactly `columns` entries. Their suffixes therefore have
 equal numbers of two-element chunks and equal zero-or-one-element tails.
