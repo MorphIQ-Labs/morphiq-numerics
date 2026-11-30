@@ -81,7 +81,11 @@ let batch op z =
       match op with
       | "sum_rows" -> x_sum_rows nr nc rs cs data
       | "squares_rows" -> x_squares_rows nr nc rs cs data
-      | "maximum_rows" -> x_maximum_rows nr nc rs cs data
+      | "maximum_rows" ->
+          let original = x_maximum_rows nr nc rs cs data in
+          if x_maximum_encoding_rows nr nc rs cs data <> original then
+            failwith "maximum encoding and scalar row models disagree";
+          original
       | _ -> failwith "unknown batch operation"
 
 let reduce op z =
@@ -93,7 +97,11 @@ let reduce op z =
   | "sum_squares" -> x_sum_squares z
   | "sum_squares2" -> x_sum_squares2 z
   | "complex_energy" -> let (x, y) = halves z in x_complex_energy x y
-  | _ -> x_max_abs z
+  | _ ->
+      let original = x_max_abs z in
+      if x_maximum_encoding z <> original then
+        failwith "maximum encoding and scalar models disagree";
+      original
 
 let compute op ins =
   let z = List.map z_of_u64 ins in

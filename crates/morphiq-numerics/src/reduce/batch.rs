@@ -344,6 +344,17 @@ impl Operation for Squares {
 }
 
 impl Operation for Maximum {
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        ordered_contiguous_rows(rows, self, out)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64 {
+        super::max_abs(contiguous_row(rows, row))
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
     fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
         if rows.column_stride != 1 {
             return false;
@@ -363,11 +374,9 @@ impl Operation for Maximum {
 
     #[inline]
     fn combine(&self, accumulated: f64, term: f64) -> f64 {
-        if term.is_nan() || term > accumulated {
-            term
-        } else {
-            accumulated
-        }
+        // term() clears the sign, so encoding order is magnitude order, with
+        // NaNs above infinity. finish() restores the first original NaN's bits.
+        f64::from_bits(accumulated.to_bits().max(term.to_bits()))
     }
 
     #[cfg(feature = "simd")]

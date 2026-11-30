@@ -241,6 +241,53 @@ fn contiguous_sums_preserve_order_special_values_and_overlapping_rows() {
 }
 
 #[test]
+fn maximum_preserves_magnitude_boundaries_and_first_nan_payload() {
+    let tiny = f64::from_bits(1);
+    let below_normal = f64::from_bits(0x000f_ffff_ffff_ffff);
+    let below_one = f64::from_bits(0x3fef_ffff_ffff_ffff);
+    let above_one = f64::from_bits(0x3ff0_0000_0000_0001);
+    let first_nan = f64::from_bits(0xfff0_0000_0000_0001);
+    let later_nan = f64::from_bits(0x7fff_ffff_ffff_ffff);
+    // These are IEEE-format boundary witnesses, not a recomputed maximum.
+    let logical = vec![
+        vec![-0.0, 0.0, -0.0],
+        vec![-3.0 * tiny, tiny, -2.0 * tiny],
+        vec![below_normal, -f64::MIN_POSITIVE, below_normal],
+        vec![below_one, -1.0, above_one],
+        vec![f64::MAX, f64::NEG_INFINITY, f64::MAX],
+        vec![first_nan, f64::INFINITY, later_nan],
+        vec![f64::INFINITY, first_nan, later_nan],
+        vec![later_nan, first_nan, f64::MAX],
+        vec![-f64::MAX, f64::MIN_POSITIVE, -tiny],
+    ];
+    let expected = [
+        0.0,
+        3.0 * tiny,
+        f64::MIN_POSITIVE,
+        above_one,
+        f64::INFINITY,
+        first_nan,
+        first_nan,
+        later_nan,
+        f64::MAX,
+    ];
+    for layout in [
+        Layout::Row,
+        Layout::Column,
+        Layout::Padded,
+        Layout::PaddedContiguous,
+    ] {
+        let storage = Storage::new(&logical, 3, layout);
+        for split in 0..=logical.len() {
+            let mut out = [f64::NAN; 9];
+            max_abs_rows_into(storage.subview(0, split), &mut out[..split]).unwrap();
+            max_abs_rows_into(storage.subview(split, logical.len()), &mut out[split..]).unwrap();
+            assert_bits(&out, &expected);
+        }
+    }
+}
+
+#[test]
 fn closed_form_integer_rows_are_exact() {
     // Full groups, every scalar remainder count, and a singleton column.
     for (rows, columns) in [(4, 1), (5, 2), (6, 7), (7, 32), (9, 7)] {

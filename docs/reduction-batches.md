@@ -109,7 +109,7 @@ still visits columns in order. A remaining single packet and scalar rows
 use the same recurrence. Other reductions retain one packet at a time.
 Column-major rows load contiguous lane packets. Other strides use bounded
 lane gathers directly from the checked storage, never a packed matrix copy.
-On aarch64, sum, dot, sum-of-squares and complex-energy batches whose column stride is one
+On aarch64, sum, dot, sum-of-squares, maximum and complex-energy batches whose column stride is one
 share a kernel that slices four logical rows up front and advances four
 independent row accumulators. The fixed private operation supplies each term
 and its original scalar tail kernel; dot uses the checked shared vector at
@@ -135,9 +135,18 @@ alignment. The final zero to three rows reuse the corresponding scalar API. This
 uses constant scratch space and the same first-term initialization, ordered
 additions and row-local NaN normalization as the packet route. It is not
 selected on x86, whose packet scheduling is unchanged.
-For contiguous maximum rows, evaluation reuses the existing scalar kernel
-instead of gathering across rows; its arithmetic is already the required
-contract. This layout-specific choice does not affect result bits.
+On other targets, contiguous maximum rows reuse the existing scalar kernel.
+Maximum's scalar combine operation compares the unsigned encodings of
+sign-cleared magnitudes. Nonnegative finite encodings are ordered like their
+values, infinity follows the largest finite value, and NaNs follow infinity.
+Thus any NaN remains a NaN sentinel until the existing row scan restores the
+first original input NaN, including its sign and signaling payload. Integer
+maximum is exact and associative: compiler regrouping of those selections
+does not reassociate floating-point arithmetic or change the selected magnitude.
+Explicit SIMD packets retain their NaN-aware floating comparison implementation.
+Grouped maximum rows complete their folds before restoring NaNs; the scalar
+`max_abs` tail can return at its first NaN. Equal results do not imply equal
+exceptional-input timing.
 Full packets use the available NEON/SSE2/AVX2/AVX-512 backend; x86 cascades
 through narrower available widths before scalar remainders. Zero-sized
 batches/rows return without dispatch.
@@ -166,6 +175,16 @@ inputs are not pre-gathered through the implementation. Source bindings,
 exact scalar-bit/reference tests, explicit shape/error witnesses and the
 determinism corpus support the model-to-execution correspondence. They do
 not claim a verified compiler or processor.
+
+`MaximumEncoding.v` uses `UlpOps.v`'s encoding-order results to prove finite
+maximum magnitude, infinity, empty positive zero and first-original-NaN
+semantics for the unsigned-word fold. Sign-cleared finite words have unique
+values, including positive zero, so finite value equality determines their
+bits. `peak_first` equates zero initialization with first-term initialization;
+integer maximum's associativity permits exact regrouping. The extraction
+driver checks this encoding model against the original scalar model on both
+scalar and row maximum records before comparing with Rust. It reads logical
+rows from the supplied raw storage and strides, without packing through Rust.
 
 Performance qualification must distinguish natural row/column layouts and
 any consumer packing cost, short/tail batches, public-call overhead and

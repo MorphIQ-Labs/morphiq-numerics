@@ -174,3 +174,13 @@ Print Assumptions ReductionBatch.squares_rows_bound.
 Print Assumptions ReductionBatch.maximum_rows_exact.
 Print Assumptions ReductionBatch.maximum_rows_nan.
 Print Assumptions ReductionBatch.complex_rows_bound.
+
+From Binary64 Require MaximumEncoding.
+Print Assumptions MaximumEncoding.magnitude_value.
+Print Assumptions MaximumEncoding.positive_value_injective.
+Print Assumptions MaximumEncoding.peak_first.
+Print Assumptions MaximumEncoding.encoding_maximum_finite.
+Print Assumptions MaximumEncoding.encoding_maximum_nan.
+Print Assumptions MaximumEncoding.encoding_maximum_infinity.
+Print Assumptions MaximumEncoding.encoding_maximum_empty.
+Print Assumptions MaximumEncoding.maximum_encoding_associative.
