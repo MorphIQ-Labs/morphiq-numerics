@@ -183,7 +183,7 @@ the largest. MorphIQ Risk's published `2.5e-16` is therefore proved only up to
 was false (section 3: `bivariate_norm_cdf(-0.21101192279835226, -0.0014549743776884816, 0.925)`
 was `2.58e-16` from the exact value). The closed-form regimes (independent,
 countermonotone: `1.7e-16`; comonotone and the saturated limits: `5.7e-17`) are
-derived from the same `norm_cdf` contract by a few lines, not machine-checked.
+proved from the same `norm_cdf` contract (section 6.2).
 The high-correlation branch is proved at `2.708e-16` for `rho > 0` and
 `3.333e-16` for `rho < 0` (`formal/bivariate/BvnHighEnd.v`: `high_pos_end`,
 `high_neg_end_diff`, `high_neg_end_zero`; rounded up in the fourth digit in
@@ -206,6 +206,42 @@ are worst-case alignments of every rounding.
 bounded forms report only the absolute bound. A caller that divides by a small
 probability carries `error` as the error of the quotient's numerator and must refuse
 the quotient where `error` is not far below the value (section 8).
+
+### 6.2 Closed forms and saturated thresholds
+
+[`formal/bivariate/BvnClosed.v`](../formal/bivariate/BvnClosed.v) proves these on
+the kernel of section 6.5, for finite thresholds:
+
+| Case | Bound | Theorem |
+| --- | --- | --- |
+| A threshold at or beyond `39` in magnitude on the saturating side (`x <= -39` or `y >= 39`), any correlation | `5.7e-17` | `saturated_ok` |
+| `rho = 1` | `5.7e-17` | `public_comonotone_ok` |
+| `rho = -1` | `1.7e-16` | `public_countermonotone_ok` |
+| `\|rho\| < 2^-52` | `1.7e-16` | `public_independent_ok` |
+
+The theorems take ordered thresholds `x <= y`; `cdf_swap` shows swapped ones run
+the same operations. Infinite thresholds are tested, not covered here.
+
+**The independent case needs more than a sum of worst cases.** Its error is the
+product's rounding, the two distribution values' errors weighted by each other,
+and the correlation's contribution, at most
+`2^-52 (1 + 2^-30) phi(x) phi(y)`. Taking each at its own worst case gives about
+`2.0e-16`, more than the published bound. They are not simultaneous: the
+distribution values' weights fall below 1 by their upper tails exactly where the
+density is large. The proof uses `phi(t)^2 <= 31/2000 + 49/100 (1 - Phi(t))`
+for `t >= 0` (`dens_square`) when both thresholds are non-negative, and when one
+is negative the product is at most `1/2` and rounds with half the error. The
+margin is small: the proved sum is below `1.7e-16` by less than one part in
+`5000`.
+
+Hypotheses (`NcdfContract` and the theorem statements):
+- **From a library contract:** `norm_cdf` returns, in `[0, 1]`, the rounding of
+  a value within `1e-33` of the exact distribution function
+  ([normal.md](normal.md)).
+- **Cited:** the exact value in each case (Plackett's identity for the
+  independent case; `Phi(min(x, y))` at `rho = 1`;
+  `max(0, Phi(x) - Phi(-y))` at `rho = -1`) and, for saturated thresholds, the
+  Fréchet bounds `Phi(x) + Phi(y) - 1 <= P <= min(Phi(x), Phi(y))`.
 
 ### 6.5 What ties the proofs to the shipped code
 
@@ -266,26 +302,27 @@ that the kernel's pieces return the proofs' values:
   (`high_finish_pos`, `_neg_diff`, `_neg_zero`) and the whole branch for each sign
   (`high_pos_composite`, `high_neg_diff_composite`, `high_neg_zero_composite`).
 
+Three conditions are derived from the kernel:
+
+| Derived | Theorem |
+| --- | --- |
+| The closed form's exponent arguments, `rnd(-x/2)` in the kernel and `-(x/2)` in the proof, give the same `exp`: they differ only below `2^-1000`, where `exp` returns 1 (`exp_contract_tiny`, from the contract `exp` meets) | `half_exp`, used by `closed_form_ok`; `BvnTies.exp_contract_tiny` |
+| The rule the kernel selects by its binary64 limits covers the correlation up to the decimal limit that rule's theorem states, and `\|rho\| >= 2^-52` | `BvnTies.low_rule_limit_ok` |
+| A node meeting its rule's data has the magnitudes `kernel_low_ok` requires | `BvnTies.node_ranges_ok` |
+
 What is **not** established by these theorems, and stays a hypothesis of them or of the proofs:
 
 1. The library functions: the theorems take `exp`, `sin`, `norm_cdf` as finite functions of the relation
    `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
-   and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`.
-2. The closed form's exponent arguments are `rnd(-x/2)`; the proof writes `-(x/2)`. They are one number unless
-   `x` (the exponent sum `sg` or `hk`) is a nonzero binary64 below `2^-1000`, where the halving rounds by under `2^-1075`
-   and `exp` is 1 either way; `closed_form_ok` assumes the case away (`Hh1`, `Hh2`). This is a gap in what the proof
-   models, found by the comparison.
-3. The proofs' ranges, as hypotheses of the composites: thresholds below 39 in magnitude, `a = sqrt((1 - |rho|)(1 + |rho|))`
+   and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
+   takes `exp`'s value of 1 below `2^-1000`.
+2. The proofs' ranges, as hypotheses of the composites: thresholds below 39 in magnitude, `a = sqrt((1 - |rho|)(1 + |rho|))`
    in `(0, 0.381]`, `hk` below the cutoff, and the computed `bs` and `hk` with `-(4 hk) <= bs` (true for their exact
    values; for the computed ones it can fail by an ulp of rounding only where the products are near the
    subnormals), and the closed form's inputs at the last scale.
-4. The low rule's limits are binary64 values (`0.055` is `0.0550000000000000002...`) where the packaged theorems
-   `low_4`, ... state decimal limits; the margin `L + 2e-4 <= sin A` of each rule is far wider than the rounding,
-   but the instances are not re-derived at the binary64 limits.
-5. The stored abscissas and weights are the roundings of the exact rule's: `BvnData.v` and the generator, as before
-   (the kernel's tables are the same encodings), and the per-node ranges (`node_ranges`) that the low theorems'
-   `ok` hypotheses imply are not re-derived from `ok`.
-6. The hypotheses of `J_bound` on the panels' node terms (`Hnodes`, `Hsum`) are those of BvnHighPanels.v and
+3. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
+   rule's data (`nodes_match`, `ok`): `BvnData.v` and the generator (the kernel's tables are the same encodings).
+4. The hypotheses of `J_bound` on the panels' node terms (`Hnodes`, `Hsum`) are those of BvnHighPanels.v and
    `node_error`; the kernel's list of node terms is `panel_terms`, which is what they are applied to by reading.
 
 ### 6.6 Mutation witnesses for the scalar kernel
