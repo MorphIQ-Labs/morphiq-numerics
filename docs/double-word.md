@@ -87,14 +87,34 @@ on every target when a result word is a NaN:
   infinity, or an overflowing step), and it is the canonical quiet NaN
   `7ff8000000000000`.
 
+`DoubleWord::neg` and `from_f64` do no arithmetic and are outside this rule:
+`neg` flips each word's sign bit, a NaN's included, and `from_f64(x)` stores
+`x` unchanged with a `+0` trailing word.
+
 IEEE 754 leaves both choices to the implementation: which payload survives
 depends on operand order, which a compiler may change, and processors differ in
 the NaN an invalid operation creates. Words that are not NaN are unchanged.
 
 The rule lives in the public functions. Each wraps a crate-internal function that
 carries the unchanged operation sequence; the library's kernels, whose operands
-are proved finite, and the extraction cross-checks use those. Checked operations
-return only finite results.
+are proved finite, and the proofs of the bounds are stated for those sequences.
+Checked operations return only finite results.
+
+**Machine-checked.** [`formal/binary64/EftNan.v`](../formal/binary64/EftNan.v)
+transcribes the rule over each operation sequence and proves:
+
+| Guarantee | Theorem |
+|---|---|
+| The one test over both words applies the rule to each | `ef_pair_words` |
+| A word that is not a NaN is the operation sequence's, so finite results are the ones the bounds describe | `ef_nan_number`, `ef_pair_numbers` |
+| A NaN word is the first NaN operand word, unchanged | `ef_nan_first` |
+| With no NaN operand, a NaN word is `7ff8000000000000` | `ef_nan_created` |
+| The result is the same whichever NaN the arithmetic produced | `ef_pair_independent` |
+
+It assumes that the compiler and the processor round as IEEE 754 defines, so
+that they agree on which words are NaN. Tested, not proved: the extracted Coq
+returns the public functions' words, NaN bits included, on the internal
+cross-check corpus.
 
 ## Double-word numbers
 

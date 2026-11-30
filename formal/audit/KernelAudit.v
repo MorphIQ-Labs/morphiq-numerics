@@ -1682,3 +1682,14 @@ Print Assumptions UlpOps.u_ordered_adjacent.
 Print Assumptions UlpOps.u_ordered_infinities.
 Print Assumptions UlpOps.u_ordered_nan.
 Print Assumptions UlpOps.u_ulps_between_spec.
+From Binary64 Require EftNan.
+Print Assumptions EftNan.ef_nan_number.
+Print Assumptions EftNan.ef_pair_words.
+Print Assumptions EftNan.finite_not_nan.
+Print Assumptions EftNan.ef_pair_numbers.
+Print Assumptions EftNan.find_first.
+Print Assumptions EftNan.ef_nan_first.
+Print Assumptions EftNan.ef_nan_created.
+Print Assumptions EftNan.same_number_class.
+Print Assumptions EftNan.ef_nan_independent.
+Print Assumptions EftNan.ef_pair_independent.
