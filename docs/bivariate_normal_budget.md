@@ -131,10 +131,11 @@ bit with the Rust (`docs/bivariate_normal.md` section 6.5), and `BvnRefineLow.v`
 its pieces equal the Coq functions this budget is about: `node_angle_ok` (`angle`), `low_node_ok`
 (`node_term`, with `argnc`'s `p` and `q` as the table stores them), `low_sum_ok` (`acc`),
 `low_finish_ok` (`finish`, `PRODUCT_EXACT_FLOOR` included) and `kernel_low_ok` (`Rhat` of `BvnTop.v`),
-under the magnitude bounds the proofs give and the library relations of item 1; the per-node
-ranges (`node_ranges`) and the match of the stored table to the proof's `NodeS` records
-(`nodes_match`) are hypotheses of `kernel_low_ok`; the match rests, as before, on the generator
-and the enclosures of `BvnData.v`.
+under the magnitude bounds the proofs give and the library relations of item 1. `kernel_low_ok`
+takes the per-node ranges (`node_ranges`), which `BvnTies.node_ranges_ok` derives from a node's rule
+data, and the match of the stored table to the proof's `NodeS` records (`nodes_match`), which rests
+on the generator and the enclosures of `BvnData.v`. `BvnTies.low_rule_limit_ok` shows the rule the
+kernel selects covers the correlation at the limit its theorem states.
 
 The global axioms of `BvnBudget.low_N` are Coq's classical-real axioms
 (`classic`, `sig_forall_dec`, `sig_not_dec`, `functional_extensionality_dep`,

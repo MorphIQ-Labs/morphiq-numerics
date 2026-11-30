@@ -302,26 +302,27 @@ that the kernel's pieces return the proofs' values:
   (`high_finish_pos`, `_neg_diff`, `_neg_zero`) and the whole branch for each sign
   (`high_pos_composite`, `high_neg_diff_composite`, `high_neg_zero_composite`).
 
+Three conditions are derived from the kernel:
+
+| Derived | Theorem |
+| --- | --- |
+| The closed form's exponent arguments, `rnd(-x/2)` in the kernel and `-(x/2)` in the proof, give the same `exp`: they differ only below `2^-1000`, where `exp` returns 1 (`exp_contract_tiny`, from the contract `exp` meets) | `half_exp`, used by `closed_form_ok`; `BvnTies.exp_contract_tiny` |
+| The rule the kernel selects by its binary64 limits covers the correlation up to the decimal limit that rule's theorem states, and `\|rho\| >= 2^-52` | `BvnTies.low_rule_limit_ok` |
+| A node meeting its rule's data has the magnitudes `kernel_low_ok` requires | `BvnTies.node_ranges_ok` |
+
 What is **not** established by these theorems, and stays a hypothesis of them or of the proofs:
 
 1. The library functions: the theorems take `exp`, `sin`, `norm_cdf` as finite functions of the relation
    `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
-   and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`.
-2. The closed form's exponent arguments are `rnd(-x/2)`; the proof writes `-(x/2)`. They are one number unless
-   `x` (the exponent sum `sg` or `hk`) is a nonzero binary64 below `2^-1000`, where the halving rounds by under `2^-1075`
-   and `exp` is 1 either way; `closed_form_ok` assumes the case away (`Hh1`, `Hh2`). This is a gap in what the proof
-   models, found by the comparison.
-3. The proofs' ranges, as hypotheses of the composites: thresholds below 39 in magnitude, `a = sqrt((1 - |rho|)(1 + |rho|))`
+   and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
+   takes `exp`'s value of 1 below `2^-1000`.
+2. The proofs' ranges, as hypotheses of the composites: thresholds below 39 in magnitude, `a = sqrt((1 - |rho|)(1 + |rho|))`
    in `(0, 0.381]`, `hk` below the cutoff, and the computed `bs` and `hk` with `-(4 hk) <= bs` (true for their exact
    values; for the computed ones it can fail by an ulp of rounding only where the products are near the
    subnormals), and the closed form's inputs at the last scale.
-4. The low rule's limits are binary64 values (`0.055` is `0.0550000000000000002...`) where the packaged theorems
-   `low_4`, ... state decimal limits; the margin `L + 2e-4 <= sin A` of each rule is far wider than the rounding,
-   but the instances are not re-derived at the binary64 limits.
-5. The stored abscissas and weights are the roundings of the exact rule's: `BvnData.v` and the generator, as before
-   (the kernel's tables are the same encodings), and the per-node ranges (`node_ranges`) that the low theorems'
-   `ok` hypotheses imply are not re-derived from `ok`.
-6. The hypotheses of `J_bound` on the panels' node terms (`Hnodes`, `Hsum`) are those of BvnHighPanels.v and
+3. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
+   rule's data (`nodes_match`, `ok`): `BvnData.v` and the generator (the kernel's tables are the same encodings).
+4. The hypotheses of `J_bound` on the panels' node terms (`Hnodes`, `Hsum`) are those of BvnHighPanels.v and
    `node_error`; the kernel's list of node terms is `panel_terms`, which is what they are applied to by reading.
 
 ### 6.6 Mutation witnesses for the scalar kernel

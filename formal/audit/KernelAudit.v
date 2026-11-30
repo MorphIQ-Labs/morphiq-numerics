@@ -1805,3 +1805,12 @@ Print Assumptions BvnClosed.public_independent_ok.
 Print Assumptions BvnClosed.public_comonotone_ok.
 Print Assumptions BvnClosed.public_countermonotone_ok.
 Print Assumptions BvnClosed.cdf_swap.
+Require BvnTies.
+Print Assumptions BvnTies.below_limit.
+Print Assumptions BvnTies.limit_below.
+Print Assumptions BvnTies.limit_value.
+Print Assumptions BvnTies.low_rule_limit_ok.
+Print Assumptions BvnTies.exp_contract_tiny.
+Print Assumptions BvnTies.node_ranges_ok.
+Print Assumptions BvnRefineHigh.half_exp.
+Print Assumptions BvnLift.exb_half_rnd.

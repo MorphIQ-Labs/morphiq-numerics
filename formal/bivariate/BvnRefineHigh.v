@@ -209,22 +209,38 @@ Section ClosedForm.
 Variables (L : lib) (expT nc : R -> R).
 Hypotheses (Hexp : lib_exp_rel L expT 1 2) (Hnc : lib_ncdf_rel L nc).
 
+(** [exp] of an argument this small is 1, as any [exp] meeting its contract returns
+    ([BvnTies.exp_contract_tiny]). *)
+Hypothesis Htiny : forall v, Rabs v <= bpow radix2 (-1000) -> expT v = 1.
+
+(** A halved exponent argument may round only below [2^-1000], where [exp] is 1 for
+    the rounded and the exact half alike. *)
+Lemma half_exp r : fmtF r -> expT (rndF (- r / 2)) = expT (- (r / 2)).
+Proof.
+  intros F. replace (- r / 2) with (- (r / 2)) by field.
+  destruct (Req_dec r 0) as [-> | N].
+  { replace (- (0 / 2)) with 0 by field. rewrite round_0 by apply valid_rnd_N. reflexivity. }
+  destruct (Rle_lt_dec (bpow radix2 (-1000)) (Rabs r)) as [Big | Small].
+  - f_equal. apply round_generic; [apply valid_rnd_N | ]. apply generic_format_opp.
+    change 2 with (bpow radix2 1). apply fmtF_div_pow2; [exact F | exact Big | lia].
+  - assert (H : Rabs (- (r / 2)) <= bpow radix2 (-1000)).
+    { unfold Rdiv. rewrite Rabs_Ropp, Rabs_mult, (Rabs_pos_eq (/ 2)) by lra.
+      pose proof (Rabs_pos r). lra. }
+    rewrite (Htiny _ H). apply Htiny.
+    apply abs_round_le_generic; [apply FLT_exp_valid; exact (eq_refl : Prec_gt_0 53)
+      | apply valid_rnd_N | apply fmtF_bpow; lia | exact H].
+Qed.
+
 (** Genz's closed form on the last scale: the kernel's [closed_form] is the proof's
     [closed_k]. Its two exponent arguments are halves, [rnd (-x / 2)], which the
-    proof writes [-(x / 2)]: the two are one number unless [x] is a nonzero binary64
-    below [2^-1000] in magnitude, where the halving rounds (by under [2^-1075], and
-    [exp] of so small an argument is 1 either way); the hypotheses [Hh1] and [Hh2]
-    exclude that case, and are the only inputs on which the kernel and the proof's
-    function are not proved equal. *)
+    proof writes [-(x / 2)]; [half_exp] shows [exp] agrees on the two. *)
 Lemma closed_base_ok sf bsf hkf s bs hk :
   exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3 / 1000 ->
   exb bsf bs 0 -> 0 <= bs -> bs <= 4001 / 10 * (s * s) ->
   exb hkf hk 11 -> - (4 * hk) <= bs -> hk < 1400 ->
-  (rndF (rndF (bs / rndF (s * s)) + hk) = 0 \/ bpow radix2 (-1000) <= Rabs (rndF (rndF (bs / rndF (s * s)) + hk))) ->
-  (hk = 0 \/ bpow radix2 (-1000) <= Rabs hk) ->
   exb (closed_base L sf bsf hkf) (closed_k expT sqrtF nc s bs hk) 100.
 Proof.
-  intros Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400 Hh1 Hh2.
+  intros Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400.
   unfold closed_k. rnd2F.
   assert (Hss : s * s <= 9 / 1000000) by nra.
   assert (Hss0 : 1 / 10 ^ 16 <= s * s) by nra.
@@ -270,21 +286,20 @@ Proof.
   set (sg := rndF (rndF (bs / ass) + hk)) in *.
   assert (Hsg0 : 0 <= sg).
   { apply sum_nonneg; [exact Fhk | exact Hbs0 | exact Hc | | exact Hass1]. eapply Rlt_le_trans; [apply bpow_gt_0 | exact Hass0]. }
-  assert (Hh1' : exb (fneg (bsf /f (sf *f sf) +f hkf) /f k2) (- (sg / 2)) 55).
-  { eapply exb_cong; [ | apply Ropp_div].
-    eapply exb_weak; [apply (exb_half _ _ 55 (exb_neg _ _ _ Hsg)); [ | unfold cl; lia] | unfold cl; lia].
-    destruct Hh1 as [H | H]; [left; rewrite H; ring | right; rewrite Rabs_Ropp; exact H]. }
-  assert (Hh2' : exb (fneg hkf /f k2) (- (hk / 2)) 11).
-  { eapply exb_cong; [ | apply Ropp_div].
-    eapply exb_weak; [apply (exb_half _ _ 11 (exb_neg _ _ _ Hhk)); [ | unfold cl; lia] | unfold cl; lia].
-    destruct Hh2 as [H | H]; [left; rewrite H; ring | right; rewrite Rabs_Ropp; exact H]. }
+  assert (Hh1' : exb (fneg (bsf /f (sf *f sf) +f hkf) /f k2) (rndF (- sg / 2)) 55).
+  { eapply exb_weak; [apply (exb_half_rnd _ _ 55 (exb_neg _ _ _ Hsg)); unfold cl; lia | unfold cl; lia]. }
+  assert (Hh2' : exb (fneg hkf /f k2) (rndF (- hk / 2)) 11).
+  { eapply exb_weak; [apply (exb_half_rnd _ _ 11 (exb_neg _ _ _ Hhk)); unfold cl; lia | unfold cl; lia]. }
+  assert (Fsg : fmtF sg) by (rewrite <- (exb_val _ _ _ Hsg); apply B_fmt).
   assert (Hhklo : - 1 <= hk) by nra.
   assert (Hb : exb (fsqrt bsf) (sqrtF bs) 0).
   { unfold sqrtF. eapply exb_weak; [eapply exb_sqrt; [exact Hbs | exact Hbs0 | lia] | lia]. }
   assert (He1 : exb (lib_exp L (fneg (bsf /f (sf *f sf) +f hkf) /f k2)) (expT (- (sg / 2))) 2).
-  { eapply exb_lib_exp; [exact Hexp | exact Hh1' | lra]. }
+  { rewrite <- (half_exp sg Fsg). eapply exb_lib_exp; [exact Hexp | exact Hh1' | ].
+    apply rnd_le_fmt; [exact fmtF_one | lra]. }
   assert (He2 : exb (lib_exp L (fneg hkf /f k2)) (expT (- (hk / 2))) 2).
-  { eapply exb_lib_exp; [exact Hexp | exact Hh2' | lra]. }
+  { rewrite <- (half_exp hk Fhk). eapply exb_lib_exp; [exact Hexp | exact Hh2' | ].
+    apply rnd_le_fmt; [exact fmtF_one | lra]. }
   assert (Hv : exb (fneg (fsqrt bsf) /f sf) (rndF (- sqrtF bs / s)) 27) by lift_to.
   assert (Hnn : exb (lib_norm_cdf L (fneg (fsqrt bsf) /f sf)) (nc (rndF (- sqrtF bs / s))) 0).
   { eapply exb_lib_ncdf; [exact Hnc | exact Hv]. }
@@ -298,13 +313,11 @@ Lemma closed_form_ok sf bsf hkf s bs hk :
   exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3 / 1000 ->
   exb bsf bs 0 -> 0 <= bs -> bs <= 4001 / 10 * (s * s) ->
   exb hkf hk 11 -> - (4 * hk) <= bs -> hk < 1400 ->
-  (rndF (rndF (bs / rndF (s * s)) + hk) = 0 \/ bpow radix2 (-1000) <= Rabs (rndF (rndF (bs / rndF (s * s)) + hk))) ->
-  (hk = 0 \/ bpow radix2 (-1000) <= Rabs hk) ->
   flt (fsqrt bsf) (k20 *f sf) = true ->
   exists E r, Rabs r <= 2 / 10 ^ 20 /\ exb (closed_form L sf bsf hkf) (closed_k2 expT sqrtF nc s bs hk r) E.
 Proof.
-  intros Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400 Hh1 Hh2 Hg.
-  pose proof (closed_base_ok sf bsf hkf s bs hk Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400 Hh1 Hh2) as HE0.
+  intros Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400 Hg.
+  pose proof (closed_base_ok sf bsf hkf s bs hk Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400) as HE0.
   unfold closed_form. rewrite Hg.
   destruct (fge hkf k16) eqn:E16; cbv iota.
   - apply (fge_iff hkf k16 (exb_fin _ _ _ Hhk) (proj1 exb_k16)) in E16.
