@@ -47,6 +47,7 @@ mod log_radix;
 mod moments;
 mod normal;
 mod trig;
+mod ulp;
 
 fn q128(q: Q128) -> String {
     let (n, m, e) = q.parts();
@@ -269,6 +270,7 @@ fn internal_crosscheck_corpus() {
     trig::write(&mut out);
     checked_division::write(&mut out);
     moments::write(&mut out);
+    ulp::write(&mut out);
     q256_exponent_corpus(&mut out);
     erfcx_accurate_tail_corpus(&mut out);
     erfcx_accurate_exponential_corpus(&mut out);
