@@ -42,6 +42,9 @@
 //! A NaN word of an unchecked result is the first NaN among the operands' words,
 //! in argument order and high before low, unchanged; with no NaN operand it is
 //! the canonical quiet NaN `7ff8000000000000`. Checked results are finite.
+//! [`neg`](DoubleWord::neg) and [`from_f64`](DoubleWord::from_f64) do no
+//! arithmetic: `neg` flips each word's sign bit, and `from_f64` stores its
+//! argument unchanged.
 
 use crate::eft::defined_pair;
 
@@ -75,6 +78,26 @@ impl DoubleWord {
             return Self(Kernel::from_words(hi, lo));
         }
         Self(z)
+    }
+
+    /// The public operation `op` on raw, possibly invalid, words.
+    #[cfg(test)]
+    pub(crate) fn crosscheck_public(op: u8, words: [f64; 4]) -> [f64; 2] {
+        let [a, b, c, d] = words;
+        let x = Self(Kernel::from_words(a, b));
+        let y = Self(Kernel::from_words(c, d));
+        let z = match op {
+            3 => Self::sum(a, b),
+            4 => Self::product(a, b),
+            5 => x.add_f64(c),
+            6 => x.mul_f64(c),
+            7 => x.div_f64(c),
+            8 => x.add(y),
+            9 => x.sub(y),
+            10 => x.mul(y),
+            _ => x.div(y),
+        };
+        [z.hi(), z.lo()]
     }
 
     /// `x` as a double-word number, `x + 0`.

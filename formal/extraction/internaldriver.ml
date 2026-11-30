@@ -114,6 +114,32 @@ let compute op args =
            let w x = z_of_u64 (hex x) in
            String.concat " " (List.map show_bits (x_checked_op (w o) (w a) (w b) (w c) (w d)))
        | _ -> failwith "checked_op takes an operation and four binary64 words")
+  | "eft_public" ->
+      (match args with
+       | [o; a; b; c; d] ->
+           let w x = z_of_u64 (hex x) in
+           String.concat " " (List.map show_bits (x_eft_public (w o) (w a) (w b) (w c) (w d)))
+       | _ -> failwith "eft_public takes an operation and four binary64 words")
+  | "splitmix" ->
+      (match args with
+       | [x] -> String.concat " " (List.map show_bits (x_splitmix (z_of_u64 (hex x))))
+       | _ -> failwith "splitmix takes a state")
+  | "xoshiro" ->
+      (match args with
+       | [a; b; c; d] ->
+           let w x = z_of_u64 (hex x) in
+           String.concat " " (List.map show_bits (x_xoshiro (w a) (w b) (w c) (w d)))
+       | _ -> failwith "xoshiro takes four state words")
+  | "normal_pair" ->
+      (match args with
+       | [a; b] ->
+           String.concat " " (List.map show_bits (x_normal_pair (z_of_u64 (hex a)) (z_of_u64 (hex b))))
+       | _ -> failwith "normal_pair takes two words")
+  | "ulp" ->
+      (match args with
+       | [a; b] ->
+           String.concat " " (List.map show_bits (x_ulp (z_of_u64 (hex a)) (z_of_u64 (hex b))))
+       | _ -> failwith "ulp takes two binary64 words")
   | "moments" ->
       (match args with
        | k :: n :: samples ->

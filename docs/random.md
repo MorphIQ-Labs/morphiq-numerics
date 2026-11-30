@@ -153,11 +153,66 @@ implementation meets the specification everywhere:
 - `cos` on `[0, π/4]`, within [LM]'s range for `cos` ([sin_cos.md](sin_cos.md)
   §2);
 - `sin` on `[0, π/4]`: [LM] covers `φ ≤ 1.4422·2^−26` and `φ ≥ 2^−24`. Between
-  them, every `φ` the specification can produce, 70,041,414 angles, is checked
+  them, every `φ` the specification can produce, 54,637,168 angles, is checked
   exhaustively in `src/trig/tests.rs`: for each, the fast path's rounding test
-  decides it, or the accurate path's certified `2^−198` enclosure rounds to a
-  single binary64 (162,630 angles). Both arguments rest on the certified bounds
-  of [sin_cos.md](sin_cos.md) §4–§6.
+  decides it, or every value within `2^−197` of the accurate path's result
+  rounds to a single binary64 (133,702 angles). The test asserts both counts.
+  Both arguments rest on the certified bounds of [sin_cos.md](sin_cos.md)
+  §4–§6.
+
+## Machine-checked
+
+[`formal/binary64/RandomStreams.v`](../formal/binary64/RandomStreams.v)
+transcribes the streams, the jumps and the uniform maps, and proves:
+
+| Guarantee | Theorem |
+|---|---|
+| Mix13 is a bijection on 64-bit words (injective) | `rs_mix_injective` |
+| `Xoshiro256PlusPlus::new` never gives the all-zero state | `rs_seed_nonzero` |
+| `from_state` refuses exactly the all-zero state | `rs_from_state_spec` |
+| No other state steps to the all-zero state | `rs_step_injective_zero` |
+| The generated polynomial `p` satisfies `p(M) = 0` | `characteristic_annihilates` |
+| `jump` returns the state `2^128` steps ahead | `rs_jump_ok` |
+| `long_jump` returns the state `2^192` steps ahead | `rs_long_jump_ok` |
+| `unit_closed_open` is exact, in `[0, 1)` | `rs_closed_open_ok` |
+| `unit_open` is exact, an odd multiple of `2^−53` in `(0, 1)` | `rs_open_ok` |
+| `unit_open` of the complemented word is exactly `1 − u` | `rs_open_symmetric` |
+
+The proof checks `p(M) = 0` on the 256 basis states, and that the embedded jump
+words are `x^(2^128)` and `x^(2^192)` reduced by `p`, by computation inside Coq.
+`generators/xoshiro256_jump.py` writes `p` to
+`formal/binary64/XoshiroData.v`.
+
+### Normal pairs
+
+[`formal/trig/NormalPairStrong.v`](../formal/trig/NormalPairStrong.v)
+transcribes `normal_pair` over the transcriptions of `unit_open`, `ln`, `sqrt`
+and `sincos`, and proves:
+
+| Guarantee | Theorem |
+|---|---|
+| `RN(2π)` is the constant the code holds | `np_tau_nearest` |
+| `ρ` is `RN(√(−2·RN(ln u1)))`, in `[2^−26, 1098/128]` | `np_rho_ok` |
+| `φ` is `RN(RN(2π)·m·2^−53)`, in `[0, π/4]` | `np_phi_ok` |
+| Neither product underflows: `cos φ ≥ 0.7`, and `sin φ` is `0` at `m = 0` and at least `2^−51` otherwise | `np_angle_magnitudes` |
+| Both results are the specification's correctly rounded products | `np_pair_ok` |
+
+`np_pair_ok` holds under these hypotheses:
+
+| Hypothesis | Kind |
+|---|---|
+| `TrigSinLM`, `TrigCosLM`, `NormalPairLnLM`: the midpoint distances [LM] publishes for `sin`, `cos` and `ln` | cited |
+| `NormalPairSinChecked`: correct rounding of `sin` at the 54,637,168 angles above | computed by the exhaustive test, not proved in Coq |
+
+**Cited, not proved:** the period `2^256 − 1` (Blackman and Vigna), and so that
+the subsequences `jump` and `long_jump` separate do not overlap.
+
+**Assumptions.** The Rust compiler and the processor implement 64-bit wrapping
+integer operations, rotations, the integer-to-binary64 conversion and binary64
+multiplication as the language and IEEE 754 define them.
+
+**Tested, not proved:** the extracted Coq returns the Rust's words, for the
+streams, jumps, uniforms and pairs, on the internal cross-check corpus.
 
 ## Checked by
 
