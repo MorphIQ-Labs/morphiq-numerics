@@ -373,7 +373,7 @@ pub fn log_diff_exp(a: f64, b: f64) -> f64 {
         // Region B: L = ln(1 − w), w = e^dh·e^dl ≤ 1/2·(1 + O(u)).
         let eh = exp(dh);
         if eh == 0.0 {
-            // w < 2^−1075 (and dl may be NaN): y = a within η.
+            // w ≤ 2^−1075·(1 + 2^−43) (dl may be NaN): y = a within η.
             return a;
         }
         ln_1p(-(eh + eh * dl))
