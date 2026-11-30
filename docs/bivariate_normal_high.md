@@ -358,6 +358,8 @@ and within the table's bound of the corresponding expression in `Phi` and `I(0, 
 included. The panels, the closed form at the last scale, the scale and the computed `bs` and `hk`
 are derived there from the kernel. Their remaining hypotheses are the contracts of 6.2(1), the
 table of 6.2(3) and the cited analysis, collected in the record `BvnHighJoin.analysis`.
+`BvnPublic.public_high_pos_ok` and `public_high_neg_ok` state the same bounds for
+`bivariate_norm_cdf`, deriving the ranges of the thresholds and the correlation.
 
 ## 6. What is proved, and what is not
 

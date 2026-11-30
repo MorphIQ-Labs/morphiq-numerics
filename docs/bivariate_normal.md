@@ -310,22 +310,27 @@ Three conditions are derived from the kernel:
 | The rule the kernel selects by its binary64 limits covers the correlation up to the decimal limit that rule's theorem states, and `\|rho\| >= 2^-52` | `BvnTies.low_rule_limit_ok` |
 | A node meeting its rule's data has the magnitudes `kernel_low_ok` requires | `BvnTies.node_ranges_ok` |
 
-What is **not** established by these theorems, and stays a hypothesis of them or of the proofs:
+What is **not** established, and stays a hypothesis of the proofs:
 
 1. The library functions: the theorems take `exp`, `sin`, `norm_cdf` as finite functions of the relation
    `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
    and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
    takes `exp`'s value of 1 below `2^-1000`.
-2. For the low branch, the composition of `kernel_low_ok` with the quadrature's proofs into one bound per
-   correlation.
-3. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
+2. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
    rule's data (`nodes_match`, `ok` in the low branch; `table_near` in the high one): `BvnData.v` and the
    generator (the kernel's tables are the same encodings).
+3. The cited analysis: Plackett's identity (the exact value is a probability), the Gauss-Legendre remainder
+   of each rule, and in the high branch the record `BvnHighJoin.analysis`.
 
-The high branch is joined end to end (`BvnHighJoin.v`, [bivariate_normal_high.md](bivariate_normal_high.md)
-section 5): the kernel's returned value within `2.708e-16` or `3.333e-16`, under items 1 and 3 and the cited
-analysis. Two conditions there are not yet derived from `cdf`: thresholds of magnitude at most 39 (from its
-saturation tests) and `0.925 <= |rho| <= 1 - 2^-53` (from its regime).
+`BvnPublic.v` states each quadrature regime at the public function, for finite ordered thresholds that the
+saturation tests leave (`-39 < x <= y < 39`; `cdf_swap` gives the other order), with the ranges its branch
+theorems need derived from `cdf` and the regime:
+
+| Regime | Returned value against | Bound | Theorem |
+| --- | --- | --- | --- |
+| low, rule of 6 to 24 nodes | `Phi(x) Phi(y) + (1/2 pi) int_0^{asin rho} f` | `2.07e-16` to `3.72e-16`, by rule | `public_low_ok` |
+| high, `rho > 0` | `Phi(x) - J / 2 pi` | `2.708e-16` | `public_high_pos_ok` |
+| high, `rho < 0` | `J / 2 pi + max(0, Phi(x) - Phi(-y))` | `3.333e-16` | `public_high_neg_ok` |
 
 ### 6.6 Mutation witnesses for the scalar kernel
 

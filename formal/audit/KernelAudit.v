@@ -1825,5 +1825,11 @@ Print Assumptions BvnHighJoin.high_pos_bound.
 Print Assumptions BvnHighJoin.integral_neg.
 Print Assumptions BvnHighJoin.high_neg_diff_bound.
 Print Assumptions BvnHighJoin.high_neg_zero_bound.
+Require BvnPublic.
+Print Assumptions BvnPublic.angle_range.
+Print Assumptions BvnPublic.public_low_ok.
+Print Assumptions BvnPublic.high_facts.
+Print Assumptions BvnPublic.public_high_pos_ok.
+Print Assumptions BvnPublic.public_high_neg_ok.
 Print Assumptions BvnRefineHigh.half_exp.
 Print Assumptions BvnLift.exb_half_rnd.
