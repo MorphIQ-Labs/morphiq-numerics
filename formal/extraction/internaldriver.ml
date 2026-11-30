@@ -120,6 +120,16 @@ let compute op args =
            let w x = z_of_u64 (hex x) in
            String.concat " " (List.map show_bits (x_eft_public (w o) (w a) (w b) (w c) (w d)))
        | _ -> failwith "eft_public takes an operation and four binary64 words")
+  | "splitmix" ->
+      (match args with
+       | [x] -> String.concat " " (List.map show_bits (x_splitmix (z_of_u64 (hex x))))
+       | _ -> failwith "splitmix takes a state")
+  | "xoshiro" ->
+      (match args with
+       | [a; b; c; d] ->
+           let w x = z_of_u64 (hex x) in
+           String.concat " " (List.map show_bits (x_xoshiro (w a) (w b) (w c) (w d)))
+       | _ -> failwith "xoshiro takes four state words")
   | "ulp" ->
       (match args with
        | [a; b] ->

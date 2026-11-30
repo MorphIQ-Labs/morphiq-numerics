@@ -47,6 +47,7 @@ mod eft_nan;
 mod log_radix;
 mod moments;
 mod normal;
+mod streams;
 mod trig;
 mod ulp;
 
@@ -273,6 +274,7 @@ fn internal_crosscheck_corpus() {
     moments::write(&mut out);
     ulp::write(&mut out);
     eft_nan::write(&mut out);
+    streams::write(&mut out);
     q256_exponent_corpus(&mut out);
     erfcx_accurate_tail_corpus(&mut out);
     erfcx_accurate_exponential_corpus(&mut out);

@@ -159,6 +159,39 @@ implementation meets the specification everywhere:
   single binary64 (162,630 angles). Both arguments rest on the certified bounds
   of [sin_cos.md](sin_cos.md) §4–§6.
 
+## Machine-checked
+
+[`formal/binary64/RandomStreams.v`](../formal/binary64/RandomStreams.v)
+transcribes the streams, the jumps and the uniform maps, and proves:
+
+| Guarantee | Theorem |
+|---|---|
+| Mix13 is a bijection on 64-bit words (injective) | `rs_mix_injective` |
+| `Xoshiro256PlusPlus::new` never gives the all-zero state | `rs_seed_nonzero` |
+| `from_state` refuses exactly the all-zero state | `rs_from_state_spec` |
+| No other state steps to the all-zero state | `rs_step_injective_zero` |
+| The generated polynomial `p` satisfies `p(M) = 0` | `characteristic_annihilates` |
+| `jump` returns the state `2^128` steps ahead | `rs_jump_ok` |
+| `long_jump` returns the state `2^192` steps ahead | `rs_long_jump_ok` |
+| `unit_closed_open` is exact, in `[0, 1)` | `rs_closed_open_ok` |
+| `unit_open` is exact, an odd multiple of `2^−53` in `(0, 1)` | `rs_open_ok` |
+| `unit_open` of the complemented word is exactly `1 − u` | `rs_open_symmetric` |
+
+The proof checks `p(M) = 0` on the 256 basis states, and that the embedded jump
+words are `x^(2^128)` and `x^(2^192)` reduced by `p`, by computation inside Coq.
+`generators/xoshiro256_jump.py` writes `p` to
+`formal/binary64/XoshiroData.v`.
+
+**Cited, not proved:** the period `2^256 − 1` (Blackman and Vigna), and so that
+the subsequences `jump` and `long_jump` separate do not overlap.
+
+**Assumptions.** The Rust compiler and the processor implement 64-bit wrapping
+integer operations, rotations, the integer-to-binary64 conversion and binary64
+multiplication as the language and IEEE 754 define them.
+
+**Tested, not proved:** the extracted Coq returns the Rust's words on the
+internal cross-check corpus. The pairs' proofs are not part of this file.
+
 ## Checked by
 
 - **Streams:** both reproduce, word for word, the first 64 outputs from six seeds
