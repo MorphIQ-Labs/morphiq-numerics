@@ -183,7 +183,7 @@ the largest. MorphIQ Risk's published `2.5e-16` is therefore proved only up to
 was false (section 3: `bivariate_norm_cdf(-0.21101192279835226, -0.0014549743776884816, 0.925)`
 was `2.58e-16` from the exact value). The closed-form regimes (independent,
 countermonotone: `1.7e-16`; comonotone and the saturated limits: `5.7e-17`) are
-derived from the same `norm_cdf` contract by a few lines, not machine-checked.
+proved from the same `norm_cdf` contract (section 6.2).
 The high-correlation branch is proved at `2.708e-16` for `rho > 0` and
 `3.333e-16` for `rho < 0` (`formal/bivariate/BvnHighEnd.v`: `high_pos_end`,
 `high_neg_end_diff`, `high_neg_end_zero`; rounded up in the fourth digit in
@@ -206,6 +206,42 @@ are worst-case alignments of every rounding.
 bounded forms report only the absolute bound. A caller that divides by a small
 probability carries `error` as the error of the quotient's numerator and must refuse
 the quotient where `error` is not far below the value (section 8).
+
+### 6.2 Closed forms and saturated thresholds
+
+[`formal/bivariate/BvnClosed.v`](../formal/bivariate/BvnClosed.v) proves these on
+the kernel of section 6.5, for finite thresholds:
+
+| Case | Bound | Theorem |
+| --- | --- | --- |
+| A threshold at or beyond `39` in magnitude on the saturating side (`x <= -39` or `y >= 39`), any correlation | `5.7e-17` | `saturated_ok` |
+| `rho = 1` | `5.7e-17` | `public_comonotone_ok` |
+| `rho = -1` | `1.7e-16` | `public_countermonotone_ok` |
+| `\|rho\| < 2^-52` | `1.7e-16` | `public_independent_ok` |
+
+The theorems take ordered thresholds `x <= y`; `cdf_swap` shows swapped ones run
+the same operations. Infinite thresholds are tested, not covered here.
+
+**The independent case needs more than a sum of worst cases.** Its error is the
+product's rounding, the two distribution values' errors weighted by each other,
+and the correlation's contribution, at most
+`2^-52 (1 + 2^-30) phi(x) phi(y)`. Taking each at its own worst case gives about
+`2.0e-16`, more than the published bound. They are not simultaneous: the
+distribution values' weights fall below 1 by their upper tails exactly where the
+density is large. The proof uses `phi(t)^2 <= 31/2000 + 49/100 (1 - Phi(t))`
+for `t >= 0` (`dens_square`) when both thresholds are non-negative, and when one
+is negative the product is at most `1/2` and rounds with half the error. The
+margin is small: the proved sum is below `1.7e-16` by less than one part in
+`5000`.
+
+Hypotheses (`NcdfContract` and the theorem statements):
+- **From a library contract:** `norm_cdf` returns, in `[0, 1]`, the rounding of
+  a value within `1e-33` of the exact distribution function
+  ([normal.md](normal.md)).
+- **Cited:** the exact value in each case (Plackett's identity for the
+  independent case; `Phi(min(x, y))` at `rho = 1`;
+  `max(0, Phi(x) - Phi(-y))` at `rho = -1`) and, for saturated thresholds, the
+  Fréchet bounds `Phi(x) + Phi(y) - 1 <= P <= min(Phi(x), Phi(y))`.
 
 ### 6.5 What ties the proofs to the shipped code
 

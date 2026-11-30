@@ -151,4 +151,5 @@ specifications CoqInterval's `interval` tactic reaches; all are in
   `Phi`.
 * A tighter weight (a double-word `w_i K` rounded once) would lower `b` to about
   `4.5e-16`, about `-0.2e-16` at the top rule; not implemented.
-* `|rho|` at or above `0.925`, `rho = +-1` and `|rho| < 2^-52`.
+* `|rho|` at or above `0.925` ([high branch](bivariate_normal_high.md)), and
+  `rho = +-1` and `|rho| < 2^-52` ([the closed forms](bivariate_normal.md#62-closed-forms-and-saturated-thresholds)).
