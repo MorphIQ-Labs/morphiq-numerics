@@ -87,23 +87,45 @@ on every target when a result word is a NaN:
   infinity, or an overflowing step), and it is the canonical quiet NaN
   `7ff8000000000000`.
 
+`DoubleWord::neg` and `from_f64` do no arithmetic and are outside this rule:
+`neg` flips each word's sign bit, a NaN's included, and `from_f64(x)` stores
+`x` unchanged with a `+0` trailing word.
+
 IEEE 754 leaves both choices to the implementation: which payload survives
 depends on operand order, which a compiler may change, and processors differ in
 the NaN an invalid operation creates. Words that are not NaN are unchanged.
 
 The rule lives in the public functions. Each wraps a crate-internal function that
 carries the unchanged operation sequence; the library's kernels, whose operands
-are proved finite, and the extraction cross-checks use those. Checked operations
-return only finite results.
+are proved finite, and the proofs of the bounds are stated for those sequences.
+Checked operations return only finite results.
+
+**Machine-checked.** [`formal/binary64/EftNan.v`](../formal/binary64/EftNan.v)
+transcribes the rule over each operation sequence and proves:
+
+| Guarantee | Theorem |
+|---|---|
+| The one test over both words applies the rule to each | `ef_pair_words` |
+| A word that is not a NaN is the operation sequence's, so finite results are the ones the bounds describe | `ef_nan_number`, `ef_pair_numbers` |
+| A NaN word is the first NaN operand word, unchanged | `ef_nan_first` |
+| With no NaN operand, a NaN word is `7ff8000000000000` | `ef_nan_created` |
+| The result is the same whichever NaN the arithmetic produced | `ef_pair_independent` |
+
+It assumes that the compiler and the processor round as IEEE 754 defines, so
+that they agree on which words are NaN. Tested, not proved: the extracted Coq
+returns the public functions' words, NaN bits included, on the internal
+cross-check corpus.
 
 ## Double-word numbers
 
 A double-word number is an unevaluated sum `hi + lo` of binary64 numbers with
-`hi = RN(hi + lo)` (Joldes et al. Definition 1.4). The type admits only such
-pairs:
+`hi = RN(hi + lo)` (Joldes et al. Definition 1.4):
 - `from_parts` checks the condition;
-- `sum` and `product` produce exact ones;
-- every operation returns one.
+- `sum` and `product` produce exact ones on their domains;
+- every operation returns one on its proved domain
+  ([checked operations](#checked-operations)). Outside it, for example on
+  overflow, the unchecked operations return whatever the arithmetic produces,
+  and the checked operations reject such a pair as an operand.
 
 | Operation | Algorithm | Relative error bound (Muller–Rideau Table 1) |
 |---|---|---|
@@ -176,9 +198,10 @@ its binary64-model value.
 Each operation above, and the exact constructors `sum` and `product`, has a
 `checked_` form returning `Result<DoubleWord, CheckError>`. It returns the
 unchecked operation's result, bit for bit, exactly when the operands satisfy
-the hypotheses of that operation's IEEE 754 theorem. For such operands the
-theorem proves the result finite, a double-word number, and within the bound in
-the table.
+the hypotheses of that operation's IEEE 754 theorem and the zero screen below
+holds. An accepted result is finite, a double-word number, and within the bound
+in the table; `formal/binary64/CheckedOps.v` proves this of each operation,
+and what each refusal means ([machine-checked proofs](#machine-checked-proofs)).
 
 | Checked | Theorem | Hypotheses checked |
 |---|---|---|
@@ -384,6 +407,22 @@ with Flocq 3.4.3 and math-comp ssreflect 1.14.0, in an image pinned by digest
   - `mul_f64_ieee`, `mul_ieee` (`IEEE64Mul.v`);
   - `div_f64_ieee`, `div_ieee` (`IEEE64Div.v`);
   - `two_sum_ieee`, `fast_two_sum_ieee`, `two_prod_ieee` (`IEEE64Eft.v`).
+- **Results are double-word numbers.** In the binary64 model, `add_f64_dw`,
+  `add_dw_all` (and so subtraction), `Binary64Mul.mul_f64_dw`, `mul_dw`,
+  `div_f64_dw` and `div_dw` prove the returned words satisfy
+  `hi = RN(hi + lo)`: `add_f64` and `mul_f64` from Muller and Rideau's
+  theorems, general addition by carrying their normalized case through
+  commutation, negation and scaling, and the products and quotients because
+  the closing Fast2Sum's correction is smaller than its leading word.
+- **Every checked operation.** `formal/binary64/CheckedOps.v` transcribes the
+  nine checked operations: operand validity, each screen as the Rust decides it
+  (including the exact integer test of a product against a power of two), the
+  divisor and the zero result. `co_*_ok` proves that an accepted call returns
+  the kernel's words, finite, a double-word number and within the bound, and
+  that a refusal names a condition that fails: an invalid operand, a zero
+  divisor, a magnitude, product or quotient-span hypothesis with no admissible
+  exponents, or an exact result of zero. Extraction compares result words and
+  error kinds with the Rust on operands at the screens' boundaries.
 - **`two_prod`'s exactness.** `formal/two-prod/TwoProdBinary64.v` proves
   `two_prod_exact`: for binary64 with ties-to-even, `a · b = p + e` on the
   domain above.

@@ -31,6 +31,10 @@ Print Assumptions Binary64Mul.mul_f64_bound.
 Print Assumptions Binary64Mul.mul_bound.
 Print Assumptions Binary64Div.div_f64_bound.
 Print Assumptions Binary64Div.div_bound.
+Print Assumptions Binary64Add.add_dw_all.
+Print Assumptions Binary64Mul.mul_f64_dw.
+Print Assumptions Binary64Div.div_f64_dw.
+Print Assumptions Binary64Div.div_dw.
 Print Assumptions IEEE64Add.add_f64_ieee.
 Print Assumptions IEEE64Add.add_ieee.
 Print Assumptions IEEE64Add.sub_ieee.

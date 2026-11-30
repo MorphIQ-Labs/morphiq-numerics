@@ -43,9 +43,13 @@ mod asinh;
 mod atan2;
 mod bivariate;
 mod checked_division;
+mod eft_nan;
 mod log_radix;
+mod moments;
 mod normal;
+mod streams;
 mod trig;
+mod ulp;
 
 fn q128(q: Q128) -> String {
     let (n, m, e) = q.parts();
@@ -267,6 +271,10 @@ fn internal_crosscheck_corpus() {
     log_radix::write(&mut out);
     trig::write(&mut out);
     checked_division::write(&mut out);
+    moments::write(&mut out);
+    ulp::write(&mut out);
+    eft_nan::write(&mut out);
+    streams::write(&mut out);
     q256_exponent_corpus(&mut out);
     erfcx_accurate_tail_corpus(&mut out);
     erfcx_accurate_exponential_corpus(&mut out);
@@ -278,6 +286,7 @@ fn internal_crosscheck_corpus() {
     log_diff_exp_corpus(&mut out);
     log_sum_exp_corpus(&mut out);
     log_normalize_corpus(&mut out);
+    interval_corpus(&mut out);
     // Cover the corrected reciprocal's full exponent range, including each
     // power-of-two boundary and its adjacent binary64 values.
     let mut erfcx_rng = SplitMix64::new(0x6572_6663_785f_0001);
@@ -2153,5 +2162,118 @@ fn fast_corpus(out: &mut String) {
         write(-0.5 + 16.5 * unit(&mut rng));
         write(-8.0 + 16.0 * unit(&mut rng));
         write(-23.0 + 46.0 * unit(&mut rng));
+    }
+}
+
+fn interval_line(out: &mut String, a: [f64; 2], b: [f64; 2], unary: bool) {
+    use crate::interval::{FiniteInterval as I, IntervalError};
+    let words = |r: Result<I, IntervalError>| match r {
+        Ok(r) => [0, r.lower().to_bits(), r.upper().to_bits()],
+        Err(IntervalError::InvalidBounds) => [1, 0, 0],
+        Err(IntervalError::Domain) => [2, 0, 0],
+        Err(IntervalError::Range) => [3, 0, 0],
+    };
+    let mut line = |op: u64, result: Result<I, IntervalError>| {
+        write!(out, "interval {op:016x}").unwrap();
+        for v in [a[0], a[1], b[0], b[1]] {
+            write!(out, " {:016x}", v.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for w in words(result) {
+            write!(out, " {w:016x}").unwrap();
+        }
+        out.push('\n');
+    };
+    line(0, I::new(a[0], a[1]));
+    let (Ok(x), Ok(y)) = (I::new(a[0], a[1]), I::new(b[0], b[1])) else {
+        return;
+    };
+    line(1, x.checked_add(y));
+    line(2, x.checked_sub(y));
+    line(3, x.checked_mul(y));
+    line(4, x.checked_div(y));
+    line(11, Ok(x.max(y)));
+    if !unary {
+        return;
+    }
+    line(5, x.checked_square());
+    line(6, x.checked_ln());
+    line(7, x.checked_exp());
+    line(8, x.checked_sqrt());
+    line(9, Ok(x.negated()));
+    line(10, Ok(x.abs()));
+    for v in [a[0], b[0], b[1]] {
+        writeln!(
+            out,
+            "interval_contains {:016x} {:016x} {:016x} : {:016x}",
+            a[0].to_bits(),
+            a[1].to_bits(),
+            v.to_bits(),
+            u64::from(x.contains(v))
+        )
+        .unwrap();
+    }
+}
+
+/// Fixture operands, every interval with special endpoints against every
+/// other, invalid bounds, and random intervals at several scales.
+fn interval_corpus(out: &mut String) {
+    let fixture = include_str!("../../reference/fixtures/interval.json");
+    for case in crate::test_exact::entries(fixture, &["cases"])
+        .iter()
+        .step_by(11)
+    {
+        let w = |name| crate::test_exact::word(case, name);
+        interval_line(out, [w("al"), w("au")], [w("bl"), w("bu")], true);
+    }
+    let special = [
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1000.0,
+        -1.0,
+        -f64::from_bits(1),
+        -0.0,
+        0.0,
+        f64::from_bits(1),
+        1.0,
+        709.782_712_893_384,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NAN,
+    ];
+    let mut intervals = std::vec::Vec::new();
+    for l in special {
+        for u in special {
+            if l <= u && l.is_finite() && u.is_finite() {
+                intervals.push([l, u]);
+            } else {
+                interval_line(out, [l, u], [0.0, 0.0], false);
+            }
+        }
+    }
+    for &a in &intervals {
+        for &b in &intervals {
+            interval_line(out, a, b, b == intervals[0]);
+        }
+    }
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0025);
+    for _ in 0..600 {
+        let mut draw = || {
+            let raw = f64::from_bits(rng.next_u64());
+            let near = (unit(&mut rng) - 0.5) * 1500.0;
+            let v = match rng.next_u64() % 3 {
+                0 if raw.is_finite() => raw,
+                1 => near * 1e-300,
+                _ => near,
+            };
+            let w = match rng.next_u64() % 3 {
+                0 => v,
+                1 => v.next_up(),
+                _ => v + unit(&mut rng) * v.abs(),
+            };
+            if v <= w { [v, w] } else { [w, v] }
+        };
+        let (a, b) = (draw(), draw());
+        interval_line(out, a, b, true);
     }
 }

@@ -93,3 +93,33 @@ position here, so `ulps_between(−0, +0) = 0`.
 - the NaN positions lie outside the infinities;
 - `ulps_between` is symmetric, counts across the subnormal–normal boundary, and
   refuses NaNs.
+
+## Machine-checked
+
+[`formal/binary64/UlpOps.v`](../formal/binary64/UlpOps.v) transcribes the three
+functions on the 64-bit word `x.to_bits()` and proves:
+
+| Guarantee | Theorem |
+| --- | --- |
+| For finite `x`, `ulp(x)` is finite and equals the binary64 format's unit in the last place (Flocq's `ulp`) | `u_ulp_finite` |
+| For finite nonzero `x` with `2^e ≤ \|x\| < 2^(e+1)`, `ulp(x) = 2^(max(e, −1022) − 52)` | `u_ulp_binade` |
+| `ulp(±0) = 2^−1074` | `u_ulp_zero` |
+| `ulp(±∞) = +∞` | `u_ulp_infinite`, `u_infinity_value` |
+| A NaN is returned unchanged | `u_ulp_nan` |
+| Finite positions order as their values do, and both zeros share one | `u_ordered_compare` |
+| Every integer between the extreme finite positions is the position of a finite number | `u_ordered_onto` |
+| Consecutive positions have no finite number between them | `u_ordered_adjacent` |
+| Each infinity is one position beyond the extreme finite number of its sign | `u_ordered_infinities` |
+| A positive NaN lies above `+∞` and a negative NaN below `−∞` | `u_ordered_nan` |
+| The position fits `i64` and its negation cannot overflow | `u_ordered_range` |
+| `ulps_between` is `None` only for a NaN argument; otherwise it is the distance, which fits `u64` | `u_ulps_between_spec` |
+| The word predicate used for NaN is binary64's | `word_nan` |
+
+**Assumptions.** The Rust compiler and the processor implement `to_bits`,
+`from_bits`, `is_nan`, `is_sign_negative` and the integer operations as the
+language and IEEE 754 define them.
+
+**Tested, not proved:** the extracted Coq returns the Rust's words on the
+internal cross-check corpus, which holds both ends and the least significand step
+of every binade of both signs, infinities and NaNs included, and seeded random
+words and pairs.

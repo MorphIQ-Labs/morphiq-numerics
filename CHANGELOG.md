@@ -10,6 +10,13 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.33](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.32...v0.0.33) - 2026-11-30
+
+### Added
+
+- *(formal)* machine-check intervals, checked double words and Moments2 ([#386](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/386))
+- *(formal)* machine-check the log-space functions ([#382](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/382))
+
 ## [0.0.32](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.31...v0.0.32) - 2026-11-29
 
 ### Added

@@ -25,6 +25,7 @@ Require LogNormPdf.
 Require LogDiffExp.
 Require LogSumExp.
 Require LogNormalize.
+Require IntervalOps.
 Require Expm1GeneralReduction Expm1GeneralFast Expm1GeneralAccurate Expm1SmallFast Expm1SmallAccurate Expm1.
 Require LnFastValue Ln1pFast LnFastDecision LnEntry.
 Require LogRadixAccurate LogRadixRounding LogRadixFast LogRadixEntry.
@@ -396,6 +397,37 @@ Definition x_log_normalize outputs x :=
       (0%Z :: bits_of_b64 total :: bits_of_b64 radius :: Coq.Lists.List.map bits_of_b64 entries)%list
   end.
 
+(** FiniteInterval (IntervalOps.v): operation [op] on [[al, au]] and
+    [[bl, bu]]; the refusal code, or zero and the two endpoints. *)
+Definition x_interval_words (r : IntervalOps.outcome) :=
+  match r with
+  | inr r => (0 :: bits_of_b64 (IntervalOps.lo r) :: bits_of_b64 (IntervalOps.hi r) :: nil)%Z
+  | inl IntervalOps.InvalidBounds => (1 :: 0 :: 0 :: nil)%Z
+  | inl IntervalOps.Domain => (2 :: 0 :: 0 :: nil)%Z
+  | inl IntervalOps.Range => (3 :: 0 :: 0 :: nil)%Z
+  end.
+Definition x_interval op al au bl bu :=
+  let a := IntervalOps.Iv (b64_of_bits al) (b64_of_bits au) in
+  let b := IntervalOps.Iv (b64_of_bits bl) (b64_of_bits bu) in
+  x_interval_words
+    match op with
+    | 0%Z => IntervalOps.it_new (b64_of_bits al) (b64_of_bits au)
+    | 1%Z => IntervalOps.it_add a b
+    | 2%Z => IntervalOps.it_sub a b
+    | 3%Z => IntervalOps.it_mul a b
+    | 4%Z => IntervalOps.it_div a b
+    | 5%Z => IntervalOps.it_square a
+    | 6%Z => IntervalOps.it_ln a
+    | 7%Z => IntervalOps.it_exp a
+    | 8%Z => IntervalOps.it_sqrt a
+    | 9%Z => inr (IntervalOps.it_negated a)
+    | 10%Z => inr (IntervalOps.it_abs a)
+    | _ => inr (IntervalOps.it_maximum a b)
+    end.
+Definition x_interval_contains al au v :=
+  if IntervalOps.it_contains (IntervalOps.Iv (b64_of_bits al) (b64_of_bits au)) (b64_of_bits v)
+  then 1%Z else 0%Z.
+
 Definition x_expm1_general x :=
  let xb := b64_of_bits x in
  let '(j,k,_,_,_,_,_,_) := Expm1GeneralReduction.em_reduce xb in
@@ -590,6 +622,141 @@ Definition x_checked_div xh xl yh yl : option(Z*Z) :=
  | None=>None
  end.
 
+(* checked operations and moments *)
+From Binary64 Require CheckedOps.
+Require Moments2Ops.
+Definition x_check_code (e : CheckedOps.co_error) : Z :=
+ match e with
+ | CheckedOps.InvalidOperand => 10
+ | CheckedOps.DivisionByZero => 11
+ | CheckedOps.Outside CheckedOps.Magnitude => 12
+ | CheckedOps.Outside CheckedOps.ProductUnderflow => 13
+ | CheckedOps.Outside CheckedOps.QuotientRange => 14
+ | CheckedOps.Outside CheckedOps.ZeroResult => 15
+ end%Z.
+Definition x_checked_op (op a b c d : Z) : list Z :=
+ let a := b64_of_bits a in let b := b64_of_bits b in
+ let c := b64_of_bits c in let d := b64_of_bits d in
+ let r :=
+  match op with
+  | 0 => CheckedOps.co_sum a b
+  | 1 => CheckedOps.co_product a b
+  | 2 => CheckedOps.co_add_f64 a b c
+  | 3 => CheckedOps.co_add a b c d
+  | 4 => CheckedOps.co_sub a b c d
+  | 5 => CheckedOps.co_mul_f64 a b c
+  | 6 => CheckedOps.co_mul a b c d
+  | 7 => CheckedOps.co_div_f64 a b c
+  | _ => CheckedOps.co_div a b c d
+  end%Z in
+ match r with
+ | inl e => [x_check_code e; 0; 0]%Z
+ | inr (h, l) => [0%Z; bits_of_b64 h; bits_of_b64 l]
+ end.
+Definition x_mo_code {A} (r : Moments2Ops.res A) : Z :=
+ match r with
+ | inr _ => 0
+ | inl Moments2Ops.NonFiniteSample => 1
+ | inl Moments2Ops.CountOverflow => 2
+ | inl Moments2Ops.Empty => 3
+ | inl Moments2Ops.InsufficientSamples => 4
+ | inl Moments2Ops.MomentRange => 5
+ | inl (Moments2Ops.Arithmetic e) => x_check_code e
+ end%Z.
+(* A refused operation keeps the accumulator it was applied to. *)
+Definition x_mo_keep (m : Moments2Ops.moments)
+  (r : Moments2Ops.res Moments2Ops.moments) : Moments2Ops.moments :=
+ match r with inr m' => m' | inl _ => m end.
+Fixpoint x_mo_build (m : Moments2Ops.moments) (xs : list Z)
+  : list Z * Moments2Ops.moments :=
+ match xs with
+ | [] => ([], m)
+ | x :: rest =>
+   let r := Moments2Ops.mo_push m (b64_of_bits x) in
+   let '(codes, last) := x_mo_build (x_mo_keep m r) rest in
+   (x_mo_code r :: codes, last)
+ end.
+Fixpoint x_mo_double (k : nat) (m : Moments2Ops.moments)
+  : list Z * Moments2Ops.moments :=
+ match k with
+ | O => ([], m)
+ | S k =>
+   let r := Moments2Ops.mo_merge m m in
+   let '(codes, last) := x_mo_double k (x_mo_keep m r) in
+   (x_mo_code r :: codes, last)
+ end.
+Definition x_mo_words (m : Moments2Ops.moments) : list Z :=
+ let word b := [bits_of_b64 (fst (Moments2Ops.bv b)); bits_of_b64 (snd (Moments2Ops.bv b));
+                bits_of_b64 (Moments2Ops.be b)] in
+ [Moments2Ops.cnt m; bits_of_b64 (Moments2Ops.anchor m)]
+ ++ word (Moments2Ops.sm m) ++ word (Moments2Ops.sq m).
+Definition x_mo_readout (r : Moments2Ops.res Moments2Ops.estimate) : list Z :=
+ x_mo_code r ::
+ match r with
+ | inr e => [bits_of_b64 (Moments2Ops.ev e); bits_of_b64 (Moments2Ops.ee e)]
+ | inl _ => [0; 0]%Z
+ end.
+Definition x_mo_all (m : Moments2Ops.moments) : list Z :=
+ x_mo_words m ++ x_mo_readout (Moments2Ops.mo_mean m)
+ ++ x_mo_readout (Moments2Ops.mo_variance m)
+ ++ x_mo_readout (Moments2Ops.mo_standard_error m).
+Definition x_moments (k : Z) (xs ys : list Z) : list Z :=
+ let '(ca, a) := x_mo_build Moments2Ops.mo_new xs in
+ let '(cb, b0) := x_mo_build Moments2Ops.mo_new ys in
+ let '(cd, b) := x_mo_double (Z.to_nat k) b0 in
+ let r := Moments2Ops.mo_merge a b in
+ ca ++ cb ++ cd ++ x_mo_all a ++ x_mo_all b
+ ++ (x_mo_code r :: x_mo_all (x_mo_keep a r)).
+
+(* units in the last place *)
+From Binary64 Require UlpOps.
+Definition x_ulp (a b : Z) : list Z :=
+ [UlpOps.u_ulp a; (UlpOps.u_ordered a mod 2 ^ 64)%Z]
+ ++ match UlpOps.u_ulps_between a b with
+    | Some d => [1; d]%Z
+    | None => [0; 0]%Z
+    end.
+
+(* NaN rule of the public eft and DoubleWord operations *)
+From Binary64 Require EftNan.
+Definition x_eft_public (op a b c d : Z) : list Z :=
+ let a := b64_of_bits a in let b := b64_of_bits b in
+ let c := b64_of_bits c in let d := b64_of_bits d in
+ let '(h, l) :=
+  match op with
+  | 0 => EftNan.ef_two_sum a b
+  | 1 => EftNan.ef_fast_two_sum a b
+  | 2 => EftNan.ef_two_prod a b
+  | 3 => EftNan.ef_two_sum a b
+  | 4 => EftNan.ef_two_prod a b
+  | 5 => EftNan.ef_add_f64 a b c
+  | 6 => EftNan.ef_mul_f64 a b c
+  | 7 => EftNan.ef_div_f64 a b c
+  | 8 => EftNan.ef_add a b c d
+  | 9 => EftNan.ef_sub a b c d
+  | 10 => EftNan.ef_mul a b c d
+  | _ => EftNan.ef_div a b c d
+  end%Z in
+ [bits_of_b64 h; bits_of_b64 l].
+
+(* random streams and unit uniforms *)
+From Binary64 Require RandomStreams.
+Definition x_state (s : RandomStreams.state) : list Z :=
+ [RandomStreams.s0 s; RandomStreams.s1 s; RandomStreams.s2 s; RandomStreams.s3 s].
+Definition x_splitmix (x : Z) : list Z :=
+ let '(next, out) := RandomStreams.rs_splitmix x in
+ [next; out; bits_of_b64 (RandomStreams.rs_closed_open out);
+  bits_of_b64 (RandomStreams.rs_open out)] ++ x_state (RandomStreams.rs_new x).
+Definition x_xoshiro (a b c d : Z) : list Z :=
+ let s := RandomStreams.State a b c d in
+ [match RandomStreams.rs_from_state s with Some _ => 1 | None => 0 end%Z]
+ ++ (let '(out, next) := RandomStreams.rs_next s in out :: x_state next)
+ ++ x_state (RandomStreams.rs_jump s) ++ x_state (RandomStreams.rs_long_jump s).
+
+Require NormalPairStrong.
+Definition x_normal_pair (w1 w2 : Z) : list Z :=
+ let '(c, s) := NormalPairStrong.np_pair w1 w2 in [bits_of_b64 c; bits_of_b64 s].
+
 Require TrigTanFastValue.
 Definition x_trig_tan_fast bits negative : option(Z*Z) * option Z :=
  match TrigTanFastValue.trig_tan_fast64 bits negative with
@@ -599,5 +766,5 @@ Definition x_trig_tan_fast bits negative : option(Z*Z) * option Z :=
  | None=>(None,None)
  end.
 
-Extraction "internalcrosscheck.ml" x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail
+Extraction "internalcrosscheck.ml" x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_interval x_interval_contains x_checked_op x_moments x_ulp x_eft_public x_splitmix x_xoshiro x_normal_pair x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail
   x_q256_mul x_q256_add x_q256_to_f64 x_q256_from_f64 x_q256_from_limbs x_q256_top x_q256_mul_pow2.
