@@ -160,6 +160,7 @@ Print Assumptions ReductionBatch.checked_contiguous_end.
 Print Assumptions ReductionBatch.checked_products.
 Print Assumptions ReductionBatch.packet_end_bound.
 Print Assumptions ReductionBatch.packet_index_bound.
+Print Assumptions ReductionBatch.paired_column_index_bound.
 Print Assumptions ReductionBatch.paired_fold_ordered.
 Print Assumptions ReductionBatch.row_identity.
 Print Assumptions ReductionBatch.sum_rows_bound.

@@ -285,6 +285,67 @@ fn closed_form_integer_rows_are_exact() {
 }
 
 #[test]
+fn contiguous_products_use_every_shared_column_and_scalar_tail() {
+    for rows in 0..=9_u32 {
+        for columns in 0..=17_u32 {
+            let logical: Vec<Vec<_>> = (0..rows)
+                .map(|r| (0..columns).map(|c| f64::from(r + c)).collect())
+                .collect();
+            let shared: Vec<_> = (0..columns).map(|c| f64::from(c + 1)).collect();
+            let n = f64::from(columns);
+            // Independent closed forms for sum(c) and sum(c^2), c=0..n-1.
+            let sum_c = n * (n - 1.0) / 2.0;
+            let sum_c2 = n * (n - 1.0) * (2.0 * n - 1.0) / 6.0;
+            for layout in [Layout::Row, Layout::PaddedContiguous, Layout::Column] {
+                let storage = Storage::new(&logical, columns as usize, layout);
+                let mut out = vec![f64::NAN; rows as usize];
+                dot_rows_into(storage.view(), &shared, &mut out).unwrap();
+                for (r, &actual) in (0..rows).zip(&out) {
+                    assert_eq!(actual, f64::from(r) * (sum_c + n) + sum_c2 + sum_c);
+                }
+                sum_squares_rows_into(storage.view(), &mut out).unwrap();
+                for (r, &actual) in (0..rows).zip(&out) {
+                    let r = f64::from(r);
+                    assert_eq!(actual, n * r * r + 2.0 * r * sum_c + sum_c2);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn contiguous_dot_preserves_payload_order_after_created_nans() {
+    let a = f64::from_bits(0xfff0_0000_0000_0042);
+    let b = f64::from_bits(0x7ff8_0000_0000_1234);
+    for shared_nan_at in [2, 3] {
+        let mut shared = [0.0, 2.0, 3.0, 4.0];
+        shared[shared_nan_at] = b;
+        let logical: Vec<Vec<_>> = (0..9)
+            .map(|r| {
+                let mut row = vec![f64::INFINITY, 1.0, 1.0, 1.0];
+                if r % 5 < 4 {
+                    row[r % 5] = a;
+                }
+                row
+            })
+            .collect();
+        for layout in [Layout::Row, Layout::PaddedContiguous, Layout::Column] {
+            let storage = Storage::new(&logical, 4, layout);
+            let mut out = [0.0; 9];
+            dot_rows_into(storage.view(), &shared, &mut out).unwrap();
+            for (r, actual) in out.into_iter().enumerate() {
+                let expected = if r % 5 <= shared_nan_at { a } else { b };
+                assert_eq!(actual.to_bits(), expected.to_bits());
+            }
+        }
+    }
+    let rows = RowBatch::strided(&[-0.0; 4], 9, 4, 0, 1).unwrap();
+    let mut out = [0.0; 9];
+    dot_rows_into(rows, &[1.0, 2.0, 3.0, 4.0], &mut out).unwrap();
+    assert_eq!(out.map(f64::to_bits), [(-0.0_f64).to_bits(); 9]);
+}
+
+#[test]
 fn shapes_are_checked_before_writing_any_output() {
     let rows = RowBatch::row_major(&[1.0; 6], 2, 3).unwrap();
     let wrong_shape = RowBatch::column_major(&[1.0; 6], 3, 2).unwrap();

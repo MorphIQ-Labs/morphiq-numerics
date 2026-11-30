@@ -81,6 +81,16 @@ Proof.
   nia.
 Qed.
 
+Theorem paired_column_index_bound columns pair lane :
+  (0 < columns)%nat ->
+  (pair < (columns - 1) / 2)%nat -> (lane < 2)%nat ->
+  (1 + 2 * pair + lane < columns)%nat.
+Proof.
+  intros C P L.
+  pose proof (packet_index_bound columns 1 2 pair lane ltac:(lia) ltac:(lia) P L) as H.
+  lia.
+Qed.
+
 Fixpoint paired_fold {A B : Type} (step : B -> A -> B) (initial : B)
     (xs : list A) : B :=
   match xs with

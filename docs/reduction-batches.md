@@ -109,8 +109,11 @@ still visits columns in order. A remaining single packet and scalar rows
 use the same recurrence. Other reductions retain one packet at a time.
 Column-major rows load contiguous lane packets. Other strides use bounded
 lane gathers directly from the checked storage, never a packed matrix copy.
-On aarch64, sums whose column stride is one instead slice four logical rows
-up front and advance four independent row accumulators. After first-term
+On aarch64, sum, dot and sum-of-squares batches whose column stride is one
+share a kernel that slices four logical rows up front and advances four
+independent row accumulators. The fixed private operation supplies each term
+and its original scalar tail kernel; dot uses the checked shared vector at
+the logical column, not a row-relative or packet-relative index. After first-term
 initialization, two consecutive columns are processed per iteration. Each
 accumulator receives the earlier column before the later column; there are
 no partial sums to merge. This exposes consecutive loads and lets the compiler
@@ -122,7 +125,7 @@ equal numbers of two-element chunks and equal zero-or-one-element tails.
 Zipping those chunks visits all remaining columns in order; a final unmatched
 column is added once. Padding, overlapping rows and zero
 row strides remain supported; the grouping requires neither dense storage nor
-alignment. The final zero to three rows reuse the scalar sum. This route
+alignment. The final zero to three rows reuse the corresponding scalar API. This route
 uses constant scratch space and the same first-term initialization, ordered
 additions and row-local NaN normalization as the packet route. It is not
 selected on x86, whose packet scheduling is unchanged.
@@ -136,8 +139,9 @@ batches/rows return without dispatch.
 `formal/binary64/ReductionBatch.v` proves the last-offset admission argument,
 the exclusive end bound for contiguous row slices and full-packet index bounds
 (also instantiated with width four for the sliced groups), and lifts the scalar
-binary64 contracts pointwise to rows. The same packet bound applies to
-two-column chunks starting at column one; `paired_fold_ordered` proves that
+binary64 contracts pointwise to rows. `paired_column_index_bound` applies
+that bound to two-column chunks starting at column one, including dot's shared
+vector indexing; `paired_fold_ordered` proves that
 two successive steps per iteration equal the original ordered fold for any
 step function, including binary64 addition. The extracted
 model reads raw storage using the supplied dimensions and strides; corpus

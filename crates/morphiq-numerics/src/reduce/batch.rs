@@ -239,6 +239,14 @@ trait Operation {
         false
     }
 
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64
+    where
+        Self: Sized,
+    {
+        scalar_row(rows, self, row)
+    }
+
     fn combine(&self, accumulated: f64, term: f64) -> f64 {
         accumulated + term
     }
@@ -280,11 +288,12 @@ impl Operation for Sum {
 
     #[cfg(target_arch = "aarch64")]
     fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
-        if rows.column_stride != 1 {
-            return false;
-        }
-        sum_contiguous_rows(rows, out);
-        true
+        ordered_contiguous_rows(rows, self, out)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64 {
+        super::sum(contiguous_row(rows, row))
     }
 
     #[inline]
@@ -306,6 +315,16 @@ impl Operation for Sum {
 }
 
 impl Operation for Squares {
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        ordered_contiguous_rows(rows, self, out)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64 {
+        super::sum_squares(contiguous_row(rows, row))
+    }
+
     #[inline]
     fn term(&self, value: f64, _: usize, _: usize) -> f64 {
         value * value
@@ -380,6 +399,16 @@ impl Operation for Maximum {
 }
 
 impl Operation for Dot<'_> {
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous(&self, rows: RowBatch<'_>, out: &mut [f64]) -> bool {
+        ordered_contiguous_rows(rows, self, out)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn contiguous_tail(&self, rows: RowBatch<'_>, row: usize) -> f64 {
+        super::dot(contiguous_row(rows, row), self.0)
+    }
+
     #[inline]
     fn term(&self, value: f64, _: usize, column: usize) -> f64 {
         value * self.0[column]
@@ -454,55 +483,72 @@ fn evaluate<O: Operation>(
 }
 
 #[cfg(target_arch = "aarch64")]
-fn sum_contiguous_rows(rows: RowBatch<'_>, out: &mut [f64]) {
+fn contiguous_row(rows: RowBatch<'_>, row: usize) -> &[f64] {
+    let start = row * rows.row_stride;
+    &rows.data[start..start + rows.columns]
+}
+
+#[cfg(target_arch = "aarch64")]
+fn ordered_contiguous_rows<O: Operation>(
+    rows: RowBatch<'_>,
+    operation: &O,
+    out: &mut [f64],
+) -> bool {
+    if rows.column_stride != 1 {
+        return false;
+    }
     // Slicing establishes each row's extent once, outside the element loop.
     // Four independent scalar recurrences overlap addition latency without
     // gather checks, horizontal reductions or input-alignment assumptions.
-    let row_slice = |row: usize| {
-        let start = row * rows.row_stride;
-        &rows.data[start..start + rows.columns]
-    };
     let (groups, tail) = out.as_chunks_mut::<4>();
     for (group, output) in groups.iter_mut().enumerate() {
         let row = group * 4;
         let (a, b, c, d) = (
-            row_slice(row),
-            row_slice(row + 1),
-            row_slice(row + 2),
-            row_slice(row + 3),
+            contiguous_row(rows, row),
+            contiguous_row(rows, row + 1),
+            contiguous_row(rows, row + 2),
+            contiguous_row(rows, row + 3),
         );
-        let (mut sa, mut sb, mut sc, mut sd) = (a[0], b[0], c[0], d[0]);
+        let (mut sa, mut sb, mut sc, mut sd) = (
+            operation.term(a[0], row, 0),
+            operation.term(b[0], row + 1, 0),
+            operation.term(c[0], row + 2, 0),
+            operation.term(d[0], row + 3, 0),
+        );
         let (ap, at) = a[1..].as_chunks::<2>();
         let (bp, bt) = b[1..].as_chunks::<2>();
         let (cp, ct) = c[1..].as_chunks::<2>();
         let (dp, dt) = d[1..].as_chunks::<2>();
         // Consecutive loads can pair; each row still has one ordered accumulator.
-        for (((a, b), c), d) in ap.iter().zip(bp).zip(cp).zip(dp) {
-            sa += a[0];
-            sb += b[0];
-            sc += c[0];
-            sd += d[0];
-            sa += a[1];
-            sb += b[1];
-            sc += c[1];
-            sd += d[1];
+        for (pair, (((a, b), c), d)) in ap.iter().zip(bp).zip(cp).zip(dp).enumerate() {
+            let column = 1 + 2 * pair;
+            sa = operation.combine(sa, operation.term(a[0], row, column));
+            sb = operation.combine(sb, operation.term(b[0], row + 1, column));
+            sc = operation.combine(sc, operation.term(c[0], row + 2, column));
+            sd = operation.combine(sd, operation.term(d[0], row + 3, column));
+            sa = operation.combine(sa, operation.term(a[1], row, column + 1));
+            sb = operation.combine(sb, operation.term(b[1], row + 1, column + 1));
+            sc = operation.combine(sc, operation.term(c[1], row + 2, column + 1));
+            sd = operation.combine(sd, operation.term(d[1], row + 3, column + 1));
         }
         if let Some(&a) = at.first() {
-            sa += a;
-            sb += bt[0];
-            sc += ct[0];
-            sd += dt[0];
+            let column = rows.columns - 1;
+            sa = operation.combine(sa, operation.term(a, row, column));
+            sb = operation.combine(sb, operation.term(bt[0], row + 1, column));
+            sc = operation.combine(sc, operation.term(ct[0], row + 2, column));
+            sd = operation.combine(sd, operation.term(dt[0], row + 3, column));
         }
-        output[0] = super::defined(sa, a, &[]);
-        output[1] = super::defined(sb, b, &[]);
-        output[2] = super::defined(sc, c, &[]);
-        output[3] = super::defined(sd, d, &[]);
+        output[0] = finish(rows, operation, row, sa);
+        output[1] = finish(rows, operation, row + 1, sb);
+        output[2] = finish(rows, operation, row + 2, sc);
+        output[3] = finish(rows, operation, row + 3, sd);
     }
     // The remainder has fewer than four rows and uses the same row origin.
     let start = rows.rows - tail.len();
     for (offset, output) in tail.iter_mut().enumerate() {
-        *output = super::sum(row_slice(start + offset));
+        *output = operation.contiguous_tail(rows, start + offset);
     }
+    true
 }
 
 fn scalar_row<O: Operation>(rows: RowBatch<'_>, operation: &O, row: usize) -> f64 {
