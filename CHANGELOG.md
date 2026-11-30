@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.34](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.33...v0.0.34) - 2026-11-30
+
+### Added
+
+- *(formal)* machine-check ulp, NaN bits, random streams and the strong normal pair ([#388](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/388))
+
 ## [0.0.33](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.32...v0.0.33) - 2026-11-30
 
 ### Added
