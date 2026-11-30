@@ -74,7 +74,9 @@ does not take precedence over a later first input NaN.
 The complex iterator route retains the first NaN's bits during its sole
 traversal. Even a cloneable iterator need not reproduce its earlier values.
 Without `simd`, payload selection uses a cold helper called only for a NaN
-term. The SIMD path tests the packet's terms for NaNs and scans only its
+term. The helper remains out of line in same-crate monomorphizations as well
+as downstream callers, keeping payload comparisons off the finite path.
+The SIMD path tests the packet's terms for NaNs and scans only its
 active original components when a first payload is still needed. Neither
 path replaces an already retained payload, skips subsequent input consumption,
 or replays the producer.

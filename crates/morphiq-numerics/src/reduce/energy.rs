@@ -151,6 +151,9 @@ fn complex_energy_scalar(pairs: impl Iterator<Item = [f64; 2]>) -> f64 {
 
 #[cfg(any(test, not(feature = "simd")))]
 #[cold]
+// Keep payload comparisons out of finite loops in same-crate monomorphizations,
+// too: `cold` alone still lets the compiler inline and speculate this work.
+#[inline(never)]
 fn record_nan(re: &[f64], im: &[f64], first_nan: &mut Option<u64>) {
     if first_nan.is_some() {
         return;
