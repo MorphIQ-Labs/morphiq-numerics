@@ -316,14 +316,16 @@ What is **not** established by these theorems, and stays a hypothesis of them or
    `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
    and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
    takes `exp`'s value of 1 below `2^-1000`.
-2. The proofs' ranges, as hypotheses of the composites: thresholds below 39 in magnitude, `a = sqrt((1 - |rho|)(1 + |rho|))`
-   in `(0, 0.381]`, `hk` below the cutoff, and the computed `bs` and `hk` with `-(4 hk) <= bs` (true for their exact
-   values; for the computed ones it can fail by an ulp of rounding only where the products are near the
-   subnormals), and the closed form's inputs at the last scale.
+2. For the low branch, the composition of `kernel_low_ok` with the quadrature's proofs into one bound per
+   correlation.
 3. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
-   rule's data (`nodes_match`, `ok`): `BvnData.v` and the generator (the kernel's tables are the same encodings).
-4. The hypotheses of `J_bound` on the panels' node terms (`Hnodes`, `Hsum`) are those of BvnHighPanels.v and
-   `node_error`; the kernel's list of node terms is `panel_terms`, which is what they are applied to by reading.
+   rule's data (`nodes_match`, `ok` in the low branch; `table_near` in the high one): `BvnData.v` and the
+   generator (the kernel's tables are the same encodings).
+
+The high branch is joined end to end (`BvnHighJoin.v`, [bivariate_normal_high.md](bivariate_normal_high.md)
+section 5): the kernel's returned value within `2.708e-16` or `3.333e-16`, under items 1 and 3 and the cited
+analysis. Two conditions there are not yet derived from `cdf`: thresholds of magnitude at most 39 (from its
+saturation tests) and `0.925 <= |rho| <= 1 - 2^-53` (from its regime).
 
 ### 6.6 Mutation witnesses for the scalar kernel
 

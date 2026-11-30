@@ -11,7 +11,7 @@ Open Scope R_scope.
 (** The exact closed form is [exp(-hk/2) (E0 + c E2 + c d E4)]; with the moments in
     [[0, s^(m+1)/(m+1)]] it is under [1e-24] for [100 <= hk <= 1400]. *)
 Lemma closed_x_small (Phi : R -> R) s bs hk E0 E2 E4 :
-  1 / 10 ^ 8 <= s <= 3 / 1000 -> 0 <= bs -> 100 <= hk -> hk <= 1400 ->
+  1 / 10 ^ 8 <= s <= 3000000000000001 / 10 ^ 18 -> 0 <= bs -> 100 <= hk -> hk <= 1400 ->
   E0 = s * exp (- (bs / (s * s)) / 2) - sqrt bs * (sqrt (2 * PI) * Phi (- (sqrt bs / s))) ->
   3 * E2 = s ^ 3 * exp (- (bs / (s * s)) / 2) - (sqrt bs * sqrt bs) * E0 ->
   5 * E4 = s ^ 5 * exp (- (bs / (s * s)) / 2) - (sqrt bs * sqrt bs) * E2 ->
@@ -38,19 +38,19 @@ Proof.
   pose proof (exp_pos (- (hk / 2))) as Hpos.
   assert (Hc1 : Rabs c <= 176) by (unfold c; apply Rabs_le; lra).
   assert (Hd1 : Rabs d <= 89) by (unfold d; apply Rabs_le; lra).
-  assert (Hs3 : s ^ 3 <= 27 / 10 ^ 9) by (assert (s ^ 3 <= (3 / 1000) ^ 3) by (apply pow_incr; lra); assert ((3 / 1000) ^ 3 = 27 / 10 ^ 9) by field; lra).
-  assert (Hs5 : s ^ 5 <= 243 / 10 ^ 15) by (assert (s ^ 5 <= (3 / 1000) ^ 5) by (apply pow_incr; lra); assert ((3 / 1000) ^ 5 = 243 / 10 ^ 15) by field; lra).
+  assert (Hs3 : s ^ 3 <= 28 / 10 ^ 9) by (assert (s ^ 3 <= (3000000000000001 / 10 ^ 18) ^ 3) by (apply pow_incr; lra); assert ((3000000000000001 / 10 ^ 18) ^ 3 <= 28 / 10 ^ 9) by interval; lra).
+  assert (Hs5 : s ^ 5 <= 244 / 10 ^ 15) by (assert (s ^ 5 <= (3000000000000001 / 10 ^ 18) ^ 5) by (apply pow_incr; lra); assert ((3000000000000001 / 10 ^ 18) ^ 5 <= 244 / 10 ^ 15) by interval; lra).
   assert (HX : Rabs (E0 + c * E2 + c * d * E4) <= 31 / 10000).
-  { assert (Hcm : Rabs (c * E2) <= 176 * (27 / 10 ^ 9 / 3)).
+  { assert (Hcm : Rabs (c * E2) <= 176 * (28 / 10 ^ 9 / 3)).
     { rewrite Rabs_mult. rewrite (Rabs_right E2) by lra. apply Rmult_le_compat; [apply Rabs_pos | lra | exact Hc1 | lra]. }
-    assert (Hcd : Rabs (c * d * E4) <= 176 * 89 * (243 / 10 ^ 15 / 5)).
+    assert (Hcd : Rabs (c * d * E4) <= 176 * 89 * (244 / 10 ^ 15 / 5)).
     { rewrite !Rabs_mult. rewrite (Rabs_right E4) by lra.
       apply Rmult_le_compat; [apply Rmult_le_pos; apply Rabs_pos | lra | | lra].
       apply Rmult_le_compat; [apply Rabs_pos | apply Rabs_pos | exact Hc1 | exact Hd1]. }
     assert (Hn1 : Rabs (E0 + c * E2 + c * d * E4) <= Rabs E0 + Rabs (c * E2) + Rabs (c * d * E4)).
     { pose proof (Rabs_triang (E0 + c * E2) (c * d * E4)). pose proof (Rabs_triang E0 (c * E2)). lra. }
     rewrite (Rabs_right E0) in Hn1 by lra.
-    assert (176 * (27 / 10 ^ 9 / 3) + 176 * 89 * (243 / 10 ^ 15 / 5) + 3 / 1000 <= 31 / 10000 + 0) by interval.
+    assert (176 * (28 / 10 ^ 9 / 3) + 176 * 89 * (244 / 10 ^ 15 / 5) + 3000000000000001 / 10 ^ 18 <= 31 / 10000 + 0) by interval.
     lra. }
   rewrite Rabs_mult, (Rabs_right (exp (- (hk / 2)))) by lra.
   assert (Hm2 : exp (- (hk / 2)) * Rabs (E0 + c * E2 + c * d * E4) <= 2 / 10 ^ 22 * (31 / 10000)).

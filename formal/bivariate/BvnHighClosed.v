@@ -260,7 +260,7 @@ End ECore.
 
 Section Closed.
 Variables s bs hk bsT hkT e0 : R.
-Hypothesis Hs : 1 / 10 ^ 8 <= s <= 3 / 1000.
+Hypothesis Hs : 1 / 10 ^ 8 <= s <= 3000000000000001 / 10 ^ 18.
 Hypothesis Hbs : 0 <= bs.
 Hypothesis Hbsq : bs <= 4001 / 10 * (s * s).
 Hypothesis Hc : - (4 * hk) <= bs.
@@ -269,21 +269,21 @@ Hypothesis He0 : 0 <= e0 <= / 10 ^ 200.
 Hypothesis Hbs2 : rela bs bsT (31 / 10 * u) e0.
 Hypothesis Hhk2 : rela hk hkT u e0.
 
-Lemma ss_bounds : 1 / 10 ^ 16 <= s * s <= 9 / 10 ^ 6.
+Lemma ss_bounds : 1 / 10 ^ 16 <= s * s <= 9000000000000007 / 10 ^ 21.
 Proof.
   destruct Hs as [H1 H2].
   split.
   - pose proof (Rmult_le_compat (1 / 10 ^ 8) s (1 / 10 ^ 8) s ltac:(interval) ltac:(interval) H1 H1).
     assert (1 / 10 ^ 8 * (1 / 10 ^ 8) = 1 / 10 ^ 16) by field. lra.
-  - pose proof (Rmult_le_compat s (3 / 1000) s (3 / 1000) ltac:(interval) ltac:(interval) H2 H2).
-    assert (3 / 1000 * (3 / 1000) = 9 / 10 ^ 6) by field. lra.
+  - pose proof (Rmult_le_compat s (3000000000000001 / 10 ^ 18) s (3000000000000001 / 10 ^ 18) ltac:(interval) ltac:(interval) H2 H2).
+    assert ((3000000000000001 / 10 ^ 18) * (3000000000000001 / 10 ^ 18) <= 9000000000000007 / 10 ^ 21) by interval with (i_prec 80). lra.
 Qed.
 
 Lemma hk_lo : - (91 / 100000) <= hk.
 Proof.
   pose proof ss_bounds as [A B]. destruct Hs as [H1 H2].
-  assert (bs <= 4001 / 10 * (9 / 10 ^ 6)) by (apply Rle_trans with (4001 / 10 * (s * s)); [exact Hbsq | apply Rmult_le_compat_l; [interval | exact B]]).
-  assert (4001 / 10 * (9 / 10 ^ 6) <= 4 * (91 / 100000)) by interval.
+  assert (bs <= 4001 / 10 * (9000000000000007 / 10 ^ 21)) by (apply Rle_trans with (4001 / 10 * (s * s)); [exact Hbsq | apply Rmult_le_compat_l; [interval | exact B]]).
+  assert (4001 / 10 * (9000000000000007 / 10 ^ 21) <= 4 * (91 / 100000)) by interval.
   lra.
 Qed.
 

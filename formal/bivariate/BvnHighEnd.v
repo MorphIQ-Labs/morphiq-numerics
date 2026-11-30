@@ -10,7 +10,7 @@ Open Scope R_scope.
 (** The closed form's value [Cl] (zero where the kernel skips it) against the integral over
     [[0, s]]. *)
 Lemma closed_total Cl I0 s ck :
-  0 <= s -> s <= 3 / 1000 ->
+  0 <= s -> s <= 3000000000000001 / 10 ^ 18 ->
   Rabs (ck - Cl) <= 15 / 10 ^ 17 -> Rabs (I0 - Cl) <= 72 / 10 * s ^ 7 / 7 ->
   Rabs (ck - I0) <= 161 / 10 ^ 18.
 Proof.
@@ -24,7 +24,7 @@ Qed.
 (** The closed form with the remainder correction added ([closed_form] of the kernel from [HK_SPLIT]
     on): the correction is within [2^-66] (it is discarded otherwise), and its addition rounds. *)
 Lemma closed_total_rem Cl I0 s ck r :
-  0 <= s -> s <= 3 / 1000 ->
+  0 <= s -> s <= 3000000000000001 / 10 ^ 18 ->
   Rabs (ck - Cl) <= 15 / 10 ^ 17 -> Rabs (I0 - Cl) <= 72 / 10 * s ^ 7 / 7 -> 0 <= I0 <= 4 / 1000 ->
   Rabs r <= 2 / 10 ^ 20 ->
   Rabs (rnd (ck + r) - I0) <= 161 / 10 ^ 18.
@@ -35,7 +35,7 @@ Proof.
   pose proof Hr as Hr'.
   pose proof (Rabs_triang (ck - Cl) (Cl - I0)) as T. replace (ck - Cl + (Cl - I0)) with (ck - I0) in T by ring.
   rewrite Rabs_minus_sym in Ht.
-  assert (Hck : Rabs (ck - I0) <= 15 / 10 ^ 17 + 23 / 10 ^ 19) by (assert (72 / 10 * s ^ 7 / 7 <= 72 / 10 * (3 / 1000) ^ 7 / 7) by lra; lra).
+  assert (Hck : Rabs (ck - I0) <= 15 / 10 ^ 17 + 23 / 10 ^ 19) by (assert (72 / 10 * s ^ 7 / 7 <= 72 / 10 * (3000000000000001 / 10 ^ 18) ^ 7 / 7) by lra; lra).
   assert (Hck2 : Rabs (ck + r) <= 5 / 1000).
   { pose proof (Rabs_triang (ck - I0) I0) as T2. replace (ck - I0 + I0) with ck in T2 by ring.
     rewrite (Rabs_right I0) in T2 by lra.

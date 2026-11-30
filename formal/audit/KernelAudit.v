@@ -1812,5 +1812,18 @@ Print Assumptions BvnTies.limit_value.
 Print Assumptions BvnTies.low_rule_limit_ok.
 Print Assumptions BvnTies.exp_contract_tiny.
 Print Assumptions BvnTies.node_ranges_ok.
+Require BvnHighJoin.
+Print Assumptions BvnRefineHigh.geom_c.
+Print Assumptions BvnHighJoin.sqrtF_ok.
+Print Assumptions BvnHighJoin.sqrtF_near.
+Print Assumptions BvnHighJoin.panel_accurate.
+Print Assumptions BvnHighJoin.panels_accurate.
+Print Assumptions BvnHighJoin.closed_at.
+Print Assumptions BvnHighJoin.high_integral_bound.
+Print Assumptions BvnHighJoin.integral_any.
+Print Assumptions BvnHighJoin.high_pos_bound.
+Print Assumptions BvnHighJoin.integral_neg.
+Print Assumptions BvnHighJoin.high_neg_diff_bound.
+Print Assumptions BvnHighJoin.high_neg_zero_bound.
 Print Assumptions BvnRefineHigh.half_exp.
 Print Assumptions BvnLift.exb_half_rnd.
