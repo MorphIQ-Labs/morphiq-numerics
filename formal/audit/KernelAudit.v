@@ -1753,3 +1753,21 @@ Print Assumptions RandomStreams.scaled_exact.
 Print Assumptions RandomStreams.rs_closed_open_ok.
 Print Assumptions RandomStreams.rs_open_ok.
 Print Assumptions RandomStreams.rs_open_symmetric.
+Require NormalPairStrong.
+Print Assumptions NormalPairStrong.np_bpow_neg.
+Print Assumptions NormalPairStrong.np_neg_two_ok.
+Print Assumptions NormalPairStrong.np_tau_ok.
+Print Assumptions NormalPairStrong.np_tau_nearest.
+Print Assumptions NormalPairStrong.fmt_scaled.
+Print Assumptions NormalPairStrong.np_uniform.
+Print Assumptions NormalPairStrong.round_between.
+Print Assumptions NormalPairStrong.np_ln_le.
+Print Assumptions NormalPairStrong.np_rho_ok.
+Print Assumptions NormalPairStrong.np_fold_range.
+Print Assumptions NormalPairStrong.np_phi_ok.
+Print Assumptions NormalPairStrong.np_sin.
+Print Assumptions NormalPairStrong.np_cos.
+Print Assumptions NormalPairStrong.np_angle_magnitudes.
+Print Assumptions NormalPairStrong.fneg_exact.
+Print Assumptions NormalPairStrong.np_orient_ok.
+Print Assumptions NormalPairStrong.np_pair_ok.

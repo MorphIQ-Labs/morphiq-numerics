@@ -206,10 +206,10 @@ fn tan_fast_path_agrees_with_the_accurate_path_and_mostly_decides() {
     );
 }
 
-/// `r` rounds every value within `2^−198` relatively of `a`: both midpoints
+/// `r` rounds every value within `2^−197` relatively of `a`: both midpoints
 /// beside `r` lie farther from `a` than that.
 fn rounds_alike(a: &Exact, r: f64) -> bool {
-    let bound = a.abs().mul(&Exact::pow2(-198));
+    let bound = a.abs().mul(&Exact::pow2(-197));
     let r_exact = Exact::of_f64(r);
     [
         f64::from_bits(r.to_bits() - 1),
@@ -225,8 +225,11 @@ fn rounds_alike(a: &Exact, r: f64) -> bool {
 /// `normal_pair` (`docs/random.md`) evaluates `sin` at `φ = RN(RN(2π)·m·2^−53)`
 /// for integer `m ≤ 2^50`. [LM] covers `φ ≤ 1.4422·2^−26` and `φ ≥ 2^−24`;
 /// every `φ` between is checked here: the fast path's rounding test decides
-/// it (§6), or the accurate path's `2^−198` enclosure rounds to one binary64.
-/// Either way `sin(φ)` is correctly rounded, by the certified bounds.
+/// it (§6), or every value within `2^−197` of the accurate value rounds to one
+/// binary64. The exact `sin(φ)` is within `2^−198` of that value relatively to
+/// itself, so within `2^−197` relatively to the value: either way `sin(φ)` is
+/// correctly rounded. This computation is the hypothesis `NormalPairSinChecked`
+/// of `formal/trig/NormalPairStrong.v`; the counts are `docs/random.md`'s.
 #[test]
 fn sin_is_correctly_rounded_at_every_small_normal_pair_angle() {
     const TAU: f64 = f64::from_bits(0x4019_21fb_5444_2d18);
@@ -267,7 +270,7 @@ fn sin_is_correctly_rounded_at_every_small_normal_pair_angle() {
         m += 1;
     }
     std::eprintln!("small sin angles: {checked} checked, {accurate_needed} by the accurate path");
-    assert_eq!(checked, 54_637_168);
+    assert_eq!((checked, accurate_needed), (54_637_168, 133_702));
 }
 
 #[test]

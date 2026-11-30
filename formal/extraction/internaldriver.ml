@@ -130,6 +130,11 @@ let compute op args =
            let w x = z_of_u64 (hex x) in
            String.concat " " (List.map show_bits (x_xoshiro (w a) (w b) (w c) (w d)))
        | _ -> failwith "xoshiro takes four state words")
+  | "normal_pair" ->
+      (match args with
+       | [a; b] ->
+           String.concat " " (List.map show_bits (x_normal_pair (z_of_u64 (hex a)) (z_of_u64 (hex b))))
+       | _ -> failwith "normal_pair takes two words")
   | "ulp" ->
       (match args with
        | [a; b] ->
