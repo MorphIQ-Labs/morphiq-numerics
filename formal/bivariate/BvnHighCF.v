@@ -88,14 +88,14 @@ Section CF.
 Variables expT sqrtT nc Phi : R -> R.
 Hypothesis Hex7 : forall x, -700 <= x -> x <= 1 -> rel (exp x) (expT x) u.
 Hypothesis Hexu : forall x, -1000 <= x -> x < -700 -> 0 <= expT x <= 1 / 10 ^ 300.
-Hypothesis Hsq0 : forall x, 0 <= x -> rel (sqrt x) (sqrtT x) u.
+Hypothesis Hsq0 : sqrt_ok sqrtT.
 Hypothesis Hnc : forall x, x <= 0 -> Rabs (nc x - Phi x) <= (u + bpow radix2 (-111)) * Phi x + eta.
 Hypothesis PhiA : forall x, x <= 0 -> 0 <= Phi x <= 1 / 2.
 Hypothesis PhiL : forall x1 x2, x1 <= 0 -> x2 <= 0 ->
   Rabs (Phi x1 - Phi x2) <= Rabs (x1 - x2) * exp (- (Rmin (- x1) (- x2) * Rmin (- x1) (- x2) / 2)) / (25066 / 10000).
 
 Variables s bs hk bsT hkT e0 : R.
-Hypothesis Hs : 1 / 10 ^ 8 <= s <= 3 / 1000.
+Hypothesis Hs : 1 / 10 ^ 8 <= s <= 3000000000000001 / 10 ^ 18.
 Hypothesis Hbs : 0 <= bs.
 Hypothesis Hbsq : bs <= 4001 / 10 * (s * s).
 Hypothesis Hc : - (4 * hk) <= bs.
@@ -106,12 +106,13 @@ Hypothesis Hhk2 : rela hk hkT u e0.
 Hypothesis Hguard : sqrtT bsT < 20 * s.
 
 Hypothesis HbsT0 : 0 <= bsT.
+Hypothesis HbsTf : generic_format radix2 fexp bsT.
 
 Lemma b_err : Rabs (sqrtT bsT - sqrt bs) <= 43 / 10 * u * sqrt bs + 3 / 10 ^ 100.
 Proof.
   pose proof (hk_lo s bs hk Hs Hbsq Hc) as Hl.
   unfold rela in Hbs2. rewrite (Rabs_right bs) in Hbs2 by lra.
-  exact (b_rel sqrtT Hsq0 bs bsT e0 Hbs HbsT0 He0 Hbs2).
+  exact (b_rel sqrtT Hsq0 bs bsT e0 Hbs HbsTf HbsT0 He0 Hbs2).
 Qed.
 
 Lemma b_facts : 0 <= sqrtT bsT /\ sqrt bs <= 600001 / 10 ^ 7 /\ sqrt bs / s <= 2001 / 100.
@@ -121,7 +122,7 @@ Proof.
   destruct Hs as [Hs1 Hs2].
   apply Rabs_le_inv in He. destruct He as [He1 He2].
   assert (HT : sqrtT bsT >= 0).
-  { pose proof (Hsq0 bsT HbsT0) as Hr. unfold rel in Hr. pose proof (Rabs_le_inv _ _ Hr) as [A B].
+  { pose proof (Hsq0 bsT HbsTf HbsT0) as Hr. unfold rel in Hr. pose proof (Rabs_le_inv _ _ Hr) as [A B].
     rewrite (Rabs_right (sqrt bsT)) in * by (apply Rle_ge; apply sqrt_pos).
     pose proof (sqrt_pos bsT). nra. }
   assert (Hb : sqrt bs * (1 - 43 / 10 * u) <= 20 * s + 3 / 10 ^ 100) by nra.
@@ -134,8 +135,8 @@ Proof.
       assert (u <= 1112 / 10 ^ 19) by (apply Rlt_le; apply u_small).
       assert (600001 / 10 ^ 7 * (1 - 43 / 10 * (1112 / 10 ^ 19)) >= 600000001 / 10 ^ 10) by interval.
       assert (600001 / 10 ^ 7 * (1 - 43 / 10 * u) >= 600001 / 10 ^ 7 * (1 - 43 / 10 * (1112 / 10 ^ 19))) by (apply Rle_ge; apply Rmult_le_compat_l; [interval | lra]).
-      assert (20 * s + 3 / 10 ^ 100 <= 6 / 100 + 3 / 10 ^ 100) by lra.
-      assert (6 / 100 + 3 / 10 ^ 100 <= 600000001 / 10 ^ 10) by interval. lra. }
+      assert (20 * s + 3 / 10 ^ 100 <= 20 * (3000000000000001 / 10 ^ 18) + 3 / 10 ^ 100) by lra.
+      assert (20 * (3000000000000001 / 10 ^ 18) + 3 / 10 ^ 100 <= 600000001 / 10 ^ 10) by interval. lra. }
     lra.
   - assert (HH : sqrt bs / s <= ((20 * s + 3 / 10 ^ 100) / (1 - 43 / 10 * u)) / s).
     { unfold Rdiv. apply Rmult_le_compat_r; [left; apply Rinv_0_lt_compat; lra|].
@@ -240,25 +241,25 @@ Proof.
   { unfold ab. split; [exact Hhk100|]. unfold rela in Hhk2.
     assert (u * Rabs hk <= u * 100) by (apply Rmult_le_compat_l; lra).
     assert (e0 <= 1 / 10 ^ 190) by (assert (/ 10 ^ 200 <= 1 / 10 ^ 190) by interval; lra). lra. }
-  assert (L1 : ab bs bsT (36009 / 10 ^ 7) (32 / 10 * u * (36009 / 10 ^ 7) + 1 / 10 ^ 190)).
-  { assert (Hm : bs <= 36009 / 10 ^ 7).
-    { assert (4001 / 10 * (s * s) <= 4001 / 10 * (9 / 10 ^ 6)) by (apply Rmult_le_compat_l; [lra | lra]).
-      assert (4001 / 10 * (9 / 10 ^ 6) = 36009 / 10 ^ 7) by field. lra. }
+  assert (L1 : ab bs bsT (36010 / 10 ^ 7) (32 / 10 * u * (36010 / 10 ^ 7) + 1 / 10 ^ 190)).
+  { assert (Hm : bs <= 36010 / 10 ^ 7).
+    { assert (4001 / 10 * (s * s) <= 4001 / 10 * (9000000000000007 / 10 ^ 21)) by (apply Rmult_le_compat_l; [lra | lra]).
+      assert (4001 / 10 * (9000000000000007 / 10 ^ 21) <= 36010 / 10 ^ 7) by interval with (i_prec 80). lra. }
     unfold ab. split; [rewrite Rabs_right by lra; exact Hm|]. unfold rela in Hbs2. rewrite (Rabs_right bs) in Hbs2 by lra.
-    assert (31 / 10 * u * bs <= 31 / 10 * u * (36009 / 10 ^ 7)) by (apply Rmult_le_compat_l; [lra | lra]).
+    assert (31 / 10 * u * bs <= 31 / 10 * u * (36010 / 10 ^ 7)) by (apply Rmult_le_compat_l; [lra | lra]).
     assert (e0 <= 1 / 10 ^ 190) by (assert (/ 10 ^ 200 <= 1 / 10 ^ 190) by interval; lra).
-    assert (E : 32 / 10 * u * (36009 / 10 ^ 7) = 31 / 10 * u * (36009 / 10 ^ 7) + 1 / 10 * u * (36009 / 10 ^ 7)) by field.
-    assert (0 <= 1 / 10 * u * (36009 / 10 ^ 7)) by (assert (0 <= u * (36009 / 10 ^ 7)) by (apply Rmult_le_pos; [lra | interval]); lra).
+    assert (E : 32 / 10 * u * (36010 / 10 ^ 7) = 31 / 10 * u * (36010 / 10 ^ 7) + 1 / 10 * u * (36010 / 10 ^ 7)) by field.
+    assert (0 <= 1 / 10 * u * (36010 / 10 ^ 7)) by (assert (0 <= u * (36010 / 10 ^ 7)) by (apply Rmult_le_pos; [lra | interval]); lra).
     lra. }
-  assert (L2 : ab (s * s) (rnd (s * s)) (9 / 10 ^ 6) (u * (9 / 10 ^ 6) + eta)).
+  assert (L2 : ab (s * s) (rnd (s * s)) (9000000000000007 / 10 ^ 21) (u * (9000000000000007 / 10 ^ 21) + eta)).
   { unfold ab. split; [rewrite Rabs_right by lra; exact Hss2|].
     pose proof (rnd_abs (s * s)) as Hr. rewrite (Rabs_right (s * s)) in Hr by lra.
-    assert (u * (s * s) <= u * (9 / 10 ^ 6)) by (apply Rmult_le_compat_l; lra). lra. }
+    assert (u * (s * s) <= u * (9000000000000007 / 10 ^ 21)) by (apply Rmult_le_compat_l; lra). lra. }
   assert (Lc : forall x, ab x x (Rabs x) 0) by (intro x; apply ab_exact).
   assert (L3 : ab 1 1 1 0) by (pose proof (Lc 1) as H; rewrite Rabs_right in H by lra; exact H).
   assert (L4 : ab 4 4 4 0) by (pose proof (Lc 4) as H; rewrite Rabs_right in H by lra; exact H).
   assert (L5 : ab 12 12 12 0) by (pose proof (Lc 12) as H; rewrite Rabs_right in H by lra; exact H).
-  assert (L6 : ab s s (3 / 1000) 0) by (pose proof (Lc s) as H; rewrite Rabs_right in H by (destruct Hs; lra); destruct Hs; eapply ab_mono; [exact H | lra | lra]).
+  assert (L6 : ab s s (3000000000000001 / 10 ^ 18) 0) by (pose proof (Lc s) as H; rewrite Rabs_right in H by (destruct Hs; lra); destruct Hs; eapply ab_mono; [exact H | lra | lra]).
   assert (Hsig : Rabs (sigT - (bs / (s * s) + hk)) <= 64 / 10 * u * (bs / (s * s) + Rabs hk) + 1 / 10 ^ 170)
     by (exact (sig_err s bs hk bsT hkT e0 Hs Hbs Hbsq He0' Hbs2 Hhk2)).
   assert (L7 : ab Eex (expT (- (sigT / 2))) 1 (35 / 10 * u)).
@@ -320,25 +321,25 @@ Proof.
   { unfold ab. split; [exact Hhk100|]. unfold rela in Hhk2.
     assert (u * Rabs hk <= u * 1400) by (apply Rmult_le_compat_l; lra).
     assert (e0 <= 1 / 10 ^ 190) by (assert (/ 10 ^ 200 <= 1 / 10 ^ 190) by interval; lra). lra. }
-  assert (L1 : ab bs bsT (36009 / 10 ^ 7) (32 / 10 * u * (36009 / 10 ^ 7) + 1 / 10 ^ 190)).
-  { assert (Hm : bs <= 36009 / 10 ^ 7).
-    { assert (4001 / 10 * (s * s) <= 4001 / 10 * (9 / 10 ^ 6)) by (apply Rmult_le_compat_l; [lra | lra]).
-      assert (4001 / 10 * (9 / 10 ^ 6) = 36009 / 10 ^ 7) by field. lra. }
+  assert (L1 : ab bs bsT (36010 / 10 ^ 7) (32 / 10 * u * (36010 / 10 ^ 7) + 1 / 10 ^ 190)).
+  { assert (Hm : bs <= 36010 / 10 ^ 7).
+    { assert (4001 / 10 * (s * s) <= 4001 / 10 * (9000000000000007 / 10 ^ 21)) by (apply Rmult_le_compat_l; [lra | lra]).
+      assert (4001 / 10 * (9000000000000007 / 10 ^ 21) <= 36010 / 10 ^ 7) by interval with (i_prec 80). lra. }
     unfold ab. split; [rewrite Rabs_right by lra; exact Hm|]. unfold rela in Hbs2. rewrite (Rabs_right bs) in Hbs2 by lra.
-    assert (31 / 10 * u * bs <= 31 / 10 * u * (36009 / 10 ^ 7)) by (apply Rmult_le_compat_l; [lra | lra]).
+    assert (31 / 10 * u * bs <= 31 / 10 * u * (36010 / 10 ^ 7)) by (apply Rmult_le_compat_l; [lra | lra]).
     assert (e0 <= 1 / 10 ^ 190) by (assert (/ 10 ^ 200 <= 1 / 10 ^ 190) by interval; lra).
-    assert (E : 32 / 10 * u * (36009 / 10 ^ 7) = 31 / 10 * u * (36009 / 10 ^ 7) + 1 / 10 * u * (36009 / 10 ^ 7)) by field.
-    assert (0 <= 1 / 10 * u * (36009 / 10 ^ 7)) by (assert (0 <= u * (36009 / 10 ^ 7)) by (apply Rmult_le_pos; [lra | interval]); lra).
+    assert (E : 32 / 10 * u * (36010 / 10 ^ 7) = 31 / 10 * u * (36010 / 10 ^ 7) + 1 / 10 * u * (36010 / 10 ^ 7)) by field.
+    assert (0 <= 1 / 10 * u * (36010 / 10 ^ 7)) by (assert (0 <= u * (36010 / 10 ^ 7)) by (apply Rmult_le_pos; [lra | interval]); lra).
     lra. }
-  assert (L2 : ab (s * s) (rnd (s * s)) (9 / 10 ^ 6) (u * (9 / 10 ^ 6) + eta)).
+  assert (L2 : ab (s * s) (rnd (s * s)) (9000000000000007 / 10 ^ 21) (u * (9000000000000007 / 10 ^ 21) + eta)).
   { unfold ab. split; [rewrite Rabs_right by lra; exact Hss2|].
     pose proof (rnd_abs (s * s)) as Hr. rewrite (Rabs_right (s * s)) in Hr by lra.
-    assert (u * (s * s) <= u * (9 / 10 ^ 6)) by (apply Rmult_le_compat_l; lra). lra. }
+    assert (u * (s * s) <= u * (9000000000000007 / 10 ^ 21)) by (apply Rmult_le_compat_l; lra). lra. }
   assert (Lc : forall x, ab x x (Rabs x) 0) by (intro x; apply ab_exact).
   assert (L3 : ab 1 1 1 0) by (pose proof (Lc 1) as H; rewrite Rabs_right in H by lra; exact H).
   assert (L4 : ab 4 4 4 0) by (pose proof (Lc 4) as H; rewrite Rabs_right in H by lra; exact H).
   assert (L5 : ab 12 12 12 0) by (pose proof (Lc 12) as H; rewrite Rabs_right in H by lra; exact H).
-  assert (L6 : ab s s (3 / 1000) 0) by (pose proof (Lc s) as H; rewrite Rabs_right in H by (destruct Hs; lra); destruct Hs; eapply ab_mono; [exact H | lra | lra]).
+  assert (L6 : ab s s (3000000000000001 / 10 ^ 18) 0) by (pose proof (Lc s) as H; rewrite Rabs_right in H by (destruct Hs; lra); destruct Hs; eapply ab_mono; [exact H | lra | lra]).
   assert (Hsig : Rabs (sigT - (bs / (s * s) + hk)) <= 64 / 10 * u * (bs / (s * s) + Rabs hk) + 1 / 10 ^ 170)
     by (exact (sig_err s bs hk bsT hkT e0 Hs Hbs Hbsq He0' Hbs2 Hhk2)).
   assert (L7 : ab Eex (expT (- (sigT / 2))) (2 / 10 ^ 22) (1 / 10 ^ 32)).
@@ -378,14 +379,14 @@ End CF.
 
 (** The kernel's guard [b < 20 s] bounds [bs] by [400.1 s^2] (so [bs <= 3.6e-3]). *)
 Lemma guard_bsq (sqrtT : R -> R) (s bs bsT e0 : R) :
-  (forall x, 0 <= x -> rel (sqrt x) (sqrtT x) u) ->
-  1 / 10 ^ 8 <= s <= 3 / 1000 -> 0 <= bs -> 0 <= bsT -> 0 <= e0 <= / 10 ^ 200 ->
+  sqrt_ok sqrtT -> generic_format radix2 fexp bsT ->
+  1 / 10 ^ 8 <= s <= 3000000000000001 / 10 ^ 18 -> 0 <= bs -> 0 <= bsT -> 0 <= e0 <= / 10 ^ 200 ->
   rela bs bsT (31 / 10 * u) e0 -> sqrtT bsT < 20 * s -> bs <= 4001 / 10 * (s * s).
 Proof.
-  intros Hsq0 Hs Hbs HbsT He0 Hbs2 Hg.
+  intros Hsq0 HbsTf Hs Hbs HbsT He0 Hbs2 Hg.
   pose proof u_pos as Hu. pose proof u_lt as Hu2.
   unfold rela in Hbs2. rewrite (Rabs_right bs) in Hbs2 by lra.
-  pose proof (b_rel sqrtT Hsq0 bs bsT e0 Hbs HbsT He0 Hbs2) as He.
+  pose proof (b_rel sqrtT Hsq0 bs bsT e0 Hbs HbsTf HbsT He0 Hbs2) as He.
   pose proof (sqrt_pos bs) as Hb0. pose proof (sqrt_sqrt bs Hbs) as Eb.
   destruct Hs as [Hs1 Hs2]. apply Rabs_le_inv in He. destruct He as [He1 He2].
   assert (Hb : sqrt bs * (1 - 43 / 10 * u) <= 20 * s + 3 / 10 ^ 100) by nra.

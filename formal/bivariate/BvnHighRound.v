@@ -85,6 +85,12 @@ Qed.
 (** Relative closeness: [y] approximates [x] within [th |x|]. *)
 Definition rel (x y th : R) : Prop := Rabs (y - x) <= th * Rabs x.
 
+(** A square root's contract, on the binary64 numbers it is given: relative [u]. A
+    quantifier over every real would not hold of a rounded root, whose result at an
+    argument far below the least subnormal is zero. *)
+Definition sqrt_ok (sqrtT : R -> R) : Prop :=
+  forall x, generic_format radix2 fexp x -> 0 <= x -> rel (sqrt x) (sqrtT x) u.
+
 Lemma rel_rnd x y th : nrm y -> 0 <= th -> rel x y th -> rel x (rnd y) (th + u + u * th).
 Proof.
   intros Hn Hth H. unfold rel in *.

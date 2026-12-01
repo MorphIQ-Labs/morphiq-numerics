@@ -215,7 +215,7 @@ Proof.
   assert (S : Rabs (sin th) <= sin (A * dtauhi d + dth)).
   { rewrite abs_sin_eq by exact Th. apply sin_mono_pos; [apply Rabs_pos | exact Bound | exact Small]. }
   assert (Err2 : Rabs (sinI th - sin th) <= (1 + bpow radix2 (-100)) * bpow radix2 (dk d - 54)).
-  { apply Hsin; [exact Th | exact Hk1 | ]. apply Rle_trans with (1 := S). exact Hsgk. }
+  { apply Hsin; [exact Th | exact Hk1 | ]. apply Rle_lt_trans with (1 := S). exact Hsgk. }
   change (Rabs (sinI th) <= 99 / 100).
   assert (Split : Rabs (sinI th) <= Rabs (sin th) + Rabs (sinI th - sin th)).
   { pose proof (Rabs_triang (sin th) (sinI th - sin th)) as T.
