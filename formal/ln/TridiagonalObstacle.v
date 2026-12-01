@@ -11,7 +11,9 @@
       conditions of the original matrix within twice the published bound;
     - [obstacle_refusal]: apart from [Range], only a row whose predecessor the
       sweep raised is refused, and a contact row only with a negative exact
-      residual. *)
+      residual;
+    - [obstacle_admitted]: where every row following a raised one is at its
+      obstacle with a nonnegative exact residual, only [Range] can refuse. *)
 
 From Coq Require Import ZArith Reals Lia Lra Psatz Bool List.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits Relative.
@@ -1736,3 +1738,22 @@ Proof.
     destruct i as [| i]; [exact H |]. apply IH. cbn in Hi. lia. }
   pose proof (Fd i Hi). lra.
 Qed.
+
+(** The admission guarantee: where every row following a raised one is at its
+    obstacle with a nonnegative exact residual, as when the raised rows are one
+    final block with [A x - rhs >= 0] on it, only [Range] can refuse. *)
+Theorem obstacle_admitted a ps cs rhs obstacle x verdict ys : shaped a = true -> finite_matrix a = true ->
+  factor a = inr (ps, cs) -> solve_obstacle a ps cs rhs obstacle = inr (x, verdict) ->
+  (forall i, (i < order a)%nat -> 0 < B (at_ ps i)) ->
+  forward (m_lower a) rhs ps = inr ys ->
+  (forall k, (S k < order a)%nat -> flt (unclamped ys cs x k) (at_ obstacle k) = true ->
+     B (at_ x (S k)) = B (at_ obstacle (S k)) /\ 0 <= row_residual a rhs x (S k)) ->
+  verdict = inr tt \/ verdict = inl TdRange.
+Proof.
+  intros Sh Fm Fa So Pos Fw Cond. destruct verdict as [e | []]; [| left; reflexivity]. right.
+  destruct (obstacle_refusal a ps cs rhs obstacle x e Sh Fm Fa So Pos) as [-> | K]; [reflexivity |].
+  destruct K as [k [ys' [Fw' [Hk [_ [Raised Neg]]]]]].
+  rewrite Fw in Fw'. injection Fw' as <-.
+  destruct (Cond k Hk Raised) as [At Ge]. pose proof (Neg At). lra.
+Qed.
+

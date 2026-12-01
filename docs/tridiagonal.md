@@ -270,6 +270,12 @@ admitted matrix domains with a positive diagonal), the check refuses only a row
 whose predecessor the sweep raised, and a row at its obstacle only if its exact
 residual is also negative.
 
+**Guaranteed admission.** With positive computed pivots, if every row that
+follows a raised row (`v < g`) is at its obstacle with exact `A x − rhs ≥ 0`,
+the check returns success or `Range`. This holds in particular when the raised
+rows form one final block on whose rows `A x − rhs ≥ 0` exactly, and when no row
+is raised. The condition is on the computed output `x`.
+
 **A one-sided problem can be refused.** The check judges the rounded sweep, not
 the exact problem. Where the exact solution passes within accumulated rounding
 error of the obstacle, the sweep can raise a row the exact solution does not
@@ -279,7 +285,8 @@ only at row 39 just below the exact solution there, the exact contact set is
 empty and the call returns `NotComplementary(40)`. This is a refusal, never an
 unverified result, and the caller's fallback applies. A problem whose exact
 contact set is a final interval is expected to be admitted away from such
-near-contact rows; the library does not promise it.
+near-contact rows; the library does not promise it. How often realistic
+problems meet such rows has not been measured.
 
 A nonfinite residual or relative bound is `Range`. The check costs one O(n)
 pass over the original coefficients and allocates nothing.
@@ -414,6 +421,7 @@ These are proved on the transcription (`formal/ln/TridiagonalProofs.v`, over
 | an obstacle output is finite and at or above the obstacle; with no value below its obstacle it is `solve_into`'s | `sweep_above`, `sweep_free` |
 | an admitted obstacle output meets both complementarity conditions on the original matrix within `2τ` | `obstacle_sound` |
 | apart from `Range`, only a row after a raised one is refused, and a contact row only with a negative exact residual | `obstacle_refusal` |
+| where every row following a raised one is at its obstacle with a nonnegative exact residual, only `Range` can refuse | `obstacle_admitted` |
 | computed pivots are positive in both admitted domains with a positive diagonal | `dominant_pivots`, `sign_positive` |
 
 The obstacle theorems are in `formal/ln/TridiagonalObstacle.v`. The theorems do
