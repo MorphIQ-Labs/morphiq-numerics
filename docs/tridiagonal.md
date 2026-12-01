@@ -112,6 +112,14 @@ It can return `Range` even for a finite candidate, and returns zero for n=0.
 A solution-error bound for this domain would require separately established
 inverse-norm/conditioning evidence; it is not part of this API.
 
+`formal/ln/TridiagonalOps.v` transcribes the admissions, factorization and
+substitution, the combined pass, the obstacle sweep with its check and the
+certificates over binary64, and the formal gate compares its extraction with the
+Rust bit for bit on the internal cross-check corpus (6 000 systems of orders
+0–6, including every refusal but `Shape`). On that transcription,
+`TridiagonalProofs.sign_pivots` proves that in this domain every computed pivot
+is at least its diagonal entry, so factorization refuses only with `Range`.
+
 `Tridiagonal.v` proves exact pivot positivity, positivity of the continuant
 recurrence, and monotonic/sign-preserving binary64 nearest-rounding lemmas
 that establish rounded pivot positivity for representable diagonals. Flocq's
@@ -119,9 +127,9 @@ FLT format includes gradual underflow; its unbounded-exponent real model is
 used only while Rust's intermediate finiteness checks succeed. The continuant's
 identification with a matrix-library determinant is the standard mathematical
 argument above, not a formal matrix determinant theorem here. Signed-zero bit
-behavior is fixed by the implementation sequence and cross-target tests;
-the real-valued proof identifies both zeros. These are source-bound proofs,
-not an extraction/compiler verification of the Rust loop.
+behavior is fixed by the implementation sequence, the extraction comparison and
+cross-target tests; the real-valued proof identifies both zeros. That the Rust
+compiler preserves the sequence is an assumption.
 
 ## Fixed-order recurrence
 
@@ -373,14 +381,21 @@ finite-dimensional square-matrix injectivity gives existence and uniqueness.
 This argument requires no relative-error model or normal-only arithmetic and
 does not depend on the accuracy of the Thomas recurrence.
 
-`formal/binary64/Tridiagonal.v` proves conservative subtraction of neighbour magnitudes, the maximum-row argument, existence of a
-maximum over the finite error vector, the global error inequality, zero kernel,
-and outward rounding of the final quotient. `FiniteInterval.v` supplies real
-enclosure lemmas including binary64 neighbour rounding. The proof does not
-extract the Rust solver, prove finite-dimensional surjectivity, or promise
-that every admitted system factors/solves/certifies successfully. The
-source-binding manifest and independent tests connect the documented primitive
-sequence to these real-arithmetic theorems; they are not a compiler proof.
+These are proved on the transcription (`formal/ln/TridiagonalProofs.v`, over
+`formal/binary64/Tridiagonal.v` and the interval operations of
+`IntervalOps.v`):
+
+| Claim | Theorem |
+| --- | --- |
+| an admitted nonempty matrix's margin is finite, positive and at most every row's exact margin | `dominant_sound` |
+| every exact pivot of such a matrix exceeds `\|u[i]\|` by the margin, and the system has an exact solution | `pivot_bound`, `exact_solution` |
+| a successful residual certificate bounds every row's exact residual, for any matrix of the right shape with finite entries | `certify_residual_sound` |
+| a successful certificate also bounds the candidate's distance to every exact solution | `certify_sound` |
+| `factor_solve_into` returns what `new`, `factor_into` and `solve_into` return in sequence | `factor_solve_is_separately` |
+
+The theorems do not model caller buffers or their partial contents on failure,
+and promise no success. Not machine-checked: the obstacle sweep's claims
+(Obstacle solves) and the vector lanes.
 
 ## Independent evidence and alternatives
 

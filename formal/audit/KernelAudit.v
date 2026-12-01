@@ -1866,3 +1866,12 @@ Print Assumptions BvnLibrary.library_high_pos_ok.
 Print Assumptions BvnLibrary.library_high_neg_ok.
 Print Assumptions BvnRefineHigh.half_exp.
 Print Assumptions BvnLift.exb_half_rnd.
+Require TridiagonalProofs.
+Print Assumptions TridiagonalProofs.dominant_sound.
+Print Assumptions TridiagonalProofs.row_sound.
+Print Assumptions TridiagonalProofs.pivot_bound.
+Print Assumptions TridiagonalProofs.exact_solution.
+Print Assumptions TridiagonalProofs.certify_residual_sound.
+Print Assumptions TridiagonalProofs.certify_sound.
+Print Assumptions TridiagonalProofs.factor_solve_is_separately.
+Print Assumptions TridiagonalProofs.sign_pivots.
