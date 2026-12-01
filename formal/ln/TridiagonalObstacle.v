@@ -1756,4 +1756,3 @@ Proof.
   rewrite Fw in Fw'. injection Fw' as <-.
   destruct (Cond k Hk Raised) as [At Ge]. pose proof (Neg At). lra.
 Qed.
-
