@@ -1831,5 +1831,22 @@ Print Assumptions BvnPublic.public_low_ok.
 Print Assumptions BvnPublic.high_facts.
 Print Assumptions BvnPublic.public_high_pos_ok.
 Print Assumptions BvnPublic.public_high_neg_ok.
+Require BvnGauss BvnGaussTables BvnBounds.
+Print Assumptions BvnGauss.qr_leg.
+Print Assumptions BvnGauss.root_exists.
+Print Assumptions BvnGauss.wbounds_ok.
+Print Assumptions BvnGauss.low_data_ok.
+Print Assumptions BvnGauss.panel_data_ok.
+Print Assumptions BvnGauss.centre_data_ok.
+Print Assumptions BvnGaussTables.low_table_6.
+Print Assumptions BvnGaussTables.low_table_8.
+Print Assumptions BvnGaussTables.low_table_12.
+Print Assumptions BvnGaussTables.low_table_14.
+Print Assumptions BvnGaussTables.low_table_20.
+Print Assumptions BvnGaussTables.low_table_24.
+Print Assumptions BvnGaussTables.panel_tables.
+Print Assumptions BvnBounds.bivariate_low_ok.
+Print Assumptions BvnBounds.bivariate_high_pos_ok.
+Print Assumptions BvnBounds.bivariate_high_neg_ok.
 Print Assumptions BvnRefineHigh.half_exp.
 Print Assumptions BvnLift.exb_half_rnd.

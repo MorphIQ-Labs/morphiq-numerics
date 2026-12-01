@@ -316,21 +316,29 @@ What is **not** established, and stays a hypothesis of the proofs:
    `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
    and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
    takes `exp`'s value of 1 below `2^-1000`.
-2. The stored abscissas and weights are the roundings of the exact rule's, and each stored node meets its
-   rule's data (`nodes_match`, `ok` in the low branch; `table_near` in the high one): `BvnData.v` and the
-   generator (the kernel's tables are the same encodings).
-3. The cited analysis: Plackett's identity (the exact value is a probability), the Gauss-Legendre remainder
+2. The cited analysis: Plackett's identity (the exact value is a probability), the Gauss-Legendre remainder
    of each rule, and in the high branch the record `BvnHighJoin.analysis`.
 
-`BvnPublic.v` states each quadrature regime at the public function, for finite ordered thresholds that the
-saturation tests leave (`-39 < x <= y < 39`; `cdf_swap` gives the other order), with the ranges its branch
-theorems need derived from `cdf` and the regime:
+**The stored tables** are proved, not taken from the generator (`BvnGauss.v`, `BvnGaussTables.v`). For every
+stored node of all eight rules, exact integer arithmetic on the Legendre recurrence brackets a root of `P_n`
+to `2^-147` (a sign change, so a root by the intermediate value theorem), and shows that the stored abscissa
+(for the panel rules, the stored unit square) is the binary64 rounding of the root's, and the stored weight
+that of `2 (1 - x^2) / (n P_{n-1}(x))^2`, which at a root is the Gauss weight `2 / ((1 - x^2) P_n'(x)^2)`
+(that identity is cited). So the nodes the branch theorems take exist: `low_table_6` to `low_table_24`
+(`nodes_match` and `ok`, inside the enclosures of `BvnData.v`) and `panel_tables` (`table_near`, the weights
+of each panel rule summing to at most `2.001`).
+
+`BvnBounds.v` states each quadrature regime at the public function, for finite ordered thresholds that the
+saturation tests leave (`-39 < x <= y < 39`; `cdf_swap` gives the other order), with the tables discharged and
+the ranges derived from `cdf` and the regime:
 
 | Regime | Returned value against | Bound | Theorem |
 | --- | --- | --- | --- |
-| low, rule of 6 to 24 nodes | `Phi(x) Phi(y) + (1/2 pi) int_0^{asin rho} f` | `2.07e-16` to `3.72e-16`, by rule | `public_low_ok` |
-| high, `rho > 0` | `Phi(x) - J / 2 pi` | `2.708e-16` | `public_high_pos_ok` |
-| high, `rho < 0` | `J / 2 pi + max(0, Phi(x) - Phi(-y))` | `3.333e-16` | `public_high_neg_ok` |
+| low, rule of 6 to 24 nodes | `Phi(x) Phi(y) + (1/2 pi) int_0^{asin rho} f` | `2.07e-16` to `3.72e-16`, by rule | `bivariate_low_ok` |
+| high, `rho > 0` | `Phi(x) - J / 2 pi` | `2.708e-16` | `bivariate_high_pos_ok` |
+| high, `rho < 0` | `J / 2 pi + max(0, Phi(x) - Phi(-y))` | `3.333e-16` | `bivariate_high_neg_ok` |
+
+Their analytic hypotheses are stated of whichever exact nodes meet the stored tables.
 
 ### 6.6 Mutation witnesses for the scalar kernel
 

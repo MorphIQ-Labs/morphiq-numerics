@@ -125,8 +125,8 @@ Variables (l : list R) (em : list (R * R)) (Cl ae : R).
 Hypothesis Hnodes : Forall2 node_ok l em.
 Hypothesis Hlen : (length l <= 112)%nat.
 Hypothesis Hsum : ssum (map fst em) = sumn g m.
-(** The nodes' masses sum to at most the length of the panels. *)
-Hypothesis Hmass : ssum (map snd em) <= 381 / 1000.
+(** The nodes' masses sum to about the length of the panels. *)
+Hypothesis Hmass : ssum (map snd em) <= 382 / 1000.
 (** The closed form's value against the integral over [[0, s_f]]. *)
 Hypothesis Hcl : Rabs (Cl - I 0 (sc m)) <= 161 / 10 ^ 18.
 (** The exact scale, [a], against the computed [a~]. *)
@@ -143,8 +143,8 @@ Proof.
   destruct delta_value as [Hd1 Hd0].
   destruct (ssum_nodes l em Hnodes) as [S0 [S1 S2]].
   set (e := map fst em) in *.
-  assert (Hdm : delta * ssum (map snd em) <= delta * (381 / 1000)) by (apply Rmult_le_compat_l; lra).
-  assert (Hdm1 : delta * (381 / 1000) <= 54 / 10 ^ 17) by (unfold delta; rewrite Huv; interval).
+  assert (Hdm : delta * ssum (map snd em) <= delta * (382 / 1000)) by (apply Rmult_le_compat_l; lra).
+  assert (Hdm1 : delta * (382 / 1000) <= 54 / 10 ^ 17) by (unfold delta; rewrite Huv; interval).
   pose proof trunc_sum as Ht. pose proof (sc_le m) as Hscm.
   pose proof (sc_pos m) as Hscp.
   assert (HI0 : 0 <= I 0 (sc m) /\ 0 <= I (sc m) at_ /\ I 0 at_ = I 0 (sc m) + I (sc m) at_ /\ I 0 at_ <= 10818 / 10000 * at_).

@@ -27,7 +27,7 @@ Both are below the low branch's largest bound (`3.721e-16`). The `9.4e-16` is ma
 
 | Term | Bound |
 | --- | --- |
-| Rounding of the 15/16-node terms (`11.7 u` of each node's half-width times weight, which sum to at most `0.381`) | `5.4e-16` |
+| Rounding of the 15/16-node terms (`11.7 u` of each node's half-width times weight, which sum to at most `0.382`) | `5.4e-16` |
 | Genz's closed form on the last scale: rounding `1.5e-16`, tail `2.3e-18`, the remainder correction of 1.8 (capped at `2e-20`) and its addition `1e-18` | `1.61e-16` |
 | Rounding of the scale `a` (`2.03 u` relative) | `9.4e-17` |
 | Panel truncation (`63e-18` per unit of panel scale, scales summing below `0.762`) | `5e-17` |
@@ -322,7 +322,7 @@ The integral changes by at most `1.0818 |a~ - a| <= 9.4e-17`.
 `BvnHighJ2.J_bound` composes the above, with the integral `I x y` abstract (only
 additivity and `0 <= I x y <= 1.0818 (y - x)` are used): the node terms against their
 exact values (each within `11.7 u + 1e-39` of its half-width times weight, `m`; the `m` sum
-to at most `0.381`, so `5.4e-16`; the error is not relative to the term, which can be far
+to at most `0.382`, so `5.4e-16`; the error is not relative to the term, which can be far
 below `m`), the exact node sums against the panels'
 integrals (section 3), the accumulation, the roundings of `P` and `Cl + P`, the closed form
 (`1.61e-16`) and the scale: `|Jt - J| <= 9.4e-16`.
@@ -358,8 +358,9 @@ and within the table's bound of the corresponding expression in `Phi` and `I(0, 
 included. The panels, the closed form at the last scale, the scale and the computed `bs` and `hk`
 are derived there from the kernel. Their remaining hypotheses are the contracts of 6.2(1), the
 table of 6.2(3) and the cited analysis, collected in the record `BvnHighJoin.analysis`.
-`BvnPublic.public_high_pos_ok` and `public_high_neg_ok` state the same bounds for
-`bivariate_norm_cdf`, deriving the ranges of the thresholds and the correlation.
+`BvnBounds.bivariate_high_pos_ok` and `bivariate_high_neg_ok` state the same bounds for
+`bivariate_norm_cdf`, deriving the ranges of the thresholds and the correlation and discharging
+the table.
 
 ## 6. What is proved, and what is not
 
@@ -385,10 +386,10 @@ prints the assumptions of each final theorem and the lane checks them against
    skip bounds A3 and A4, and the size facts of A6. (f) `Phi` monotone, in `[0, 1]`, in `[0, 1/2]` for arguments `<= 0`,
    and locally Lipschitz: `|Phi x1 - Phi x2| <= |x1 - x2| exp(-min(|x1|, |x2|)^2 / 2) / 2.5066`
    for `x1, x2 <= 0`.
-3. **Tables.** The tabulated nodes and weights are within relative `u` of the true
-   Gauss-Legendre values, and each rule's weights sum to at most 2 (`BvnHighJoin.table_near`;
-   the first is checked by `generators/bivariate_normal_nodes.py --check`, which regenerates the
-   tables at high precision, the second is the rule's definition).
+3. **Tables** (proved, `BvnGaussTables.panel_tables`; a hypothesis `BvnHighJoin.table_near` of the
+   theorems of `BvnHighJoin` and `BvnPublic`, discharged in `BvnBounds`). The tabulated unit squares
+   and weights are within relative `u` of those of roots of `P_15` and `P_16` with their Gauss
+   weights, and each rule's weights sum to at most `2.001`.
 4. **Transcription.** `closed_k`, `node_term` and `dwsum` are written as real-valued rounding
    sequences; the kernel is `BvnKernel.v`, the same operations over the proved IEEE 754 binary64
    operations, extracted and compared bit for bit with `mod.rs` (`docs/bivariate_normal.md`
@@ -420,4 +421,5 @@ prints the assumptions of each final theorem and the lane checks them against
   references computed from a 45-digit Plackett integral; the fixture's high-correlation rows are
   checked against the per-correlation bound; the reference crate's `bivariate_normal` tests
   replay the independent oracle.
-* Tables: `python3 generators/bivariate_normal_nodes.py --check`.
+* Tables: `python3 generators/bivariate_normal_nodes.py --check` replays them; `BvnGaussTables.v`
+  proves them against the exact rules.

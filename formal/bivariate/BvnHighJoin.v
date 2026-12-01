@@ -67,12 +67,13 @@ Section Exact.
 Variable exact : bool -> list (R * R).
 
 (** The table against it: each tabulated value within relative [u], and the weights of a
-    rule summing to at most [2]. *)
+    rule summing to at most [2.001] (they sum to [2]; the slack is what an enclosure of
+    the exact weights needs). *)
 Definition node_near (T E : R * R) : Prop :=
   rel (fst E) (fst T) u /\ rel (snd E) (snd T) u /\
   1 / 4 <= fst E <= 1 /\ 1 / 1000 <= snd E <= 1 / 2.
 Definition table_near : Prop :=
-  forall wide, Forall2 node_near (rnodes wide) (exact wide) /\ ssum (map snd (exact wide)) <= 2.
+  forall wide, Forall2 node_near (rnodes wide) (exact wide) /\ ssum (map snd (exact wide)) <= 2001 / 1000.
 
 Definition wide_of (s : R) : bool := if Rlt_dec (B kpanel_wide) s then true else false.
 
@@ -107,7 +108,7 @@ Lemma panel_accurate s : B kpanel_floor < s -> s <= 381 / 1000 ->
   Forall2 node_ok
     (map (fun xw => node_term expT sqrtF (rndF (s * s)) (fst xw) (snd xw) bsT hkT (s / 4)) (rnodes (wide_of s)))
     (panel_pairs bs hk s)
-  /\ ssum (map snd (panel_pairs bs hk s)) <= s / 2.
+  /\ ssum (map snd (panel_pairs bs hk s)) <= 2001 / 2000 * (s / 2).
 Proof.
   intros Hf Hs1. pose proof floor_above as Hfl.
   assert (Hs : 3 / 1000 < s <= 381 / 1000) by lra.
@@ -147,7 +148,7 @@ Lemma panels_accurate fuel : forall s, s <= 381 / 1000 -> 0 <= s ->
   Forall2 node_ok l (panels_pairs bs hk fuel s)
   /\ ssum (map fst (panels_pairs bs hk fuel s)) = sumn (fun j => rule_sum bs hk (s / 2 ^ j)) p
   /\ sl = s / 2 ^ p
-  /\ ssum (map snd (panels_pairs bs hk fuel s)) <= s - sl
+  /\ ssum (map snd (panels_pairs bs hk fuel s)) <= 2001 / 2000 * (s - sl)
   /\ (forall j, (j < p)%nat -> B kpanel_floor < s / 2 ^ j)
   /\ (length l <= 16 * p)%nat
   /\ (p = fuel \/ sl <= B kpanel_floor).

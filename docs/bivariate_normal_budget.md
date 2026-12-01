@@ -120,7 +120,8 @@ Named hypotheses of the theorems (none is an `Axiom`):
   remainder of `docs/bivariate_normal_truncation.md` section 2;
 * the stored abscissas and weights are the binary64 roundings of the exact
   rule's, which lies in the enclosures of `BvnData.v` (generated, 120-digit
-  roots with outward margin `10^-30`); `kw_i` is `fl(w_i * K)`.
+  roots with outward margin `10^-30`); `kw_i` is `fl(w_i * K)`. These are
+  proved from the stored bits (`BvnGaussTables.low_table_6` to `low_table_24`).
 
 Inputs are binary64 numbers with `|x|, |y| <= 64` (the kernel is reached with
 `|x|, |y| < 39`). No operation is assumed free of underflow: every rounding
@@ -133,8 +134,8 @@ its pieces equal the Coq functions this budget is about: `node_angle_ok` (`angle
 `low_finish_ok` (`finish`, `PRODUCT_EXACT_FLOOR` included) and `kernel_low_ok` (`Rhat` of `BvnTop.v`),
 under the magnitude bounds the proofs give and the library relations of item 1. `kernel_low_ok`
 takes the per-node ranges (`node_ranges`), which `BvnTies.node_ranges_ok` derives from a node's rule
-data, and the match of the stored table to the proof's `NodeS` records (`nodes_match`), which rests
-on the generator and the enclosures of `BvnData.v`. `BvnTies.low_rule_limit_ok` shows the rule the
+data, and the match of the stored table to the proof's `NodeS` records (`nodes_match`), which
+`BvnGaussTables.v` proves for roots of the Legendre polynomials. `BvnTies.low_rule_limit_ok` shows the rule the
 kernel selects covers the correlation at the limit its theorem states.
 
 The global axioms of `BvnBudget.low_N` are Coq's classical-real axioms
