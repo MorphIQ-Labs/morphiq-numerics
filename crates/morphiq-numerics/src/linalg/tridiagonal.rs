@@ -46,8 +46,8 @@ pub enum Error {
     /// Arithmetic or a required finite enclosure is unrepresentable.
     Range,
     /// An obstacle sweep's result fails complementarity at this row: its
-    /// contact set is not one the sweep solves. The output holds the
-    /// unverified sweep.
+    /// contact set is not one the sweep solves, or rounding raised the row
+    /// before it near the obstacle. The output holds the unverified sweep.
     NotComplementary(usize),
 }
 
@@ -728,9 +728,11 @@ impl UnpivotedThomasFactors<'_, '_> {
     /// kept. With an obstacle below every unconstrained value the bits are
     /// [`Self::solve_into`]'s.
     ///
-    /// The sweep solves `min(A x - rhs, x - obstacle) = 0` when the solution's
-    /// contact set ends at the last row (reverse the system's rows for one
-    /// beginning at the first). Every result is checked against the original
+    /// In exact arithmetic the sweep solves `min(A x - rhs, x - obstacle) = 0`
+    /// for an M-matrix when the solution's contact set ends at the last row
+    /// (reverse the system's rows for one beginning at the first). Rounding can
+    /// still refuse such a problem where the solution passes close to the
+    /// obstacle. Every result is checked against the original
     /// matrix in one further O(n) pass: success means the output is an exact
     /// solution of the problem with each `rhs` entry perturbed by at most
     /// twice its row's rounding bound (`docs/tridiagonal.md`, Obstacle solves).
@@ -857,14 +859,12 @@ impl Factors<'_, '_> {
 
     // A row at its obstacle needs `(A x - rhs)[i] >= -bound`; any other row
     // needs `|(A x - rhs)[i]| <= bound`. The computed solve satisfies
-    // `|A x - rhs| <= 5u |L||U||x|` on every row whose own and previous
+    // `|A x - rhs| <= 5.01u |L||U||x|` on every row whose own and previous
     // back-substitution step was unclamped; the residual's evaluation adds
-    // `4u (|A||x| + |rhs|)`, with `|A| <= (1 + u)|L||U|`. So `5 eps = 10u`
-    // times `|L||U||x| + |rhs|` admits every one-sided sweep, and an accepted
-    // result's exact residual is within twice the bound. At most eight
-    // products and quotients enter a row, each with absolute underflow error
-    // at most `eta/2` scaled by the bracketed factors, giving `4 eta`, doubled
-    // for the bound's own rounding.
+    // `4.02u (|L||U||x| + |rhs|)`. So `5 eps = 10u` times
+    // `|L||U||x| + |rhs|`, with `8 eta` times the scales for underflow, refuses
+    // only a row after a clamped one, and an accepted result's exact residual
+    // is within twice the bound (`formal/ln/TridiagonalObstacle.v`).
     fn check_complementarity(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Result<(), Error> {
         let a = self.matrix;
         let n = a.len();
@@ -1086,9 +1086,11 @@ impl ThomasFactors<'_, '_> {
     /// kept. With an obstacle below every unconstrained value the bits are
     /// [`Self::solve_into`]'s.
     ///
-    /// The sweep solves `min(A x - rhs, x - obstacle) = 0` when the solution's
-    /// contact set ends at the last row (reverse the system's rows for one
-    /// beginning at the first). Every result is checked against the original
+    /// In exact arithmetic the sweep solves `min(A x - rhs, x - obstacle) = 0`
+    /// for an M-matrix when the solution's contact set ends at the last row
+    /// (reverse the system's rows for one beginning at the first). Rounding can
+    /// still refuse such a problem where the solution passes close to the
+    /// obstacle. Every result is checked against the original
     /// matrix in one further O(n) pass: success means the output is an exact
     /// solution of the problem with each `rhs` entry perturbed by at most
     /// twice its row's rounding bound (`docs/tridiagonal.md`, Obstacle solves).
@@ -1230,9 +1232,11 @@ impl SignThomasFactors<'_, '_> {
     /// kept. With an obstacle below every unconstrained value the bits are
     /// [`Self::solve_into`]'s.
     ///
-    /// The sweep solves `min(A x - rhs, x - obstacle) = 0` when the solution's
-    /// contact set ends at the last row (reverse the system's rows for one
-    /// beginning at the first). Every result is checked against the original
+    /// In exact arithmetic the sweep solves `min(A x - rhs, x - obstacle) = 0`
+    /// for an M-matrix when the solution's contact set ends at the last row
+    /// (reverse the system's rows for one beginning at the first). Rounding can
+    /// still refuse such a problem where the solution passes close to the
+    /// obstacle. Every result is checked against the original
     /// matrix in one further O(n) pass: success means the output is an exact
     /// solution of the problem with each `rhs` entry perturbed by at most
     /// twice its row's rounding bound (`docs/tridiagonal.md`, Obstacle solves).

@@ -255,15 +255,34 @@ with `l` the lower diagonal, `d` the pivots, `c` the normalized upper
 diagonal, `m = (|L||U||x|)[i]`, `ε = 2u = 2⁻⁵²` and `η = 2⁻¹⁰⁷⁴`. It is
 derived, not tuned. Factorization, forward and back recurrences each round
 once or twice per row, so a row whose own and previous back-substitution steps
-were not clamped satisfies `|r| ≤ 5u |L||U||x|`; the residual's own evaluation
-adds `4u (|A||x| + |rhs|)` with `|A| ≤ (1 + u)|L||U|`, which `10u = 5ε` covers.
-At most eight products and quotients enter a row, each with absolute
-underflow error at most `η/2` times the bracketed factors, which `8η` covers
-with the bound's own rounding. So every sweep whose contact set is one-sided is
-admitted, and an admitted output is the exact solution of the problem with each
-`rhs[i]` moved by at most `2τ[i]`: rows at the obstacle keep `A x ≥ rhs'`,
-others meet `A x = rhs'`. A nonfinite residual or bound is `Range`. The check
-costs one O(n) pass over the original coefficients and allocates nothing.
+were not clamped satisfies `|r| ≤ 5.01u m` up to underflow; the residual's own
+evaluation adds at most `4.02u (m + |rhs|)`, since `|A| ≤ (1 + u)|L||U|` up to
+underflow; and the rounded bound keeps at least `9.99u (m + |rhs|)` of its
+`10u = 5ε`. A clamped row over a positive pivot satisfies the lower bound alone,
+`r ≥ −(5.02u m + 2.03u |rhs|)` up to underflow, when the previous row was not
+clamped. The underflow errors of all of these stay below `8η` times the two
+scale sums.
+
+An admitted output is the exact solution of the problem with each `rhs[i]`
+moved by at most `2τ[i]`: rows at the obstacle keep `A x ≥ rhs'`, others meet
+`A x = rhs'`. Apart from `Range`, and given positive computed pivots (both
+admitted matrix domains with a positive diagonal), the check refuses only a row
+whose predecessor the sweep raised, and a row at its obstacle only if its exact
+residual is also negative.
+
+**A one-sided problem can be refused.** The check judges the rounded sweep, not
+the exact problem. Where the exact solution passes within accumulated rounding
+error of the obstacle, the sweep can raise a row the exact solution does not
+touch, and the following continuation row then misses its bound. With the 41-row
+matrix of diagonal `2 + 2⁻³⁰` and off-diagonals −1, `rhs = 0.3`, and an obstacle
+only at row 39 just below the exact solution there, the exact contact set is
+empty and the call returns `NotComplementary(40)`. This is a refusal, never an
+unverified result, and the caller's fallback applies. A problem whose exact
+contact set is a final interval is expected to be admitted away from such
+near-contact rows; the library does not promise it.
+
+A nonfinite residual or relative bound is `Range`. The check costs one O(n)
+pass over the original coefficients and allocates nothing.
 
 The implementation first tests the residual against the relative term
 `b = 5ε (m + |rhs|)`. It still checks both underflow scale sums for finiteness:
@@ -392,10 +411,17 @@ These are proved on the transcription (`formal/ln/TridiagonalProofs.v`, over
 | a successful residual certificate bounds every row's exact residual, for any matrix of the right shape with finite entries | `certify_residual_sound` |
 | a successful certificate also bounds the candidate's distance to every exact solution | `certify_sound` |
 | `factor_solve_into` returns what `new`, `factor_into` and `solve_into` return in sequence | `factor_solve_is_separately` |
+| an obstacle output is finite and at or above the obstacle; with no value below its obstacle it is `solve_into`'s | `sweep_above`, `sweep_free` |
+| an admitted obstacle output meets both complementarity conditions on the original matrix within `2τ` | `obstacle_sound` |
+| apart from `Range`, only a row after a raised one is refused, and a contact row only with a negative exact residual | `obstacle_refusal` |
+| computed pivots are positive in both admitted domains with a positive diagonal | `dominant_pivots`, `sign_positive` |
 
-The theorems do not model caller buffers or their partial contents on failure,
-and promise no success. Not machine-checked: the obstacle sweep's claims
-(Obstacle solves) and the vector lanes.
+The obstacle theorems are in `formal/ln/TridiagonalObstacle.v`. The theorems do
+not model caller buffers or their partial contents on failure, and promise no
+success. Cited, not machine-checked: that the exact sweep solves an M-matrix
+problem whose contact set is a final interval (Brennan and Schwartz; Jaillet,
+Lamberton and Lapeyre). Tested only: admission of one-sided problems. Not
+machine-checked: the vector lanes.
 
 ## Independent evidence and alternatives
 

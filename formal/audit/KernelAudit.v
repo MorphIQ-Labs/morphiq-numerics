@@ -1875,3 +1875,10 @@ Print Assumptions TridiagonalProofs.certify_residual_sound.
 Print Assumptions TridiagonalProofs.certify_sound.
 Print Assumptions TridiagonalProofs.factor_solve_is_separately.
 Print Assumptions TridiagonalProofs.sign_pivots.
+Require TridiagonalObstacle.
+Print Assumptions TridiagonalObstacle.sweep_above.
+Print Assumptions TridiagonalObstacle.sweep_free.
+Print Assumptions TridiagonalObstacle.dominant_pivots.
+Print Assumptions TridiagonalObstacle.sign_positive.
+Print Assumptions TridiagonalObstacle.obstacle_sound.
+Print Assumptions TridiagonalObstacle.obstacle_refusal.
