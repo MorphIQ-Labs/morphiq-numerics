@@ -1187,6 +1187,33 @@ fn obstacle_arguments_are_checked_before_any_output_is_written() {
 }
 
 #[test]
+fn obstacle_check_can_refuse_a_near_contact_row_it_computed_below_the_obstacle() {
+    // In exact rational arithmetic the unconstrained solution is strictly above
+    // this obstacle at every row, so the problem's contact set is empty. The
+    // rounded recurrence computes row 39 below it, raises it, and row 40's
+    // residual then exceeds its bound.
+    const N: usize = 41;
+    let off = [-1.0; N - 1];
+    let diagonal = [2.0 + f64::from_bits(0x3e10_0000_0000_0000); N];
+    let matrix = DominantTridiagonal::new(&off, &diagonal, &off).unwrap();
+    let mut pivots = [0.0; N];
+    let mut normalized = [0.0; N - 1];
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    let rhs = [0.3; N];
+    let mut free = [0.0; N];
+    factors.solve_into(&rhs, &mut free).unwrap();
+    let mut obstacle = [-f64::MAX; N];
+    obstacle[39] = f64::from_bits(0x4027_ffff_c658_009e);
+    assert!(free[39] < obstacle[39]);
+    let mut out = [0.0; N];
+    assert_eq!(
+        factors.solve_obstacle_into(&rhs, &obstacle, &mut out),
+        Err(Error::NotComplementary(40))
+    );
+    assert_eq!(out[39], obstacle[39]);
+}
+
+#[test]
 fn ordinary_obstacle_checks_do_not_evaluate_the_underflow_allowance() {
     let matrix = UnpivotedTridiagonal::new(&[-0.25], &[2.0; 2], &[-0.25]).unwrap();
     let mut pivots = [0.0; 2];
