@@ -190,11 +190,10 @@ The high-correlation branch is proved at `2.708e-16` for `rho > 0` and
 `absolute_error_bound`), with no sampled hypothesis. The `rho < 0` value
 carries a looser last step (a second `norm_cdf` rounding counted in full) that
 a finer argument would reduce by about `2.8e-17`. Its hypotheses are the same
-kind as the low branch's: the library contracts (`exp`, `sqrt`, `norm_cdf`,
-`two_sum`), classical analysis (Plackett's identity, the Gauss-Legendre
+kind as the low branch's: the published worst cases of `exp`, classical analysis (Plackett's identity, the Gauss-Legendre
 remainder, the skip bounds for `hk >= 1400`, `phi >= 700` and `b >= 20 s`, and the
 size of the closed form and the integral on the last scale for `100 <= hk < 1400`)
-cited and not machine-checked, and the stored tables' fidelity; the Coq transcription of
+cited and not machine-checked; the Coq transcription of
 the operation sequence is checked against `mod.rs` mechanically (section 6.5). `docs/bivariate_normal_high.md`
 lists each.
 
@@ -235,9 +234,9 @@ margin is small: the proved sum is below `1.7e-16` by less than one part in
 `5000`.
 
 Hypotheses (`NcdfContract` and the theorem statements):
-- **From a library contract:** `norm_cdf` returns, in `[0, 1]`, the rounding of
-  a value within `1e-33` of the exact distribution function
-  ([normal.md](normal.md)).
+- **From the library, proved** (section 6.5, `BvnLibrary.closed_contract`): `norm_cdf`
+  returns, in `[0, 1]`, the rounding of a value within `1e-33` of the exact
+  distribution function ([normal.md](normal.md)).
 - **Cited:** the exact value in each case (Plackett's identity for the
   independent case; `Phi(min(x, y))` at `rho = 1`;
   `max(0, Phi(x) - Phi(-y))` at `rho = -1`) and, for saturated thresholds, the
@@ -310,15 +309,6 @@ Three conditions are derived from the kernel:
 | The rule the kernel selects by its binary64 limits covers the correlation up to the decimal limit that rule's theorem states, and `\|rho\| >= 2^-52` | `BvnTies.low_rule_limit_ok` |
 | A node meeting its rule's data has the magnitudes `kernel_low_ok` requires | `BvnTies.node_ranges_ok` |
 
-What is **not** established, and stays a hypothesis of the proofs:
-
-1. The library functions: the theorems take `exp`, `sin`, `norm_cdf` as finite functions of the relation
-   `lib_*_rel` (value and a magnitude bound), whose contents are the contracts of docs/exp.md, docs/sin_cos.md
-   and docs/normal.md; `asin` enters through the angle's own relation to the proof's `asr`. `closed_form_ok`
-   takes `exp`'s value of 1 below `2^-1000`.
-2. The cited analysis: Plackett's identity (the exact value is a probability), the Gauss-Legendre remainder
-   of each rule, and in the high branch the record `BvnHighJoin.analysis`.
-
 **The stored tables** are proved, not taken from the generator (`BvnGauss.v`, `BvnGaussTables.v`). For every
 stored node of all eight rules, exact integer arithmetic on the Legendre recurrence brackets a root of `P_n`
 to `2^-147` (a sign change, so a root by the intermediate value theorem), and shows that the stored abscissa
@@ -330,15 +320,34 @@ of each panel rule summing to at most `2.001`).
 
 `BvnBounds.v` states each quadrature regime at the public function, for finite ordered thresholds that the
 saturation tests leave (`-39 < x <= y < 39`; `cdf_swap` gives the other order), with the tables discharged and
-the ranges derived from `cdf` and the regime:
+the ranges derived from `cdf` and the regime.
 
-| Regime | Returned value against | Bound | Theorem |
-| --- | --- | --- | --- |
-| low, rule of 6 to 24 nodes | `Phi(x) Phi(y) + (1/2 pi) int_0^{asin rho} f` | `2.07e-16` to `3.72e-16`, by rule | `bivariate_low_ok` |
-| high, `rho > 0` | `Phi(x) - J / 2 pi` | `2.708e-16` | `bivariate_high_pos_ok` |
-| high, `rho < 0` | `J / 2 pi + max(0, Phi(x) - Phi(-y))` | `3.333e-16` | `bivariate_high_neg_ok` |
+**The library functions** are not assumed (`BvnLibrary.v`). `kernel_lib` instantiates the kernel's `exp`,
+`sin`, `asin` and `norm_cdf` at the entry points proved in their own directories, and every contract the
+branch theorems take is a theorem about them: `norm_cdf` returns the rounding of a value within `2^-112`
+of `Phi`, relatively (`normal/NormalCdfRn.v`; `normal_public_contract`'s `f (1 + d) + a` form does not give
+this), `sin` is within `(1/2 + 2^-145)` ulp, and `exp` and `asin` are correctly rounded under the published
+worst-case results.
 
-Their analytic hypotheses are stated of whichever exact nodes meet the stored tables.
+| Regime | Returned value against | Bound | Theorem | Published results assumed |
+| --- | --- | --- | --- | --- |
+| saturated, `rho = 1` | section 6.2 | `5.7e-17` | `BvnClosed.saturated_ok`, `library_comonotone_ok` | none |
+| `rho = -1`, `\|rho\| < 2^-52` | section 6.2 | `1.7e-16` | `library_countermonotone_ok`, `library_independent_ok` | none |
+| low, rule of 6 to 24 nodes | `Phi(x) Phi(y) + (1/2 pi) int_0^{asin rho} f` | `2.07e-16` to `3.72e-16`, by rule | `library_low_ok` | `exp_worst`, `CoreMath` (`asin`) |
+| high, `rho > 0` | `Phi(x) - J / 2 pi` | `2.708e-16` | `library_high_pos_ok` | `exp_worst` |
+| high, `rho < 0` | `J / 2 pi + max(0, Phi(x) - Phi(-y))` | `3.333e-16` | `library_high_neg_ok` | `exp_worst` |
+
+What remains assumed, all of it cited mathematics or published computation:
+
+1. The exact value in each regime: Plackett's identity, the degenerate formulas and the Fréchet bounds,
+   and that the quadrature regimes' expression is a probability.
+2. The Gauss-Legendre remainder of each rule, stated of the exact nodes that meet the stored table, with
+   the identity of the two forms of the Gauss weight; in the high branch the record `BvnHighJoin.analysis`,
+   also holding the truncation of the closed form and the skip bounds.
+3. `exp_worst` (Lefèvre and Muller, [exp.md](exp.md)) and `CoreMath` ([asin.md](asin.md)).
+
+Not covered: infinite and NaN thresholds, and invalid correlations, which are tested; and the vector lanes
+(section 12).
 
 ### 6.6 Mutation witnesses for the scalar kernel
 

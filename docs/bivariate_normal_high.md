@@ -360,7 +360,8 @@ are derived there from the kernel. Their remaining hypotheses are the contracts 
 table of 6.2(3) and the cited analysis, collected in the record `BvnHighJoin.analysis`.
 `BvnBounds.bivariate_high_pos_ok` and `bivariate_high_neg_ok` state the same bounds for
 `bivariate_norm_cdf`, deriving the ranges of the thresholds and the correlation and discharging
-the table.
+the table; `BvnLibrary.library_high_pos_ok` and `library_high_neg_ok` instantiate the
+library's `exp` and `norm_cdf`, leaving the published worst cases of `exp` and the cited analysis.
 
 ## 6. What is proved, and what is not
 
