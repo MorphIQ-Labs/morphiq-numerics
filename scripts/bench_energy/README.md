@@ -105,3 +105,63 @@ qualification.
 Scope decisions and run outcomes belong in #378, not in timing snapshots
 committed to the repository. These workloads do not establish consumer
 end-to-end speedups or complete x86 backend coverage.
+
+## Fixed-design accuracy admission replay
+
+The separate `admission_generate.py`, `admission_preflight.py` and
+`admission_verify.py` tools reproduce the frozen F16-CFMA-v1 mathematical
+model check. They are **untimed**, not production kernels or qualification.
+They do not replace this worker's ordered-comparator bit checks.
+
+Run with the exact interpreter in `.cargo/python-version`, using a fresh
+directory under this checkout's ignored `target/`:
+
+```sh
+python3.15 scripts/bench_energy/admission_generate.py --work-dir target/admission-replay
+```
+
+The generator reproduces 3,162 fixed inputs, including the original 256
+singletons, and rejects any deviation from the frozen corpus hash. It needs
+no native library. Existing output files are not overwritten.
+
+For native observations, prepare the commit-pinned OpenBLAS reference
+`66d8c04a4bf3ca06164204c765e59f0339307634` (BSD-3-Clause, unreleased):
+
+```sh
+make -j2 CC=clang HOSTCC=clang NOFORTRAN=1 NO_LAPACK=1 USE_THREAD=0 NO_AFFINITY=1 shared
+```
+
+Record fresh source, compiler, host, binary identity, thread/backend and FPU
+evidence in the attempt's `recovery-manifest.json`. Required fields include
+`library` (the absolute library path), `sha256`, `source_pin`, and
+`openblas_get_corename` (`VORTEXM4`). The observer verifies the binary hash and
+actual runtime backend/thread count. A new binary's identity must not overwrite
+historical attribution. Provide `reconstructed-singleton/fenv.dylib` exporting
+`uint64_t admission_fpcr(void)` which reads the current aarch64 FPCR without
+changing it; the observer requires zero. These reference-specific boundaries
+are intentionally not a general competitor framework or an x86 benchmark.
+
+```sh
+mkdir -p target/admission-replay/reconstructed-singleton
+clang -O2 -dynamiclib scripts/bench_energy/admission_fenv.c \
+  -o target/admission-replay/reconstructed-singleton/fenv.dylib
+python3.15 scripts/bench_energy/admission_preflight.py --work-dir target/admission-replay
+python3.15 scripts/bench_energy/admission_verify.py --work-dir target/admission-replay
+python3.15 -m unittest discover -s scripts/bench_energy
+```
+
+The model uses `RN(im² + RN(re²))`, rounded squared differences, and rounded
+reference squares, then sixteen fixed logical residues and an adjacent balanced
+merge. Truth is exact rational arithmetic on original binary64 encodings.
+Maximum absolute, relative (positive targets only) and target-ULP errors are
+compared independently by region, length, output and layout against native
+flattened/split dots and complete difference/reference compositions.
+Conjugate self-dot is additional, not the sole energy reference.
+
+The observer retains every observation and reference-closer record, and exits
+nonzero when a required finite accuracy cell fails. Nonfinite boundary inputs
+are retained but are not counted as exercising a production fallback.
+Python materialization/FFI overhead is never reported as native speed.
+The verifier independently rounds each step with exact rationals and checks
+the retained decisive witnesses; it does not rerun native observations.
+Decisions and all success/failure claims remain in #378, not in this procedure.
