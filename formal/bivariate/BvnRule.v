@@ -35,7 +35,7 @@ Definition sgs_of (A : R) (d : Dat) : R :=
 Definition dat_ok (A : R) (d : Dat) : Prop :=
   / 4096 <= dtaulo d /\ dtauhi d <= 1 /\ dwhi d <= 1 /\
   (-1021 <= dk d)%Z /\ (dk d <= 0)%Z /\
-  sin (A * dtauhi d + u * A * (dtauhi d + 76 / 100)) <= bpow radix2 (dk d) /\
+  sin (A * dtauhi d + u * A * (dtauhi d + 76 / 100)) < bpow radix2 (dk d) /\
   sgs_of A d <= 99 / 100 /\ 0 < theta_of A d < 1.
 
 (** The part about the exact node, its stored values and its enclosure. *)

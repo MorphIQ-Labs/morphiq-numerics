@@ -27,7 +27,7 @@ Both are below the low branch's largest bound (`3.721e-16`). The `9.4e-16` is ma
 
 | Term | Bound |
 | --- | --- |
-| Rounding of the 15/16-node terms (`11.7 u` relative each, positive terms summing to at most `0.4123`) | `5.4e-16` |
+| Rounding of the 15/16-node terms (`11.7 u` of each node's half-width times weight, which sum to at most `0.382`) | `5.4e-16` |
 | Genz's closed form on the last scale: rounding `1.5e-16`, tail `2.3e-18`, the remainder correction of 1.8 (capped at `2e-20`) and its addition `1e-18` | `1.61e-16` |
 | Rounding of the scale `a` (`2.03 u` relative) | `9.4e-17` |
 | Panel truncation (`63e-18` per unit of panel scale, scales summing below `0.762`) | `5e-17` |
@@ -285,7 +285,7 @@ cutoff is on `big`, and a node with `99.9 <= big + small` is tiny and needs only
 ### 4.3 The accumulation
 
 `BvnHighSum.dw_ok`: `two_sum` of each term into `high`, the low parts added in order, for
-`n <= 112` positive terms with total at most `0.46`: `|high + low - sum| <= n 1e-27`
+`n <= 112` terms with total at most `0.46`: `|high + low - sum| <= n 1e-27`
 (each low update rounds by at most `1e-27`, `|low| <= 1e-13`). One more rounding of
 `high + low` gives `P` (`4.6e-17`).
 
@@ -321,7 +321,9 @@ The integral changes by at most `1.0818 |a~ - a| <= 9.4e-17`.
 
 `BvnHighJ2.J_bound` composes the above, with the integral `I x y` abstract (only
 additivity and `0 <= I x y <= 1.0818 (y - x)` are used): the node terms against their
-exact values (relative `11.7 u`, `5.4e-16`), the exact node sums against the panels'
+exact values (each within `11.7 u + 1e-39` of its half-width times weight, `m`; the `m` sum
+to at most `0.382`, so `5.4e-16`; the error is not relative to the term, which can be far
+below `m`), the exact node sums against the panels'
 integrals (section 3), the accumulation, the roundings of `P` and `Cl + P`, the closed form
 (`1.61e-16`) and the scale: `|Jt - J| <= 9.4e-16`.
 
@@ -348,6 +350,19 @@ result is `clamp(-g)`, `neg_final_zero`, `D`.
 
 `BvnHighEnd.high_pos_end`, `high_neg_end_diff` and `high_neg_end_zero` state these.
 
+`BvnHighJoin` joins these to the kernel. `high_integral_bound`: the kernel's `high_integral`
+is within `9.4e-16` of `I(0, a)`, for thresholds of magnitude at most 39,
+`0.925 <= |rho| <= 1 - 2^-53` and `hk` below the cutoff; `high_pos_bound`,
+`high_neg_diff_bound` and `high_neg_zero_bound`: the value `high_correlation` returns is finite
+and within the table's bound of the corresponding expression in `Phi` and `I(0, a)`, the cutoff
+included. The panels, the closed form at the last scale, the scale and the computed `bs` and `hk`
+are derived there from the kernel. Their remaining hypotheses are the contracts of 6.2(1), the
+table of 6.2(3) and the cited analysis, collected in the record `BvnHighJoin.analysis`.
+`BvnBounds.bivariate_high_pos_ok` and `bivariate_high_neg_ok` state the same bounds for
+`bivariate_norm_cdf`, deriving the ranges of the thresholds and the correlation and discharging
+the table; `BvnLibrary.library_high_pos_ok` and `library_high_neg_ok` instantiate the
+library's `exp` and `norm_cdf`, leaving the published worst cases of `exp` and the cited analysis.
+
 ## 6. What is proved, and what is not
 
 ### 6.1 Proved
@@ -367,25 +382,28 @@ prints the assumptions of each final theorem and the lane checks them against
 2. **Classical analysis.** (a) Plackett's identity and the decomposition
    `P = Phi(-max) - J/(2 pi)` with the reflection of 1.6. (b) T1 (3.2) with the analyticity of
    `F` on the filled ellipse and its bound `M`. (c) Claim K: `|I(0, s) - closed form| <= 7.2 s^7/7`,
-   `s <= 0.003`. (d) `I` additive and `0 <= I x y <= 1.0818 (y - x)` on `[0, 0.381]`. (e) The
+   `s` at most the binary64 `PANEL_FLOOR`, which is `6.2e-20` above `0.003`. (d) `I` additive and `0 <= I x y <= 1.0818 (y - x)` on `[0, 0.381]`; the probability each
+   assembly expresses is in `[0, 1]`. (e) The
    skip bounds A3 and A4, and the size facts of A6. (f) `Phi` monotone, in `[0, 1]`, in `[0, 1/2]` for arguments `<= 0`,
    and locally Lipschitz: `|Phi x1 - Phi x2| <= |x1 - x2| exp(-min(|x1|, |x2|)^2 / 2) / 2.5066`
    for `x1, x2 <= 0`.
-3. **Tables.** The tabulated nodes and weights are within relative `u` of the true
-   Gauss-Legendre values (checked by `generators/bivariate_normal_nodes.py --check`, which
-   regenerates them at high precision).
+3. **Tables** (proved, `BvnGaussTables.panel_tables`; a hypothesis `BvnHighJoin.table_near` of the
+   theorems of `BvnHighJoin` and `BvnPublic`, discharged in `BvnBounds`). The tabulated unit squares
+   and weights are within relative `u` of those of roots of `P_15` and `P_16` with their Gauss
+   weights, and each rule's weights sum to at most `2.001`.
 4. **Transcription.** `closed_k`, `node_term` and `dwsum` are written as real-valued rounding
    sequences; the kernel is `BvnKernel.v`, the same operations over the proved IEEE 754 binary64
    operations, extracted and compared bit for bit with `mod.rs` (`docs/bivariate_normal.md`
    section 6.5). `BvnRefineHigh.v` proves the kernel's pieces equal these functions:
-   `node_value_ok` (`node_term`, both forms), `closed_form_ok` (`closed_k2`: `closed_base_ok` for `closed_k`, and the remainder's clamp), `panel_sum_ok` (the panels' `dwsum`
-   and the loop), `high_integral_ok` (`J_bound`'s `rnd (Cl + P)`), and the three assemblies of
-   `BvnHighEnd.v` (`high_pos_composite`, `high_neg_diff_composite`, `high_neg_zero_composite`). What
-   the equality assumes, besides the library contracts of item 1: that the exponent arguments
-   `-(sg/2)` and `-(hk/2)` are not the halving of a nonzero binary64 below `2^-1000` (where
-   `rnd(-x/2)` differs from the proof's `-(x/2)` by under `2^-1075`; `exp` is 1 there either way); the
-   thresholds below 39; and `-(4 hk) <= bs` on the computed `bs` and `hk`. `closed_k` against the
-   calculator's tree and `closed_x` against its semantics are machine-checked.
+   `node_value_ok` (`node_term`, both forms), `closed_form_ok` (`closed_k2`: `closed_base_ok` for
+   `closed_k`, and the remainder's clamp), `panel_sum_ok` (the panels' `dwsum` and the loop),
+   `high_integral_ok` (`J_bound`'s `rnd (Cl + P)`), and the three assemblies of `BvnHighEnd.v`.
+   `closed_form_ok` takes `exp`'s value 1 below `2^-1000`, which the contract gives
+   (`BvnTies.exp_contract_tiny`). `closed_k` against the calculator's tree and `closed_x` against
+   its semantics are machine-checked. The computed `bs` and `hk` satisfy `-hk <= bs`
+   (`BvnRefineHigh.geom_c`). The exact `-(4 hk) <= bs` does not survive rounding: at `dh = 1`,
+   `dk = -(1 + 2^-52)` the computed difference is `2`; the node bound uses it only for the exact
+   values.
 
 ### 6.3 Not proved
 
@@ -404,4 +422,5 @@ prints the assumptions of each final theorem and the lane checks them against
   references computed from a 45-digit Plackett integral; the fixture's high-correlation rows are
   checked against the per-correlation bound; the reference crate's `bivariate_normal` tests
   replay the independent oracle.
-* Tables: `python3 generators/bivariate_normal_nodes.py --check`.
+* Tables: `python3 generators/bivariate_normal_nodes.py --check` replays them; `BvnGaussTables.v`
+  proves them against the exact rules.

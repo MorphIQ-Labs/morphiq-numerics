@@ -753,6 +753,82 @@ Definition x_xoshiro (a b c d : Z) : list Z :=
  ++ (let '(out, next) := RandomStreams.rs_next s in out :: x_state next)
  ++ x_state (RandomStreams.rs_jump s) ++ x_state (RandomStreams.rs_long_jump s).
 
+(* the tridiagonal solver *)
+Require TridiagonalOps.
+Definition x_td_code {A} (r : TridiagonalOps.res A) : list Z :=
+ match r with
+ | inr _ => [0; 0]
+ | inl TridiagonalOps.TdShape => [1; 0]
+ | inl TridiagonalOps.TdNonFinite => [2; 0]
+ | inl (TridiagonalOps.TdNotDominant i) => [3; Z.of_nat i]
+ | inl (TridiagonalOps.TdNonPositiveDiagonal i) => [4; Z.of_nat i]
+ | inl (TridiagonalOps.TdSameSignLink i) => [5; Z.of_nat i]
+ | inl (TridiagonalOps.TdZeroPivot i) => [6; Z.of_nat i]
+ | inl TridiagonalOps.TdRange => [7; 0]
+ | inl (TridiagonalOps.TdNotComplementary i) => [8; Z.of_nat i]
+ end%Z.
+Definition x_td_bits (l : list IEEE64.f64) : list Z := map bits_of_b64 l.
+Definition x_tridiagonal (n : Z) (ws : list Z) : list Z :=
+ let n := Z.to_nat n in
+ let off := (n - 1)%nat in
+ let v := map b64_of_bits ws in
+ let lower := firstn off v in let v := skipn off v in
+ let diag := firstn n v in let v := skipn n v in
+ let upper := firstn off v in let v := skipn off v in
+ let rhs := firstn n v in let obstacle := skipn n v in
+ let a := TridiagonalOps.Mat lower diag upper in
+ let dom := TridiagonalOps.dominant_new a in
+ let admitted :=
+  x_td_code dom ++ [match dom with inr m => bits_of_b64 m | inl _ => 0%Z end]
+  ++ x_td_code (TridiagonalOps.sign_new a)
+  ++ x_td_code (TridiagonalOps.unpivoted_new a) in
+ let factored := TridiagonalOps.factor a in
+ let candidate :=
+  match factored with
+  | inr (p, c) => match TridiagonalOps.solve a p c rhs with inr x => x | inl _ => rhs end
+  | inl _ => rhs
+  end in
+ let general :=
+  match TridiagonalOps.unpivoted_new a with
+  | inl _ => []
+  | inr _ =>
+    x_td_code factored ++
+    match factored with
+    | inl _ => []
+    | inr (p, c) =>
+      let solved := TridiagonalOps.solve a p c rhs in
+      x_td_bits p ++ x_td_bits c ++ x_td_code solved
+      ++ match solved with inr x => x_td_bits x | inl _ => [] end
+      ++ match TridiagonalOps.min_abs_pivot p with
+         | Some m => [1%Z; bits_of_b64 m] | None => [0; 0]%Z end
+      ++ match TridiagonalOps.solve_obstacle a p c rhs obstacle with
+         | inl e => x_td_code (@inl _ unit e)
+         | inr (x, verdict) =>
+           match verdict with
+           | inr _ => [0; 0]%Z ++ x_td_bits x
+           | inl (TridiagonalOps.TdNotComplementary _) => [0; 0]%Z ++ x_td_bits x
+           | inl _ => []
+           end ++ x_td_code verdict
+         end
+      ++ let r := TridiagonalOps.certify_residual a rhs candidate in
+         x_td_code r ++ [match r with inr q => bits_of_b64 q | inl _ => 0%Z end]
+    end
+  end in
+ let certificate :=
+  match dom, factored with
+  | inr m, inr _ =>
+    let r := TridiagonalOps.certify a m rhs candidate in
+    x_td_code r ++
+    match r with inr (q, e) => [bits_of_b64 q; bits_of_b64 e] | inl _ => [0; 0]%Z end
+  | _, _ => []
+  end in
+ let combined := TridiagonalOps.factor_solve a rhs in
+ admitted ++ general ++ certificate ++ x_td_code combined
+ ++ match combined with
+    | inr (m, p, c, x) => bits_of_b64 m :: x_td_bits p ++ x_td_bits c ++ x_td_bits x
+    | inl _ => []
+    end.
+
 Require NormalPairStrong.
 Definition x_normal_pair (w1 w2 : Z) : list Z :=
  let '(c, s) := NormalPairStrong.np_pair w1 w2 in [bits_of_b64 c; bits_of_b64 s].
@@ -766,5 +842,5 @@ Definition x_trig_tan_fast bits negative : option(Z*Z) * option Z :=
  | None=>(None,None)
  end.
 
-Extraction "internalcrosscheck.ml" x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_interval x_interval_contains x_checked_op x_moments x_ulp x_eft_public x_splitmix x_xoshiro x_normal_pair x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail
+Extraction "internalcrosscheck.ml" x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_interval x_interval_contains x_checked_op x_moments x_tridiagonal x_ulp x_eft_public x_splitmix x_xoshiro x_normal_pair x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail
   x_q256_mul x_q256_add x_q256_to_f64 x_q256_from_f64 x_q256_from_limbs x_q256_top x_q256_mul_pow2.

@@ -46,7 +46,9 @@ The absolute term includes gradual underflow. Tighter fallback bounds are:
 
 `NormalPublicEntry.normal_public_contract` and
 `normal_ccdf_public_contract` compose the actual scalar dispatch, fast
-acceptance, Q256 fallback, saturation and nonfinite cases.
+acceptance, Q256 fallback, saturation and nonfinite cases. For the CDF,
+`NormalCdfRn.norm_cdf_rn` keeps the single final rounding: on every finite input
+the result is `RN(Z)` with `abs(Z - Phi(x)) <= 2^-112 Phi(x)`.
 
 Every row has the additional absolute term `abs(a) <= 2^-1075`. The far-tail
 Q256 composition has the tighter pre-rounding bound `2^-222` for

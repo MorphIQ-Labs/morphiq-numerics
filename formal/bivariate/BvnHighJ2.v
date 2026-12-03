@@ -12,26 +12,29 @@ Open Scope R_scope.
 Fixpoint sumn (f : nat -> R) (m : nat) : R :=
   match m with O => 0 | S k => sumn f k + f k end.
 
-(** The relative accuracy of one node term: [|t - x| <= delta x], [x >= 0]. *)
+(** The accuracy of one node term [t] against its exact value [x >= 0], in units of its
+    mass [m], the product of the half-width and the weight ([BvnHighNodeHi.node_error]):
+    [|t - x| <= delta m]. It is not relative to [x], which can be far below [m]. *)
 Definition delta : R := 117 / 10 * u + 1 / 10 ^ 39.
-Definition node_ok (t x : R) : Prop := 0 <= x /\ Rabs (t - x) <= delta * x.
+Definition node_ok (t : R) (xm : R * R) : Prop := 0 <= fst xm /\ Rabs (t - fst xm) <= delta * snd xm.
 
 Lemma delta_value : delta <= 130 / 10 ^ 17 * (1 / 1) /\ 0 < delta.
 Proof. unfold delta. pose proof u_pos. split; [rewrite u_value; interval | assert (0 < 1 / 10 ^ 39) by interval; lra]. Qed.
 
-Lemma ssum_nodes l e :
-  Forall2 node_ok l e ->
-  0 <= ssum e /\ Rabs (ssum l - ssum e) <= delta * ssum e /\ sabs l <= (1 + delta) * ssum e.
+Lemma ssum_nodes l em :
+  Forall2 node_ok l em ->
+  0 <= ssum (map fst em) /\ Rabs (ssum l - ssum (map fst em)) <= delta * ssum (map snd em)
+  /\ sabs l <= ssum (map fst em) + delta * ssum (map snd em).
 Proof.
-  intros H. induction H as [|t x l e [Hx Ht] Hr IH]; simpl.
+  intros H. induction H as [|t [x m] l em [Hx Ht] Hr IH]; simpl.
   - split; [lra|]. split; [|lra]. replace (0 - 0) with 0 by ring. rewrite Rabs_R0. lra.
-  - destruct IH as [I0 [I1 I2]]. destruct delta_value as [_ Hd].
+  - destruct IH as [I0 [I1 I2]]. cbn [fst snd] in Hx, Ht.
     repeat split.
     + lra.
-    + replace (t + ssum l - (x + ssum e)) with ((t - x) + (ssum l - ssum e)) by ring.
-      eapply Rle_trans; [apply Rabs_triang|]. nra.
+    + replace (t + ssum l - (x + ssum (map fst em))) with ((t - x) + (ssum l - ssum (map fst em))) by ring.
+      eapply Rle_trans; [apply Rabs_triang|]. lra.
     + pose proof (Rabs_triang (t - x) x) as T. replace (t - x + x) with t in T by ring.
-      rewrite (Rabs_right x) in T by lra. nra.
+      rewrite (Rabs_right x) in T by lra. lra.
 Qed.
 
 Lemma sumn_ge0 f m : (forall j, (j < m)%nat -> 0 <= f j) -> 0 <= sumn f m.
@@ -118,10 +121,12 @@ Proof. exact (Ibd x y). Qed.
 
 Variables (ts : R -> R -> R * R).
 Hypothesis Hts : forall a b, fst (ts a b) = rnd (a + b) /\ fst (ts a b) + snd (ts a b) = a + b.
-Variables (l e : list R) (Cl ae : R).
-Hypothesis Hnodes : Forall2 node_ok l e.
+Variables (l : list R) (em : list (R * R)) (Cl ae : R).
+Hypothesis Hnodes : Forall2 node_ok l em.
 Hypothesis Hlen : (length l <= 112)%nat.
-Hypothesis Hsum : ssum e = sumn g m.
+Hypothesis Hsum : ssum (map fst em) = sumn g m.
+(** The nodes' masses sum to about the length of the panels. *)
+Hypothesis Hmass : ssum (map snd em) <= 382 / 1000.
 (** The closed form's value against the integral over [[0, s_f]]. *)
 Hypothesis Hcl : Rabs (Cl - I 0 (sc m)) <= 161 / 10 ^ 18.
 (** The exact scale, [a], against the computed [a~]. *)
@@ -136,7 +141,10 @@ Proof.
   intros r P.
   pose proof u_pos as Hu. pose proof u_lt as Hu2. pose proof eta_small as Hη. pose proof u_value as Huv.
   destruct delta_value as [Hd1 Hd0].
-  destruct (ssum_nodes l e Hnodes) as [S0 [S1 S2]].
+  destruct (ssum_nodes l em Hnodes) as [S0 [S1 S2]].
+  set (e := map fst em) in *.
+  assert (Hdm : delta * ssum (map snd em) <= delta * (382 / 1000)) by (apply Rmult_le_compat_l; lra).
+  assert (Hdm1 : delta * (382 / 1000) <= 54 / 10 ^ 17) by (unfold delta; rewrite Huv; interval).
   pose proof trunc_sum as Ht. pose proof (sc_le m) as Hscm.
   pose proof (sc_pos m) as Hscp.
   assert (HI0 : 0 <= I 0 (sc m) /\ 0 <= I (sc m) at_ /\ I 0 at_ = I 0 (sc m) + I (sc m) at_ /\ I 0 at_ <= 10818 / 10000 * at_).
@@ -154,21 +162,18 @@ Proof.
   { rewrite Hsum.
     assert (10818 / 10000 * at_ <= 10818 / 10000 * (381 / 1000)) by (apply Rmult_le_compat_l; [lra | lra]).
     assert (10818 / 10000 * (381 / 1000) + 5 / 10 ^ 17 <= 4123 / 10 ^ 4) by interval. lra. }
+  assert (Hdm2 : 54 / 10 ^ 17 <= 1 / 10 ^ 12) by interval.
   assert (HSl : Rabs (ssum l) <= 4124 / 10 ^ 4).
-  { assert (delta * ssum e <= delta * (4123 / 10 ^ 4)) by (apply Rmult_le_compat_l; lra).
-    assert (delta * (4123 / 10 ^ 4) <= 1 / 10 ^ 12) by (unfold delta; rewrite Huv; interval).
+  { assert (4123 / 10 ^ 4 + 1 / 10 ^ 12 <= 4124 / 10 ^ 4) by interval.
     pose proof (Rabs_le_inv _ _ S1) as [A B]. apply Rabs_le. lra. }
-  assert (HNode : delta * ssum e <= 54 / 10 ^ 17).
-  { assert (delta * ssum e <= delta * (4123 / 10 ^ 4)) by (apply Rmult_le_compat_l; lra).
-    assert (delta * (4123 / 10 ^ 4) <= 54 / 10 ^ 17) by (unfold delta; rewrite Huv; interval). lra. }
+  assert (HNode : Rabs (ssum l - ssum e) <= 54 / 10 ^ 17) by lra.
   (* the double-word sum *)
   assert (Hlen' : INR (length l) <= 112) by (replace 112 with (INR 112) by (simpl; lra); apply le_INR; exact Hlen).
   assert (Hn0 : 0 <= INR (length l)) by apply pos_INR.
   assert (Hc54 : c54 / 2 <= 1 / 10 ^ 16) by exact c55_small.
   pose proof c54_pos as Hcp.
   assert (Hsab : sabs l <= 4124 / 10 ^ 4).
-  { assert ((1 + delta) * ssum e <= (1 + delta) * (4123 / 10 ^ 4)) by (apply Rmult_le_compat_l; lra).
-    assert ((1 + delta) * (4123 / 10 ^ 4) <= 4124 / 10 ^ 4) by (unfold delta; rewrite Huv; interval). lra. }
+  { assert (4123 / 10 ^ 4 + 1 / 10 ^ 12 <= 4124 / 10 ^ 4) by interval. lra. }
   assert (Hdw1 : Rabs 0 + sabs l + INR (length l) * (c54 / 2) < 46 / 100).
   { rewrite Rabs_R0. assert (INR (length l) * (c54 / 2) <= 112 * (1 / 10 ^ 16)) by (apply Rmult_le_compat; [lra | lra | lra | lra]).
     assert (112 * (1 / 10 ^ 16) <= 1 / 10 ^ 10) by interval. lra. }
@@ -193,7 +198,7 @@ Proof.
   (* P against the integral over [s_f, a~] *)
   assert (HP3 : Rabs (P - I (sc m) at_) <= 46 / 10 ^ 18 + 1 / 10 ^ 290 + 1 / 10 ^ 24 + 54 / 10 ^ 17 + 5 / 10 ^ 17).
   { apply Rabs_le_inv in HP2. destruct HP2 as [P1 P2]. apply Rabs_le_inv in Hw1. destruct Hw1 as [W1 W2].
-    apply Rabs_le_inv in S1. destruct S1 as [Q1 Q2]. apply Rabs_le. split; lra. }
+    apply Rabs_le_inv in HNode. destruct HNode as [Q1 Q2]. apply Rabs_le. split; lra. }
   (* the closed form and the sum *)
   assert (HCl : Rabs (Cl + P - I 0 at_) <= 161 / 10 ^ 18 + (46 / 10 ^ 18 + 1 / 10 ^ 290 + 1 / 10 ^ 24 + 54 / 10 ^ 17 + 5 / 10 ^ 17)).
   { apply Rabs_le_inv in Hcl. destruct Hcl as [C1 C2]. apply Rabs_le_inv in HP3. destruct HP3 as [R1 R2].

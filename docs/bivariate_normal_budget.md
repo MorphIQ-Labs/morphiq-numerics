@@ -107,20 +107,24 @@ Named hypotheses of the theorems (none is an `Axiom`):
 * `exp_contract`: `exp` returns a rounding of a value within `2^-100`
   relatively of `e^v` (`docs/exp.md` proves correct rounding, which implies it);
   `sin_contract`: `sin` returns a binary64 within `(1 + 2^-100) 2^(k-54)` of
-  `sin theta` whenever `|sin theta| <= 2^k` (`docs/sin_cos.md`: correct rounding
+  `sin theta` whenever `|sin theta| < 2^k` (`docs/sin_cos.md`: correct rounding
   where [LM] reaches, within `(1/2 + 2^-144)` ulp elsewhere, on `|theta| <= 2.5`);
 * the distribution function: `|Phi' - Phi| <= 2^-54 + 2^-112`, in `[0, 1]`
   (`docs/normal.md`: the returned value is `RN(Z)` with `|Z - Phi| <= 2^-112 Phi`;
   no whole-domain correct rounding is claimed there and none is used);
 * `asin`: a rounding of a value within `2^-62` relatively of `asin rho`
-  (`docs/asin.md`: fast path below `2^-63`, accurate path `2^-124`; correct
-  rounding needs `CoreMath` and is not used);
+  (`docs/asin.md`: fast path below `2^-63`, accurate path `2^-124`). The
+  library instantiation (`BvnLibrary.asin_contract`) takes it from correct
+  rounding, under the published worst cases (`CoreMath`).
+  These contracts are theorems about the library's functions
+  (`BvnLibrary.v`, `docs/bivariate_normal.md` section 6.5);
 * **Plackett**: the exact value is a probability (`0 <= P <= 1`);
 * **T1**: `|int_0^asr f - (asr/2) sum W_i f(asr tau_i)| <= Tr`, the Gauss-Legendre
   remainder of `docs/bivariate_normal_truncation.md` section 2;
 * the stored abscissas and weights are the binary64 roundings of the exact
   rule's, which lies in the enclosures of `BvnData.v` (generated, 120-digit
-  roots with outward margin `10^-30`); `kw_i` is `fl(w_i * K)`.
+  roots with outward margin `10^-30`); `kw_i` is `fl(w_i * K)`. These are
+  proved from the stored bits (`BvnGaussTables.low_table_6` to `low_table_24`).
 
 Inputs are binary64 numbers with `|x|, |y| <= 64` (the kernel is reached with
 `|x|, |y| < 39`). No operation is assumed free of underflow: every rounding
@@ -133,8 +137,8 @@ its pieces equal the Coq functions this budget is about: `node_angle_ok` (`angle
 `low_finish_ok` (`finish`, `PRODUCT_EXACT_FLOOR` included) and `kernel_low_ok` (`Rhat` of `BvnTop.v`),
 under the magnitude bounds the proofs give and the library relations of item 1. `kernel_low_ok`
 takes the per-node ranges (`node_ranges`), which `BvnTies.node_ranges_ok` derives from a node's rule
-data, and the match of the stored table to the proof's `NodeS` records (`nodes_match`), which rests
-on the generator and the enclosures of `BvnData.v`. `BvnTies.low_rule_limit_ok` shows the rule the
+data, and the match of the stored table to the proof's `NodeS` records (`nodes_match`), which
+`BvnGaussTables.v` proves for roots of the Legendre polynomials. `BvnTies.low_rule_limit_ok` shows the rule the
 kernel selects covers the correlation at the limit its theorem states.
 
 The global axioms of `BvnBudget.low_N` are Coq's classical-real axioms

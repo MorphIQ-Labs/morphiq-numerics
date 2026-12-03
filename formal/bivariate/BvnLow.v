@@ -113,7 +113,7 @@ Definition exp_contract (expI : R -> R) : Prop :=
 
 Definition sin_contract (sinI : R -> R) : Prop :=
   (forall th, fmtF (sinI th)) /\
-  forall th k, Rabs th <= 3 / 2 -> (-1021 <= k)%Z -> Rabs (sin th) <= bpow radix2 k ->
+  forall th k, Rabs th <= 3 / 2 -> (-1021 <= k)%Z -> Rabs (sin th) < bpow radix2 k ->
     Rabs (sinI th - sin th) <= (1 + bpow radix2 (-100)) * bpow radix2 (k - 54).
 
 Lemma node_full expI sinI x y asr sgn xs xh W wh A tauhi taulo k ew :
@@ -124,7 +124,7 @@ Lemma node_full expI sinI x y asr sgn xs xh W wh A tauhi taulo k ew :
   taulo <= (sgn * xs + 1) / 2 -> (sgn * xs + 1) / 2 <= tauhi -> / 4096 <= taulo -> tauhi <= 1 ->
   xh = rndF xs ->
   (-1021 <= k)%Z -> (k <= 0)%Z ->
-  sin (A * tauhi + u * A * (tauhi + 76 / 100)) <= bpow radix2 k ->
+  sin (A * tauhi + u * A * (tauhi + 76 / 100)) < bpow radix2 k ->
   (let sg := sin (A * tauhi + u * A * (tauhi + 76 / 100)) in
    sg + (1 + bpow radix2 (-100)) * bpow radix2 (k - 54) <= 99 / 100) ->
   Rabs (wh - W) <= ew * Rabs W -> 0 <= ew -> Rabs wh <= 1 ->
@@ -169,7 +169,7 @@ Proof.
   { unfold sg. rewrite abs_sin_eq by lra. apply sin_mono_pos; [apply Rabs_pos | exact Hth3 | lra]. }
   assert (Hsg0 : 0 <= sg) by (pose proof (Rabs_pos (sin th)); lra).
   assert (Hshe : Rabs (sinI th - sin th) <= hs_).
-  { unfold hs_. apply Hsin; [lra | exact Hk1 | eapply Rle_trans; [exact Hsgb | exact Hsgk]]. }
+  { unfold hs_. apply Hsin; [lra | exact Hk1 | eapply Rle_lt_trans; [exact Hsgb | exact Hsgk]]. }
   assert (Hhs0 : 0 <= hs_) by (unfold hs_; apply Rmult_le_pos; [pose proof (bpow_gt_0 radix2 (-100)); lra | apply bpow_ge_0]).
   assert (Hsgs' : sg + hs_ <= 99 / 100) by exact Hsgs.
   exact (node_err expI x y t th (sinI th) W wh dth sg hs_ ew Hexp Fx Fy (Hsfmt th) Hx Hy Hdth Hsin_abs Hsgb Hshe Hsgs' Hhs0 Hdth0 HwW Hew Hwh Hsg0).

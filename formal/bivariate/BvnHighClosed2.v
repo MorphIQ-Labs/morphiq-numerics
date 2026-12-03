@@ -23,7 +23,7 @@ Section Leaves.
 Variable expT sqrtT : R -> R.
 Hypothesis Hex7 : forall x, -700 <= x -> x <= 1 -> rel (exp x) (expT x) u.
 Hypothesis Hexu : forall x, -1000 <= x -> x < -700 -> 0 <= expT x <= 1 / 10 ^ 300.
-Hypothesis Hsq0 : forall x, 0 <= x -> rel (sqrt x) (sqrtT x) u.
+Hypothesis Hsq0 : sqrt_ok sqrtT.
 
 (** [exp(-hk/2)] for [hk] in [[-9.1e-4, 1400]] known to a relative error [u], where the
     library's exponential is within its relative contract. *)
@@ -182,7 +182,7 @@ End Leaves.
     classical (the density is [exp(-x^2/2)/sqrt(2 pi)] and decreasing in [|x|]). *)
 Section PhiLeaf.
 Variable sqrtT nc Phi : R -> R.
-Hypothesis Hsq0 : forall x, 0 <= x -> rel (sqrt x) (sqrtT x) u.
+Hypothesis Hsq0 : sqrt_ok sqrtT.
 (** [norm_cdf]'s documented contract: relative [2^-53 + 2^-111], absolute [2^-1075]. *)
 Hypothesis Hnc : forall x, x <= 0 -> Rabs (nc x - Phi x) <= (u + bpow radix2 (-111)) * Phi x + eta.
 Hypothesis PhiA : forall x, x <= 0 -> 0 <= Phi x <= 1 / 2.
@@ -190,12 +190,12 @@ Hypothesis PhiL : forall x1 x2, x1 <= 0 -> x2 <= 0 ->
   Rabs (Phi x1 - Phi x2) <= Rabs (x1 - x2) * exp (- (Rmin (- x1) (- x2) * Rmin (- x1) (- x2) / 2)) / (25066 / 10000).
 
 Lemma b_rel bs bsT e0 :
-  0 <= bs -> 0 <= bsT -> 0 <= e0 <= / 10 ^ 200 -> Rabs (bsT - bs) <= 31 / 10 * u * bs + e0 ->
+  0 <= bs -> generic_format radix2 fexp bsT -> 0 <= bsT -> 0 <= e0 <= / 10 ^ 200 -> Rabs (bsT - bs) <= 31 / 10 * u * bs + e0 ->
   Rabs (sqrtT bsT - sqrt bs) <= 43 / 10 * u * sqrt bs + 3 / 10 ^ 100.
 Proof.
-  intros Hb Hb' He H. pose proof u_pos as Hu. pose proof u_lt as Hu2.
+  intros Hb Hbf Hb' He H. pose proof u_pos as Hu. pose proof u_lt as Hu2.
   pose proof (sqrt_rela bs bsT e0 Hb Hb' He H) as Hs.
-  pose proof (Hsq0 bsT Hb') as Hc. unfold rel in Hc. pose proof (sqrt_pos bsT) as S'. pose proof (sqrt_pos bs) as S.
+  pose proof (Hsq0 bsT Hbf Hb') as Hc. unfold rel in Hc. pose proof (sqrt_pos bsT) as S'. pose proof (sqrt_pos bs) as S.
   rewrite (Rabs_right (sqrt bsT)) in Hc by lra.
   apply Rabs_le_inv in Hs. destruct Hs as [Hs1 Hs2].
   apply Rabs_le_inv in Hc. destruct Hc as [Hc1 Hc2].

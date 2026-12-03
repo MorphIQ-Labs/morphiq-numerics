@@ -19,7 +19,7 @@ Local Opaque fadd fsub fmul fdiv fsqrt fneg fabs.
 Definition sqrtF (r : R) : R := rndF (sqrt r).
 
 (** The exponent argument [phi] of a node is not negative. *)
-Lemma phi_nonneg bs hk xs D : fmtF hk -> 0 <= bs -> - (4 * hk) <= bs -> 0 < xs -> xs <= 1 / 4 -> 1 <= D ->
+Lemma phi_nonneg bs hk xs D : fmtF hk -> 0 <= bs -> - hk <= bs -> 0 < xs -> xs <= 1 / 4 -> 1 <= D ->
   0 <= rndF (rndF (bs / (2 * xs)) + rndF (hk / D)).
 Proof.
   intros Fh Hb Hc Hx0 Hx1 HD.
@@ -43,7 +43,7 @@ Proof.
 Qed.
 
 (** The closed form's exponent argument [bs / a + hk] is not negative. *)
-Lemma sum_nonneg bs hk a : fmtF hk -> 0 <= bs -> - (4 * hk) <= bs -> 0 < a -> a <= 1 / 4 ->
+Lemma sum_nonneg bs hk a : fmtF hk -> 0 <= bs -> - hk <= bs -> 0 < a -> a <= 1 / 4 ->
   0 <= rndF (rndF (bs / a) + hk).
 Proof.
   intros Fh Hb Hc Ha0 Ha1. apply rnd_nonneg0.
@@ -76,7 +76,7 @@ Hypothesis Hexp : lib_exp_rel L expT 1 2.
 Lemma node_value_ok sf xuf wf bsf hkf s xu w bs hk :
   exb sf s 0 -> 3 / 1000 < s -> s <= 381 / 1000 ->
   exb xuf xu 0 -> 1 / 4 <= xu -> xu <= 1 -> exb wf w 0 ->
-  exb bsf bs 14 -> 0 <= bs -> exb hkf hk 11 -> - (4 * hk) <= bs ->
+  exb bsf bs 14 -> 0 <= bs -> exb hkf hk 11 -> - hk <= bs ->
   exb (node_value L (sf /f k4) (sf *f sf) xuf wf bsf hkf)
       (node_term expT sqrtF (rndF (s * s)) xu w bs hk (s / 4)) 5.
 Proof.
@@ -235,14 +235,14 @@ Qed.
     [closed_k]. Its two exponent arguments are halves, [rnd (-x / 2)], which the
     proof writes [-(x / 2)]; [half_exp] shows [exp] agrees on the two. *)
 Lemma closed_base_ok sf bsf hkf s bs hk :
-  exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3 / 1000 ->
+  exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3000000000000001 / 10 ^ 18 ->
   exb bsf bs 0 -> 0 <= bs -> bs <= 4001 / 10 * (s * s) ->
-  exb hkf hk 11 -> - (4 * hk) <= bs -> hk < 1400 ->
+  exb hkf hk 11 -> - hk <= bs -> hk < 1400 ->
   exb (closed_base L sf bsf hkf) (closed_k expT sqrtF nc s bs hk) 100.
 Proof.
   intros Hs Hs0 Hs1 Hbs Hbs0 Hbs1 Hhk Hc Hk1400.
   unfold closed_k. rnd2F.
-  assert (Hss : s * s <= 9 / 1000000) by nra.
+  assert (Hss : s * s <= 1 / 100000) by nra.
   assert (Hss0 : 1 / 10 ^ 16 <= s * s) by nra.
   assert (Hass : exb (sf *f sf) (rndF (s * s)) 0) by lift_to.
   set (ass := rndF (s * s)) in *.
@@ -310,9 +310,9 @@ Qed.
 (** The closed form of the kernel, with its remainder correction: from [hk >= 16] the value is
     [closed_k] plus a correction [r] within [2e-20], rounded once. *)
 Lemma closed_form_ok sf bsf hkf s bs hk :
-  exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3 / 1000 ->
+  exb sf s 0 -> 1 / 10 ^ 8 <= s -> s <= 3000000000000001 / 10 ^ 18 ->
   exb bsf bs 0 -> 0 <= bs -> bs <= 4001 / 10 * (s * s) ->
-  exb hkf hk 11 -> - (4 * hk) <= bs -> hk < 1400 ->
+  exb hkf hk 11 -> - hk <= bs -> hk < 1400 ->
   flt (fsqrt bsf) (k20 *f sf) = true ->
   exists E r, Rabs r <= 2 / 10 ^ 20 /\ exb (closed_form L sf bsf hkf) (closed_k2 expT sqrtF nc s bs hk r) E.
 Proof.
@@ -479,7 +479,7 @@ Section Panels.
 Variables (L : lib) (expT : R -> R).
 Hypothesis Hexp : lib_exp_rel L expT 1 2.
 Variables (bsf hkf : f64) (bs hk : R).
-Hypotheses (Hbs : exb bsf bs 14) (Hbs0 : 0 <= bs) (Hhk : exb hkf hk 11) (Hc : - (4 * hk) <= bs).
+Hypotheses (Hbs : exb bsf bs 14) (Hbs0 : 0 <= bs) (Hhk : exb hkf hk 11) (Hc : - hk <= bs).
 
 (** A panel's nodes: each [node_value] is the proof's [node_term]. *)
 Lemma values_ok sf s nds : exb sf s 0 -> 3 / 1000 < s -> s <= 381 / 1000 ->
@@ -658,6 +658,34 @@ Lemma geom_bs_neg dhf dkf dh dk : exb dhf dh 6 -> exb dkf dk 6 ->
   exb ((dhf -f fneg dkf) *f (dhf -f fneg dkf)) (rndF (rndF (dh - - dk) * rndF (dh - - dk))) 14.
 Proof. intros Hh Hk. lift_to. Qed.
 
+(** The computed [hk] and [bs] satisfy [-hk <= bs], whatever the binary64 thresholds:
+    where [dh dk < 0], the rounded difference is at least either threshold in modulus. (The
+    exact [bs + 4 hk >= 0] does not survive rounding: at [dh = 1], [dk = -(1 + 2^-52)] the
+    difference rounds to [2].) *)
+Lemma geom_c dh dk : fmtF dh -> fmtF dk -> - rndF (dh * dk) <= rndF (rndF (dh - dk) * rndF (dh - dk)).
+Proof.
+  intros Fh Fk. destruct (Rle_or_lt 0 (dh * dk)) as [P | N].
+  - assert (0 <= rndF (dh * dk)) by (apply rnd_nonneg0; exact P).
+    assert (0 <= rndF (rndF (dh - dk) * rndF (dh - dk))) by (apply rnd_nonneg0; nra). lra.
+  - assert (E : - rndF (dh * dk) = rndF (- (dh * dk))).
+    { change (- rnd (dh * dk) = rnd (- (dh * dk))). unfold rnd. rewrite round_NE_opp. reflexivity. }
+    rewrite E. apply (rnd_le (- (dh * dk)) (rndF (dh - dk) * rndF (dh - dk))).
+    assert (H : (0 < dh /\ dk < 0) \/ (dh < 0 /\ 0 < dk)).
+    { destruct (Rtotal_order dh 0) as [A | [A | A]].
+      - right. split; [exact A |]. apply Rnot_le_lt. intros B0. apply (Rlt_not_le _ _ N).
+        replace (dh * dk) with ((- dh) * (- dk)) by ring. apply Rmult_le_pos; lra.
+      - exfalso. rewrite A, Rmult_0_l in N. lra.
+      - left. split; [exact A |]. apply Rnot_le_lt. intros B0. apply (Rlt_not_le _ _ N).
+        apply Rmult_le_pos; lra. }
+    destruct H as [[H1 H2] | [H1 H2]].
+    + assert (A : dh <= rndF (dh - dk)) by (apply rnd_ge_fmt; [exact Fh | lra]).
+      assert (B : - dk <= rndF (dh - dk)) by (apply rnd_ge_fmt; [apply generic_format_opp; exact Fk | lra]).
+      assert (dh * - dk <= rndF (dh - dk) * rndF (dh - dk)) by (apply Rmult_le_compat; lra). lra.
+    + assert (A : rndF (dh - dk) <= dh) by (apply rnd_le_fmt; [exact Fh | lra]).
+      assert (B : rndF (dh - dk) <= - dk) by (apply rnd_le_fmt; [apply generic_format_opp; exact Fk | lra]).
+      assert (- dh * dk <= - rndF (dh - dk) * - rndF (dh - dk)) by (apply Rmult_le_compat; lra). lra.
+Qed.
+
 Section HighCorrelation.
 Variables (L : lib) (nc : R -> R).
 Hypothesis Hnc : lib_ncdf_rel L nc.
@@ -700,7 +728,7 @@ End HighCorrelation.
     [clamp (rnd (rnd (-J / TAU) + nc xm))] ([high_pos_end]), with [J = rnd (Cl + rnd (Pw + Pl))] the
     integral of [J_bound] over the panels [panel_terms] and the closed form [Cl] on the
     last scale. The hypotheses are the ranges the proofs give: the thresholds below 39, the
-    correlation's [a], the computed [bs] and [hk] satisfying [-(4 hk) <= bs] (their geometry),
+    correlation's [a],
     [hk] below the cutoff, and the closed form's inputs at the last scale ([Hcl]). *)
 Theorem high_pos_composite (L : lib) (expT nc : R -> R)
   (Hexp : lib_exp_rel L expT 1 2) (Hnc : lib_ncdf_rel L nc)
@@ -708,7 +736,6 @@ Theorem high_pos_composite (L : lib) (expT nc : R -> R)
   exb dhf dh 6 -> exb dkf dk 6 -> Rabs dh <= 39 -> Rabs dk <= 39 ->
   exb rhof rho 0 -> Rabs rho <= 1 -> flt rhof k0 = false -> fgt rhof k0 = true ->
   flt (dhf *f dkf) khk_cutoff = true ->
-  - (4 * rndF (dh * dk)) <= rndF (rndF (dh - dk) * rndF (dh - dk)) ->
   0 < sqrtF (ass_k (Rabs rho)) -> sqrtF (ass_k (Rabs rho)) <= 381 / 1000 ->
   (forall h l s, panel_sum L 64 (fsqrt ((k1 -f fabs rhof) *f (k1 +f fabs rhof)))
        ((dhf -f dkf) *f (dhf -f dkf)) (dhf *f dkf) k0 k0 = (h, l, s) ->
@@ -719,7 +746,10 @@ Theorem high_pos_composite (L : lib) (expT nc : R -> R)
       (clamp (rnd (rnd (- (rnd (Cl + rnd (fst (dwsum ts_ideal 0 0 l) + snd (dwsum ts_ideal 0 0 l))))
                          / TAU) + nc (- B (fmax dhf dkf))))) 0.
 Proof.
-  intros Hh Hk Hb1 Hb2 Hr Hr1 Hn Hp Hcut Hc Ha0 Ha1 Hcl HEc.
+  intros Hh Hk Hb1 Hb2 Hr Hr1 Hn Hp Hcut Ha0 Ha1 Hcl HEc.
+  assert (Fh : fmtF dh) by (rewrite <- (exb_val _ _ _ Hh); apply B_fmt).
+  assert (Fk : fmtF dk) by (rewrite <- (exb_val _ _ _ Hk); apply B_fmt).
+  pose proof (geom_c dh dk Fh Fk) as Hc.
   pose proof (geom_hk dhf dkf dh dk Hh Hk Hb1 Hb2) as Hhk.
   pose proof (geom_bs_pos dhf dkf dh dk Hh Hk) as Hbs.
   assert (Hbs0 : 0 <= rndF (rndF (dh - dk) * rndF (dh - dk))).
@@ -741,7 +771,6 @@ Variables (dhf dkf rhof : f64) (dh dk rho Cl : R) (Ec : Z).
 Hypotheses (Hh : exb dhf dh 6) (Hk : exb dkf dk 6) (Hb1 : Rabs dh <= 39) (Hb2 : Rabs dk <= 39)
   (Hr : exb rhof rho 0) (Hr1 : Rabs rho <= 1) (Hn : flt rhof k0 = true) (Hp : fgt rhof k0 = false)
   (Hcut : flt (fneg (dhf *f dkf)) khk_cutoff = true)
-  (Hc : - (4 * - rndF (dh * dk)) <= rndF (rndF (dh - - dk) * rndF (dh - - dk)))
   (Ha0 : 0 < sqrtF (ass_k (Rabs rho))) (Ha1 : sqrtF (ass_k (Rabs rho)) <= 381 / 1000)
   (Hcl : forall h l s, panel_sum L 64 (fsqrt ((k1 -f fabs rhof) *f (k1 +f fabs rhof)))
        ((dhf -f fneg dkf) *f (dhf -f fneg dkf)) (fneg (dhf *f dkf)) k0 k0 = (h, l, s) ->
@@ -751,6 +780,17 @@ Hypotheses (Hh : exb dhf dh 6) (Hk : exb dkf dk 6) (Hb1 : Rabs dh <= 39) (Hb2 : 
 Let Hhk : exb (fneg (dhf *f dkf)) (- rndF (dh * dk)) 11 := exb_neg _ _ _ (geom_hk dhf dkf dh dk Hh Hk Hb1 Hb2).
 Let Hbs : exb ((dhf -f fneg dkf) *f (dhf -f fneg dkf)) (rndF (rndF (dh - - dk) * rndF (dh - - dk))) 14 :=
   geom_bs_neg dhf dkf dh dk Hh Hk.
+
+Let Hc : - - rndF (dh * dk) <= rndF (rndF (dh - - dk) * rndF (dh - - dk)).
+Proof.
+  assert (Fh : fmtF dh) by (rewrite <- (exb_val _ _ _ Hh); apply B_fmt).
+  assert (Fk : fmtF dk) by (rewrite <- (exb_val _ _ _ Hk); apply B_fmt).
+  pose proof (geom_c dh (- dk) Fh (generic_format_opp _ _ _ Fk)) as H.
+  replace (dh * - dk) with (- (dh * dk)) in H by ring.
+  assert (E : rndF (- (dh * dk)) = - rndF (dh * dk)).
+  { change (rnd (- (dh * dk)) = - rnd (dh * dk)). unfold rnd. apply round_NE_opp. }
+  rewrite E in H. exact H.
+Qed.
 
 Theorem high_neg_diff_composite :
   fgt (fneg dhf) dkf = true ->

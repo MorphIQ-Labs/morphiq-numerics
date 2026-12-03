@@ -108,13 +108,13 @@ Lemma panel_constant_16 :
   1 / 4 * (64 / (15 * ((1 - / ((7 / 2) * (7 / 2))) * (7 / 2) ^ (2 * 16)))) * (1134 / 1000) <= 63 / 10 ^ 18.
 Proof. interval with (i_prec 80). Qed.
 
-(** The tail below the last scale: [kappa s^7 / 7] with [kappa = 7.2], [s <= 0.003]. *)
-Lemma tail_constant : 72 / 10 * (3 / 1000) ^ 7 / 7 <= 23 / 10 ^ 19.
+(** The tail below the last scale: [kappa s^7 / 7] with [kappa = 7.2], [s] at most the binary64 panel floor (just above [0.003]). *)
+Lemma tail_constant : 72 / 10 * (3000000000000001 / 10 ^ 18) ^ 7 / 7 <= 23 / 10 ^ 19.
 Proof. interval. Qed.
 
-Lemma tail_monotone s : 0 <= s -> s <= 3 / 1000 -> 72 / 10 * s ^ 7 / 7 <= 72 / 10 * (3 / 1000) ^ 7 / 7.
+Lemma tail_monotone s : 0 <= s -> s <= 3000000000000001 / 10 ^ 18 -> 72 / 10 * s ^ 7 / 7 <= 72 / 10 * (3000000000000001 / 10 ^ 18) ^ 7 / 7.
 Proof.
-  intros H0 H1. assert (s ^ 7 <= (3 / 1000) ^ 7) by (apply pow_incr; lra).
+  intros H0 H1. assert (s ^ 7 <= (3000000000000001 / 10 ^ 18) ^ 7) by (apply pow_incr; lra).
   unfold Rdiv. assert (0 <= / 7) by (left; apply Rinv_0_lt_compat; lra). nra.
 Qed.
 
@@ -133,7 +133,7 @@ Definition panel_design_certified : Prop :=
   (1 / sqrt (1 - 22 / 100) <= 1134 / 1000) /\
   (1 / 4 * (64 / (15 * ((1 - / ((7 / 2) * (7 / 2))) * (7 / 2) ^ (2 * 15)))) * (1134 / 1000) <= 63 / 10 ^ 18) /\
   (1 / 4 * (64 / (15 * ((1 - / ((7 / 2) * (7 / 2))) * (7 / 2) ^ (2 * 16)))) * (1134 / 1000) <= 63 / 10 ^ 18) /\
-  (72 / 10 * (3 / 1000) ^ 7 / 7 <= 23 / 10 ^ 19).
+  (72 / 10 * (3000000000000001 / 10 ^ 18) ^ 7 / 7 <= 23 / 10 ^ 19).
 
 Theorem panel_design : panel_design_certified.
 Proof.
