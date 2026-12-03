@@ -1,0 +1,46 @@
+import unittest
+
+import f32_oracle as oracle
+import f32_run as runner
+
+
+class NativeControllerTests(unittest.TestCase):
+    def test_throughput_visits_are_exact(self):
+        self.assertEqual(runner.visits(18, [], "throughput"), [3, 3, 2, 2, 2, 2, 2, 2])
+
+    def test_dependent_visits_match_direct_execution(self):
+        obs = [{"selector": int(i == 0)} for i in range(8)]
+        for count in [1, 8, 63, 64, 65, 10003]:
+            expected, index = [0]*8, 0
+            for i in range(count):
+                expected[index] += 1
+                index = (i+1+obs[index]["selector"]) & 7
+            self.assertEqual(runner.visits(count, obs, "chain"), expected)
+
+    def test_preflight_rejects_omitted_energy_output(self):
+        row = dict(x=["4008000000000000"], y=["4010000000000000"])
+        manifest = dict(banks=[[row]]*8, n=1, rows=1, layout="split")
+        candidate = [dict(bits=[oracle.bits(1.0), oracle.bits(16.0)], selector=0)]*8
+        reference = [dict(bits=[oracle.bits(1.0)], selector=0)]*8
+        with self.assertRaisesRegex(ValueError, "omitted"):
+            runner.preflight(manifest, "distance", dict(candidate=candidate, native=reference), "native")
+
+    def test_preflight_rejects_changed_dependent_input_trace(self):
+        row = dict(x=["4008000000000000"], y=["4010000000000000"])
+        manifest = dict(banks=[[row]]*8, n=1, rows=1, layout="split")
+        candidate = [dict(bits=[oracle.bits(1.0), oracle.bits(16.0)], selector=0)]*8
+        reference = [dict(bits=[oracle.bits(1.0), oracle.bits(16.0)], selector=1)]*8
+        with self.assertRaisesRegex(ValueError, "different logical inputs"):
+            runner.preflight(manifest, "distance", dict(candidate=candidate, native=reference), "native")
+
+    def test_reference_closer_is_not_a_preflight_rejection(self):
+        row = dict(x=["3fe9faec95cab75a"], y=["bff191ca01cfb4b4"])
+        manifest = dict(banks=[[row]]*8, n=1, rows=1, layout="pairs")
+        candidate = [dict(bits=["3ffdd6de4bf3d374"], selector=0)]*8
+        reference = [dict(bits=["3ffdd6de4bf3d373"], selector=0)]*8
+        rows = runner.preflight(manifest, "complex", dict(candidate=candidate, native=reference), "native")
+        self.assertEqual(rows[0]["reference_domains"], ["finite-comparable-budget"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,168 @@
+# Fixed-group energy evaluation tooling
+
+These tools replay a separately identified bound-based mathematical and native
+evaluation. They do not alter the old F16 admission runner or its results.
+Decision records and outcomes belong to [issue #378](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/378).
+
+The current numerical library does not expose the experimental `fast::reduce`
+surface. Its exact source snapshot is `f32_candidate.patch`, based on
+`2b3f3e9584024fbe69515abdf5dc3c66d8e49c44`. The patch includes implementation,
+tests, mathematical models and incomplete integration work; it is **not a
+qualified production change or a completed assurance receipt**.
+
+## Source and tool identity
+
+Use a clean, attached worktree based on the recorded revision. Preserve any
+existing work before applying the snapshot:
+
+```sh
+git apply --check scripts/bench_energy/f32_candidate.patch
+git apply scripts/bench_energy/f32_candidate.patch
+```
+
+Do not infer that a patch applied to a newer baseline has the old build or
+timing identity. New builds/runs need new receipts. The numerical design is
+fixed: 32 logical residues, separately rounded terms/additions, adjacent
+balanced merge and independent per-output selection.
+
+Use the exact Python in `.cargo/python-version` and Rust in
+`rust-toolchain.toml`. Keep new tool installations, caches, binaries and data
+under ignored `target/`. The formal sources use the pinned Coq image/packages.
+Any full source-binding/extraction/audit work must run before claiming a
+production guarantee; mathematical model checks alone are not that gate.
+
+## Untimed accuracy
+
+Generate the unchanged original corpus using the existing generator:
+
+```sh
+python3.15 scripts/bench_energy/admission_generate.py --work-dir target/f32-original
+python3.15 scripts/bench_energy/f32_oracle.py prepare \
+  --corpus target/f32-original/corpus.jsonl --out target/f32-input
+
+MORPHIQ_FAST_REDUCE_INPUT="$PWD/target/f32-input/input.txt" \
+MORPHIQ_FAST_REDUCE_OUTPUT="$PWD/target/f32-observations.txt" \
+cargo test --release --locked -p morphiq-numerics --lib \
+  fast::reduce::tests::write_fast_reduction_observations -- --ignored
+```
+
+The original corpus SHA-256 is
+`eb3a3b92cfe1f65959a916aa045461e37ea0ee44dfdf152ee57c842aa468165b`.
+The new transport appends only the two declared certificate witnesses; it does
+not overwrite or relabel the original corpus.
+
+The checker requires an independently built, identity-recorded reference and
+the existing FPCR probe. Supply the own-build `recovery-manifest.json` format
+used by the admission tools; it includes `source_pin`, `library` and `sha256`.
+The loader verifies the actual library and VORTEXM4 single-threaded backend.
+
+```sh
+python3.15 scripts/bench_energy/f32_oracle.py check \
+  --inputs target/f32-input --observations target/f32-observations.txt \
+  --out target/f32-oracle \
+  --reference-runtime target/REFERENCE/recovery-manifest.json \
+  --fenv target/REFERENCE/fenv.dylib
+python3.15 -m unittest discover -s scripts/bench_energy -p 'test_f32*.py'
+```
+
+Accuracy truth is exact rational arithmetic on original binary64 encodings.
+Exact-step sequence/selector checks are separate. Every applicable piecewise
+bound is checked. Absolute, relative-where-defined and exact-target-ULP errors
+and all reference-closer differences are retained. Passing the bound does not
+automatically approve those differences; the output requires explicit review.
+A finite ordered fallback is not assigned the fast budget.
+
+## Native ARM boundary
+
+The selected reference is single-threaded OpenBLAS
+`66d8c04a4bf3ca06164204c765e59f0339307634`, VORTEXM4. Build from that immutable
+source using the recorded native Clang configuration:
+
+```sh
+make -j2 CC=clang HOSTCC=clang NOFORTRAN=1 NO_LAPACK=1 \
+  USE_THREAD=0 NO_AFFINITY=1 shared
+```
+
+Record actual config, backend, ABI, compiler commands and binary SHA-256;
+do not substitute a generic backend. Native x86 is a separate product, not
+established by this ARM worker or cross-codegen.
+
+```sh
+python3.15 scripts/bench_energy/f32_native_build.py \
+  --out target/f32-native-default --features default \
+  --reference-runtime target/REFERENCE/recovery-manifest.json
+python3.15 scripts/bench_energy/f32_banks.py \
+  --corpus target/f32-original/corpus.jsonl --out target/f32-banks \
+  --length 4096 --rows 1 --layout split --population ordinary
+```
+
+The C driver owns fully initialized objects and passes valid, nonaliasing
+references into the `forbid(unsafe_code)` Rust bridge. Runtime ABI validation
+precedes calls. A fixed non-inlined gateway plus `link-dead-code=yes` retains
+discoverable mangled symbols; these flags belong to the bridge, not a
+numerical inline-hint experiment. The actual numerical crate is a separately
+built release product. No public FFI surface or architecture dependency change
+is introduced.
+
+View constructors, public shape/certificate checks and both D/E outputs are
+inside timings. The reference's difference materialization and both native
+self-dots are timed; scratch allocation is not. Genuine pair C uses flattened
+self-dot; split/strided/column C uses direct component self-dots, with no free
+packing. NaN restoration work is included in the reference wrapper.
+
+Validate and inspect the actual linked product before timing:
+
+```sh
+python3.15 scripts/bench_energy/f32_run.py \
+  --build target/f32-native-default --banks target/f32-banks \
+  --operation distance --mode throughput --out target/f32-preflight \
+  --host-notes target/host.txt --observe-only
+```
+
+Capture `llvm-objdump --disassemble --demangle` output for the linked worker,
+not just generic library assembly. Verify the public calls and dependent
+address chain. There is no profiling or allocation instrumentation in timings.
+
+## Timing protocol and interpretation
+
+Freeze inventory/decision rules in the issue before running. Notify other
+participants and finish all local builds/proofs/profiles before the window.
+Use the existing native calibration: 600 ms target, 250 ms minimum; every
+pilot, confirmation and measured duration is retained. The two methods use
+the same calibrated iteration count and logical bank trace.
+
+```sh
+python3.15 scripts/bench_energy/f32_run.py \
+  --build target/f32-native-default --banks target/f32-banks \
+  --operation distance --mode throughput --out target/f32-screen \
+  --host-notes target/host.txt --screen
+```
+
+Screens use one process and five alternating pairs and always report
+`qualified: false`. They support continuation only when the median ratio is
+at most 1.0, under the predeclared stopping rule. No retries-to-pass or outlier
+filtering are permitted.
+
+Without `--screen`, the controller uses ten independent processes and two
+alternating rounds each. The existing one-sided 95% paired upper ratio must
+be <=1.0 for each required cell. A statistical cell result is not build
+assurance or final matrix completion. Unmatched domains, diagnostic ordered
+controls and finite-overflow classifications are not qualifying comparisons.
+Missing required cells remain unestablished.
+
+Dependent mode consumes every output and uses output sign bits plus the loop
+counter for the next bank address. This is checked in native code, and every
+bank's selector must match between methods. Exact visits are reported:
+synthetic mixed-fallback bank frequency is not silently described as a
+production frequency or assumed identical under every dependent trace.
+
+No benchmark rebuild/run imports old timing evidence onto new sources.
+
+## Reference provenance
+
+OpenBLAS source was consulted only for the selected arithmetic reference graphs:
+`kernel/arm64/{dot.c,dot_kernel_asimd.c,zdot_thunderx2t99.c}` and
+`kernel/x86_64/{ddot.c,ddot_microk_haswell-2.c,ddot_microk_skylakex-2.c,zdot.c,zdot_microk_haswell-2.c}`,
+at the immutable pin above. No runtime OpenBLAS implementation is copied into
+the candidate. Source archives and their original per-file notices belong with
+raw evidence. The root BSD-3-Clause notice is in `F32-OPENBLAS-NOTICE.txt`.
