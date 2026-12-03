@@ -140,6 +140,8 @@ let compute op args =
        | [a; b] ->
            String.concat " " (List.map show_bits (x_ulp (z_of_u64 (hex a)) (z_of_u64 (hex b))))
        | _ -> failwith "ulp takes two binary64 words")
+  | "lanes_exp" ->
+      String.concat " " (List.map show_bits (x_lanes_exp (List.map (fun x -> z_of_u64 (hex x)) args)))
   | "tridiagonal" ->
       (match args with
        | n :: ws ->

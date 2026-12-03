@@ -213,8 +213,18 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage; the lane equivalence is checked by intermediate-word tests and
-the cross-target digest, not a separate Coq model of SIMD instructions.
+coverage. **For `exp` the lane equivalence is proved:** `formal/exp/LaneExp.v`
+transcribes the lane kernel over the lane model of `formal/binary64/LaneModel.v`
+and proves that, on every lane of every chunk width, it returns
+`exp_entry` of that lane's argument (`exp_lanes_ok`): the screen is the scalar
+screen (`flt_abs_bits`), each stage's words are the scalar stage's, the test on
+encodings is the scalar test on numbers and the product by `2^k` is the
+scalar exponent addition (`LaneDecide.decide_const_lane`, `scale_by_pow2`).
+The model's operations are the vendors' instructions, assumed
+([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
+extracted model with the Rust kernel on every backend of the corpus host,
+chunk by chunk. For the other kernels the equivalence is checked by
+intermediate-word tests and the cross-target digest, and is not machine-checked.
 
 ## 5. `ln` and `ln_1p`
 

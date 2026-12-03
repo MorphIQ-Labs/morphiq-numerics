@@ -44,6 +44,8 @@ mod atan2;
 mod bivariate;
 mod checked_division;
 mod eft_nan;
+#[cfg(feature = "simd")]
+mod lanes;
 mod log_radix;
 mod moments;
 mod normal;
@@ -277,6 +279,8 @@ fn internal_crosscheck_corpus() {
     eft_nan::write(&mut out);
     streams::write(&mut out);
     tridiagonal::write(&mut out);
+    #[cfg(feature = "simd")]
+    lanes::write(&mut out);
     q256_exponent_corpus(&mut out);
     erfcx_accurate_tail_corpus(&mut out);
     erfcx_accurate_exponential_corpus(&mut out);

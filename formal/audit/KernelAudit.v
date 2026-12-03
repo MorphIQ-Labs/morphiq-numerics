@@ -1883,3 +1883,10 @@ Print Assumptions TridiagonalObstacle.sign_positive.
 Print Assumptions TridiagonalObstacle.obstacle_sound.
 Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
+
+(* exp on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, formal/exp/LaneExp.v) *)
+Require LaneExp.
+Print Assumptions Binary64.LaneModel.flt_abs_bits.
+Print Assumptions Binary64.LaneModel.scale_by_pow2.
+Print Assumptions Binary64.LaneDecide.decide_const_lane.
+Print Assumptions LaneExp.exp_lanes_ok.
