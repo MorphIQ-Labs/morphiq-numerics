@@ -184,7 +184,7 @@ Qed.
 (** An encoding whose magnitude is below [2047·2^52] is finite; its value is
     [Va] of the magnitude, negative when the sign bit is set. *)
 Lemma bits_signed b : (0 <= b < 2 ^ 64)%Z -> (b mod 2 ^ 63 < 2047 * 2 ^ 52)%Z ->
-  finite (b64_of_bits b) /
+  finite (b64_of_bits b) /\
   B (b64_of_bits b) = (if (2 ^ 63 <=? b)%Z then - Va (b mod 2 ^ 63) else Va (b mod 2 ^ 63))%R.
 Proof.
   intros Hb Ha.

@@ -128,8 +128,8 @@ Proof.
 Qed.
 
 Lemma e2_lane_tab W x i : (i < W)%nat -> e2_screen (x i) = true ->
-  e2_xs x i = x i /
-  e2_hi W x i = st_t_hi (e2s_j (x i)) /\ e2_lo W x i = st_t_lo (e2s_j (x i)) /
+  e2_xs x i = x i /\
+  e2_hi W x i = st_t_hi (e2s_j (x i)) /\ e2_lo W x i = st_t_lo (e2s_j (x i)) /\
   e2_scale W x i = pow2_word (e2s_k (x i)).
 Proof.
   intros Hi S.

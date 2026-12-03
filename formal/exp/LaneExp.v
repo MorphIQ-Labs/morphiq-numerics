@@ -1,7 +1,7 @@
 (** [exp] on SIMD lanes (docs/lanes.md §4, crates/morphiq-numerics/src/exp/lanes.rs).
 
     The lane kernel is transcribed over the lane model of LaneModel.v, and
-    [exp_lanes_ok] proves that every lane of it holds [exp_entry] of tha
+    [exp_lanes_ok] proves that every lane of it holds [exp_entry] of that
     lane's argument, the scalar function's word: the screen is the scalar
     screen, the stages' values are the scalar stages' (the same operations
     on the same words), the encodings' equality is the scalar test's
@@ -141,7 +141,7 @@ Proof.
 Qed.
 
 Lemma lane_tab W x i : (i < W)%nat -> screen (x i) = true ->
-  lt_hi W x i = st_t_hi (sx_j (x i)) /\ lt_lo W x i = st_t_lo (sx_j (x i)) /
+  lt_hi W x i = st_t_hi (sx_j (x i)) /\ lt_lo W x i = st_t_lo (sx_j (x i)) /\
   lt_scale W x i = pow2_word (sx_k (x i)).
 Proof.
   intros Hi S. unfold lt_hi, lt_lo, lt_scale, tab_hi, tab_lo, tab_scale, tab_nint.
