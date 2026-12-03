@@ -11,6 +11,8 @@
 //! (`ln::stages::stage_h_screen`, `stage_b_screen`, `stage_h_parts`,
 //! `stage_b_parts`), and `exp2`'s fallback reduction and accurate value
 //! `exp`'s public entry and fallback (`elementary::exp`, `exp::fallback`),
+//! the lane kernels of `exp` and `exp2` on every backend of the host (`lanes.rs`, for
+//! `formal/exp/LaneExp.v` and `LaneExp2.v`),
 //! on reproducible inputs, with
 //! this crate's results, and the bivariate normal's scalar kernel (`bivariate.rs`:
 //! `bivariate_norm_cdf` and the table `BivariateNormal::new` builds, with the library

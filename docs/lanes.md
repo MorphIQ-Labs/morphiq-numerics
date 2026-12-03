@@ -140,6 +140,11 @@ explicitly disables FMA; on aarch64 it disables `std`, keeping the same
 arithmetic API while selecting Dekker. The ARM test jobs run this gate as
 well as the x86 FMA job.
 
+**Proved.** `formal/binary64/LaneTwoProd.v` proves it: on Dekker's domain the
+fused error term `RN(a·b − p)` and `two_prod64`'s error are the same word, a
+zero's sign included (`two_prod_fma`, with `two_prod_zero_error`: the error is
+never `−0`).
+
 The test `lane_two_prod_is_efts_two_prod` compares the lane product with
 `eft::two_prod` bit for bit: on random encodings without FMA, and on `D`, with
 zeros of both signs, with it.
@@ -213,13 +218,18 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp` the lane equivalence is proved:** `formal/exp/LaneExp.v`
-transcribes the lane kernel over the lane model of `formal/binary64/LaneModel.v`
-and proves that, on every lane of every chunk width, it returns
-`exp_entry` of that lane's argument (`exp_lanes_ok`): the screen is the scalar
-screen (`flt_abs_bits`), each stage's words are the scalar stage's, the test on
-encodings is the scalar test on numbers and the product by `2^k` is the
-scalar exponent addition (`LaneDecide.decide_const_lane`, `scale_by_pow2`).
+coverage. **For `exp` and `exp2` the lane equivalence is proved:** `formal/exp/LaneExp.v`
+and `LaneExp2.v` transcribe the lane kernels over the lane model of
+`formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
+width, they return `exp_entry` and `exp2_entry` of that lane's argument
+(`exp_lanes_ok`, `exp2_lanes_ok`): the screen is the scalar screen
+(`flt_abs_bits`, `active_iff`), each stage's words are the scalar stage's, the
+test on encodings is the scalar test on numbers and the product by `2^k` is
+the scalar exponent addition (`LaneDecide.decide_const_lane`, `scale_by_pow2`),
+and `LaneStaged.staged_spec` states what a chunk holds in terms of each
+lane's own words. `exp2`'s error-free product is proved the same word on a
+backend with a fused multiply-add and on one without (§2,
+`LaneTwoProd.two_prod_fma`).
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,

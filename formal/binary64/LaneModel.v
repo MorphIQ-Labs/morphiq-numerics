@@ -140,7 +140,7 @@ Proof.
       rewrite P.
       assert (B1 : (0 < bpow radix2 (E - 1075))%R) by apply bpow_gt_0.
       assert (M0 : (IZR M < IZR (2 ^ 52))%R) by (apply IZR_lt; lia).
-      rewrite plus_IZR. rewrite plus_IZR. change (IZR 0) with 0%R. 
+      rewrite plus_IZR. rewrite plus_IZR. change (IZR 0) with 0%R.
       change (IZR (2 ^ 52)) with 4503599627370496%R in *.
       nra.
 Qed.
@@ -184,7 +184,7 @@ Qed.
 (** An encoding whose magnitude is below [2047·2^52] is finite; its value is
     [Va] of the magnitude, negative when the sign bit is set. *)
 Lemma bits_signed b : (0 <= b < 2 ^ 64)%Z -> (b mod 2 ^ 63 < 2047 * 2 ^ 52)%Z ->
-  finite (b64_of_bits b) /\
+  finite (b64_of_bits b) /
   B (b64_of_bits b) = (if (2 ^ 63 <=? b)%Z then - Va (b mod 2 ^ 63) else Va (b mod 2 ^ 63))%R.
 Proof.
   intros Hb Ha.
@@ -385,4 +385,45 @@ Proof.
         apply bpow_le. lia. }
   destruct (fmul_exact low (b64_of_bits sb) Fl Fs Fm Lim) as [Fp Vp].
   apply f64_ext; [rewrite Vp, Prod; reflexivity | rewrite Vp, Prod; lra].
+Qed.
+
+(** A kernel's two-sided screen, [lo <= |x| < hi], as the encodings compare:
+    [le(lo, |x|)] and [lt(|x|, hi)] together hold exactly where the magnitude's
+    encoding lies in [[lo, hi)] (a NaN fails both). *)
+Lemma active_iff x lo hi : (0 <= lo < 2047 * 2 ^ 52)%Z -> (0 <= hi < 2047 * 2 ^ 52)%Z ->
+  (fle (b64_of_bits lo) (b64_abs x) && flt (b64_abs x) (b64_of_bits hi))%bool =
+  ((lo <=? Z.land (bits_of_b64 x) 9223372036854775807) && (Z.land (bits_of_b64 x) 9223372036854775807 <? hi))%bool.
+Proof.
+  intros Hlo Hhi.
+  pose proof (bits_of_binary_float_range 52 11 eq_refl eq_refl x) as Rg.
+  change (2 ^ (52 + 11 + 1))%Z with (2 ^ 64)%Z in Rg.
+  pose proof (binary_float_of_bits_of_binary_float 52 11 eq_refl eq_refl eq_refl x) as Rt.
+  change (bits_of_binary_float 52 11 x) with (bits_of_b64 x) in Rg, Rt.
+  change (binary_float_of_bits 52 11 eq_refl eq_refl eq_refl (bits_of_b64 x)) with (b64_of_bits (bits_of_b64 x)) in Rt.
+  assert (La : Z.land (bits_of_b64 x) 9223372036854775807 = (bits_of_b64 x mod 2 ^ 63)%Z).
+  { change 9223372036854775807%Z with (Z.ones 63). rewrite Z.land_ones by lia. reflexivity. }
+  rewrite La.
+  pose proof (flt_abs_bits x hi Hhi) as FH. rewrite La in FH.
+  destruct (flt (b64_abs x) (b64_of_bits hi)) eqn:Fl.
+  - assert (Lt : (bits_of_b64 x mod 2 ^ 63 < hi)%Z) by (apply FH; reflexivity).
+    assert (Lt2 : (bits_of_b64 x mod 2 ^ 63 < 2047 * 2 ^ 52)%Z) by lia.
+    destruct (bits_abs (bits_of_b64 x) Rg Lt2) as [Fx Vx]. rewrite Rt in Fx, Vx.
+    assert (Cm : (lo mod 2 ^ 63 = lo)%Z) by (apply Z.mod_small; lia).
+    destruct (bits_signed lo ltac:(lia) ltac:(rewrite Cm; lia)) as [Fc Vc].
+    rewrite Cm in Vc. replace (2 ^ 63 <=? lo)%Z with false in Vc by (symmetry; apply Z.leb_gt; lia).
+    assert (FA : is_finite 53 1024 (b64_abs x) = true) by (unfold b64_abs; rewrite is_finite_Babs; exact Fx).
+    assert (BA : B (b64_abs x) = Rabs (B x)) by (unfold b64_abs; apply B2R_Babs).
+    unfold fle, fcmp64. rewrite Bcompare_correct by assumption. rewrite BA, Vx, Vc.
+    assert (Na : (0 <= bits_of_b64 x mod 2 ^ 63)%Z) by (apply Z.mod_pos_bound; lia).
+    rewrite Bool.andb_true_r. symmetry. rewrite (proj2 (Z.ltb_lt _ _) Lt). rewrite Bool.andb_true_r.
+    destruct (Z.le_gt_cases lo (bits_of_b64 x mod 2 ^ 63)) as [LE | GT].
+    + rewrite (proj2 (Z.leb_le _ _) LE).
+      destruct (Z.eq_dec lo (bits_of_b64 x mod 2 ^ 63)) as [Q | N].
+      * rewrite <- Q. rewrite Rcompare_Eq by reflexivity. reflexivity.
+      * rewrite (Rcompare_Lt _ _ (Va_lt lo (bits_of_b64 x mod 2 ^ 63) ltac:(lia))). reflexivity.
+    + rewrite (proj2 (Z.leb_gt _ _) GT). rewrite (Rcompare_Gt _ _ (Va_lt (bits_of_b64 x mod 2 ^ 63) lo ltac:(lia))). reflexivity.
+  - assert (Ge : ~ (bits_of_b64 x mod 2 ^ 63 < hi)%Z) by (intros H; apply (proj2 FH) in H; congruence).
+    rewrite Bool.andb_false_r. symmetry.
+    replace (bits_of_b64 x mod 2 ^ 63 <? hi)%Z with false by (symmetry; apply Z.ltb_ge; lia).
+    apply Bool.andb_false_r.
 Qed.

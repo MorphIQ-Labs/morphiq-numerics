@@ -12,12 +12,19 @@ use morphiq_numerics_arch::Simd;
 use std::vec;
 use std::vec::Vec;
 
-/// One line: the kernel's name, the chunk's arguments, then the words
-/// `chunks` returns for them on backend `k`.
-fn line<G: Kernel, K: Simd>(out: &mut String, name: &str, k: K, xs: &[f64]) {
+/// One line: the kernel's name, whether the backend forms an error-free
+/// product by a fused operation (`fma`, for the kernels that form one), the
+/// chunk's arguments, then the words `chunks` returns for them on backend `k`.
+fn line<G: Kernel, K: Simd>(out: &mut String, name: &str, fma: bool, k: K, xs: &[f64]) {
     let mut ys = vec![0.0; xs.len()];
     assert_eq!(chunks::<G, K>(k, xs, &mut ys), xs.len());
     out.push_str(name);
+    if fma {
+        let fused = k
+            .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+            .is_some();
+        write!(out, " {}", u8::from(fused)).unwrap();
+    }
     for x in xs {
         write!(out, " {:016x}", x.to_bits()).unwrap();
     }
@@ -28,28 +35,53 @@ fn line<G: Kernel, K: Simd>(out: &mut String, name: &str, k: K, xs: &[f64]) {
     out.push('\n');
 }
 
+/// Every fourth argument of `pool` on the scalar backend, one lane at a time:
+/// its `mul_add` is `None`, so this is the lane kernels' path on a CPU without
+/// a fused multiply-add, on every host.
+fn scalar_lines<G: Kernel>(out: &mut String, name: &str, fma: bool, pool: &[f64]) {
+    use morphiq_numerics_arch::Scalar;
+    let k = Scalar::new();
+    for &x in pool.iter().step_by(4) {
+        let mut a = <Scalar as Simd>::Array::default();
+        a.as_mut()[0] = x;
+        let y = G::lanes(k, a);
+        out.push_str(name);
+        if fma {
+            out.push_str(" 0");
+        }
+        writeln!(
+            out,
+            " {:016x} : {:016x}",
+            x.to_bits(),
+            y.as_ref()[0].to_bits()
+        )
+        .unwrap();
+    }
+}
+
 /// Every chunk of `pool` on every backend of this host, widest last.
-fn backends<G: Kernel>(out: &mut String, name: &str, pool: &[f64]) {
-    fn run<G: Kernel, K: Simd>(out: &mut String, name: &str, k: K, pool: &[f64]) {
+fn backends<G: Kernel>(out: &mut String, name: &str, fma: bool, pool: &[f64]) {
+    scalar_lines::<G>(out, name, fma, pool);
+    fn run<G: Kernel, K: Simd>(out: &mut String, name: &str, fma: bool, k: K, pool: &[f64]) {
         for chunk in pool.chunks_exact(K::LANES) {
-            line::<G, K>(out, name, k, chunk);
+            line::<G, K>(out, name, fma, k, chunk);
         }
     }
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
-        run::<G, _>(out, name, Sse2::new(), pool);
+        run::<G, _>(out, name, fma, Sse2::new(), pool);
         if let Some(k) = Avx2::try_new() {
-            run::<G, _>(out, name, k, pool);
+            run::<G, _>(out, name, fma, k, pool);
         }
         if let Some(k) = Avx512::try_new() {
-            run::<G, _>(out, name, k, pool);
+            run::<G, _>(out, name, fma, k, pool);
         }
     }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
         use morphiq_numerics_arch::Neon;
-        run::<G, _>(out, name, Neon::new(), pool);
+        run::<G, _>(out, name, fma, Neon::new(), pool);
     }
 }
 
@@ -119,7 +151,77 @@ fn exp_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for `exp2`: the stages' region (every scale of `|x|` from `2^-55`
+/// to 1016), ones stage A does not decide, the screens' edges, the
+/// exceptional encodings and arbitrary encodings, in a random order.
+fn exp2_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let mut undecided = Vec::new();
+    for _ in 0..600_000 {
+        let x = (unit(rng) - 0.5) * 2040.0;
+        if !crate::exp2::crosscheck_stage_a(x) && crate::exp2::stages::stages(x).is_some() {
+            undecided.push(x);
+            if undecided.len() == 256 {
+                break;
+            }
+        }
+    }
+    assert!(!undecided.is_empty());
+    let mut pool = Vec::new();
+    for bits in [
+        (1023_u64 - 55) << 52,
+        1016.0_f64.to_bits(),
+        0x4090_0000_0000_0000,
+        0xc090_c800_0000_0000,
+        0x3c90_0000_0000_0000,
+        0x3ca0_0000_0000_0000,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for i in 0..6000_usize {
+        let x = match rng.next_u64() % 20 {
+            0..=7 => (unit(rng) - 0.5) * 2040.0,
+            8..=10 => undecided[i % undecided.len()],
+            11..=13 => {
+                let x = unit(rng) * f64::from_bits((1023 - rng.next_u64() % 56) << 52);
+                if rng.next_u64() & 1 == 1 { -x } else { x }
+            }
+            // The grid k + j/512, where the reduction is exact, and its neighbours.
+            14..=16 => {
+                let n = (rng.next_u64() % 1_040_000) as f64 - 520_000.0;
+                n / 512.0 + (unit(rng) - 0.5) * f64::from_bits(0x3d60_0000_0000_0000)
+            }
+            17 => -1075.0 + 60.0 * unit(rng),
+            18 => f64::from_bits(rng.next_u64()),
+            _ => 1000.0 + 40.0 * unit(rng),
+        };
+        pool.push(x);
+    }
+    while pool.len() % 8 != 0 {
+        pool.push(0.75);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
-    backends::<crate::exp::lanes::Exp>(out, "lanes_exp", &exp_pool(&mut rng));
+    backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
+    backends::<crate::exp2::lanes::Exp2>(out, "lanes_exp2", true, &exp2_pool(&mut rng));
 }
