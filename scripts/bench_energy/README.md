@@ -68,6 +68,35 @@ It always reports `qualified: false`, even for a large measured gain.
 Screening selects candidates and exposes costs; it is not a substitute for
 the ten-process qualification or for absent hardware cells.
 
+### Audit retained evidence without rerunning timings
+
+```sh
+python3.15 scripts/bench_energy/verify.py target/energy-arm-distance-256 \
+  --expected-head "$(git rev-parse HEAD)"
+```
+
+The verifier reconstructs the existing paired confidence decision from the
+raw samples, checks the complete alternating process/round inventory,
+calibrated counts and minimum durations, and verifies the saved worker hash.
+New runs also hash the frozen sources, including shared hardware/arithmetic,
+fast kernels and Cargo manifests. Older attempts without source hashes are
+reported explicitly as such, not upgraded to source-hash-verified evidence.
+Candidate and reference absolute costs are reported alongside ratios so a
+slower comparator cannot be mistaken for a candidate speedup.
+
+Exit status is 0 for consistent qualified evidence, 1 for a consistent screen
+or failed cost decision, and 2 for incomplete or inconsistent evidence.
+A screen never becomes qualification, and the confidence cutoff stays 1.0.
+No timing is performed, no attempt is overwritten, and no historical result
+is changed. Missing records must be recovered or reported unavailable, not
+replaced by a favorable rerun.
+
+This is an integrity check, not a build receipt or proof of numerical
+correctness, native hardware provenance, environmental stability or full
+workload coverage. Source snapshots do not themselves prove which sources
+were compiled into a supplied executable. Those obligations and the issue's
+declared matrix remain separate gates.
+
 ## Independent row batches
 
 The same worker/controller supports `batch-sum`, `batch-dot`, `batch-squares`,

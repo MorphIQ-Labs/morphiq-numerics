@@ -25,6 +25,23 @@ from python_pin import require_pinned_python
 LENGTHS = (0, 1, 2, 7, 8, 9, 31, 32, 33, 256, 4096)
 BATCH_OPERATIONS = ("batch-sum", "batch-dot", "batch-squares", "batch-maximum", "batch-complex")
 
+def source_files(root):
+    """Capture shared arithmetic/dispatch and future fast kernels as well."""
+    paths = [
+        root / "Cargo.toml", root / "Cargo.lock", root / "rust-toolchain.toml",
+        root / "crates/reference/Cargo.toml",
+        root / "crates/reference/src/bin/bench-energies.rs",
+        root / "scripts/bench_fast/protocol.py",
+        root / "scripts/bench_fast/python_pin.py",
+    ]
+    for crate in ("morphiq-numerics", "morphiq-numerics-arch"):
+        paths.append(root / "crates" / crate / "Cargo.toml")
+        paths.extend((root / "crates" / crate / "src").rglob("*.rs"))
+    paths.extend((root / "crates/reference/src/bin/bench_energies").rglob("*.rs"))
+    paths.extend((root / "scripts/bench_energy").glob("*.py"))
+    return sorted(set(paths))
+
+
 def cell_arguments(args):
     batch = args.operation in BATCH_OPERATIONS
     if args.operation == "distance" and args.layout != "split":
@@ -140,24 +157,17 @@ def main():
     frozen_binary = out / "worker"
     shutil.copy2(binary, frozen_binary)
     # Include newly added workload/kernel sources, not only git's tracked diff.
-    source_paths = [
-        ROOT / "crates/morphiq-numerics/src/reduce.rs",
-        ROOT / "crates/morphiq-numerics/src/reduce/energy.rs",
-        ROOT / "crates/morphiq-numerics/src/reduce/batch.rs",
-        ROOT / "crates/reference/src/bin/bench-energies.rs",
-        ROOT / "Cargo.lock", ROOT / "rust-toolchain.toml",
-        *sorted((ROOT / "crates/morphiq-numerics/src/reduce/energy").rglob("*.rs")),
-        *sorted((ROOT / "crates/morphiq-numerics/src/reduce/batch").rglob("*.rs")),
-        *sorted((ROOT / "crates/reference/src/bin/bench_energies").rglob("*.rs")),
-        *sorted((ROOT / "scripts/bench_energy").glob("*.py")),
-        ROOT / "scripts/bench_fast/protocol.py", ROOT / "scripts/bench_fast/python_pin.py",
-    ]
+    source_paths = source_files(ROOT)
+    source_hashes = {}
     for source in source_paths:
         destination = out / "sources" / source.relative_to(ROOT)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+        source_hashes[source.relative_to(ROOT).as_posix()] = hashlib.sha256(
+            destination.read_bytes()).hexdigest()
     metadata = dict(cell=cell, against=args.against, screening=args.screen,
                     binary=str(binary), binary_sha256=identity, host=platform.platform(),
+                    source_sha256=source_hashes,
                     machine=platform.machine(), python=platform.python_version(),
                     host_notes=notes, load_before=os.getloadavg(), started=time.time(),
                     head=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
