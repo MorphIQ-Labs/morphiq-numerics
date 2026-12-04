@@ -218,16 +218,17 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp` and `exp2` the lane equivalence is proved:** `formal/exp/LaneExp.v`
-and `LaneExp2.v` transcribe the lane kernels over the lane model of
+coverage. **For `exp`, `exp2` and `expm1` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
+`LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
-(`exp_lanes_ok`, `exp2_lanes_ok`): the screen is the scalar screen
+(`exp_lanes_ok`, `exp2_lanes_ok`, `expm1_lanes_ok`): the screen is the scalar screen
 (`flt_abs_bits`, `active_iff`), each stage's words are the scalar stage's, the
 test on encodings is the scalar test on numbers and the product by `2^k` is
 the scalar exponent addition (`LaneDecide.decide_const_lane`, `scale_by_pow2`),
-and `LaneStaged.staged_spec` states what a chunk holds in terms of each
-lane's own words. `exp2`'s error-free product is proved the same word on a
+and `LaneStaged.staged_spec` and `merged_spec` state what a chunk holds in terms of each
+lane's own words; the relative rounding test of `expm1`'s small branch is the scalar
+`decide_with` (`LaneRelative.lane_relative_eq`). `exp2`'s error-free product is proved the same word on a
 backend with a fused multiply-add and on one without (§2,
 `LaneTwoProd.two_prod_fma`).
 The model's operations are the vendors' instructions, assumed
