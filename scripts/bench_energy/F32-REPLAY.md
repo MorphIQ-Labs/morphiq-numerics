@@ -29,6 +29,14 @@ Pass `--implementation-revision F32-SR-BOUND-ACCESS-v2` to the native builder
 and independent oracle checker so observations are attributed separately.
 Neither snapshot is a qualified API in the current numerical tree.
 
+`f32_access_v3.patch` is a third, separate implementation snapshot based on
+replay-support commit `b451dfaed206e4b1826cf7be2a3354c88bcf33ae`. It corrects
+logical-block admission at minimal storage endings without changing arithmetic
+or selectors. Apply it instead of the other source patches and use
+`--implementation-revision F32-SR-BOUND-ACCESS-v3`. Its actual component-partition
+helper tests and updated access proofs are included; it is not a qualified
+production change.
+
 Do not infer that a patch applied to a newer baseline has the old build or
 timing identity. New builds/runs need new receipts. The numerical design is
 fixed: 32 logical residues, separately rounded terms/additions, adjacent
