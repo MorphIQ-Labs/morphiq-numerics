@@ -161,7 +161,7 @@ cargo build -p morphiq-numerics --locked --target thumbv7em-none-eabihf --featur
 ./scripts/check_advisories.sh
 ./scripts/check_generators.sh
 cargo run --locked -p morphiq-numerics-reference --bin crosscheck-corpus > target/crosscheck.txt
-MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked -p morphiq-numerics --lib internal_crosscheck -- --ignored
+MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked -p morphiq-numerics --features simd,std --lib internal_crosscheck -- --ignored
 # in the pinned Debian image (see the formal job): ./scripts/write_gappa_proofs.sh target/gappa-proofs
 # then, in the pinned Coq image (.cargo/coq-image): ./scripts/check_formal.sh target/crosscheck.txt target/internal-crosscheck.txt target/gappa-proofs
 #   (--build DIR keeps the proof build in DIR and reuses it next time; see the script's header)

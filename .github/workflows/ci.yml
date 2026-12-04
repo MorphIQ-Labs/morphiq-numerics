@@ -580,7 +580,7 @@ jobs:
         run: |
           mkdir -p target
           cargo run --locked -p morphiq-numerics-reference --bin crosscheck-corpus > target/crosscheck.txt
-          MORPHIQ_INTERNAL_CORPUS="$PWD/target/internal-crosscheck.txt" cargo test --locked -p morphiq-numerics --lib internal_crosscheck -- --ignored
+          MORPHIQ_INTERNAL_CORPUS="$PWD/target/internal-crosscheck.txt" cargo test --locked -p morphiq-numerics --features simd,std --lib internal_crosscheck -- --ignored
       - name: Restore the Gappa certificates' Coq proofs
         # Gappa can take a different route to a proof on every run, so the
         # proofs are cached with the stamps of the certificates they were

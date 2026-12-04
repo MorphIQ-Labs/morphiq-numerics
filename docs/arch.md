@@ -132,6 +132,37 @@ ties to even, with subnormals kept: the default MXCSR on x86-64 and FPCR on
 aarch64, which Rust assumes for scalar `f64` too and which this crate never
 changes. A lane operation is then the scalar operation, bit for bit.
 
+## What the proofs assume
+
+The lane kernels are generic over the backend trait, and the Coq model of a
+kernel (`formal/binary64/LaneModel.v`, one `formal/*/Lane*.v` per kernel) takes
+the trait's operations lane by lane: `add` is `fadd` on each lane, `lt` is
+the ordered comparison of each, and so on. That is true of the hardware by
+the vendors' instruction semantics, which the proofs assume and do not check.
+What they rely on, per operation and backend:
+
+| Operation | SSE2 / AVX2 / AVX-512F | NEON |
+| --- | --- | --- |
+| `add`, `sub`, `mul`, `div` | `ADDPD`, `SUBPD`, `MULPD`, `DIVPD` (`VADDPD`…): binary64, round to nearest even under `MXCSR` default (RC = 00, DAZ = FTZ = 0) | `FADD`, `FSUB`, `FMUL`, `FDIV` under `FPCR` default (RMode = RN, FZ = 0) |
+| `mul_add` | `VFMADD…PD`: one rounding of `a·b + c` | `FMLA` (`vfmaq_f64`): one rounding |
+| `lt`, `le` | `CMPLTPD`, `CMPLEPD` / `VCMPPD` with `_CMP_LT_OQ`, `_CMP_LE_OQ`: true only if both operands are non-NaN and the relation holds | `FCMLT`, `FCMLE` (`vcltq_f64`, `vcleq_f64`): false if an operand is NaN |
+| `abs`, `neg`, `select`, `and_u`, `or_u`, mask logic | `ANDNPD`/`XORPD`/`ANDPD`/`ORPD`, `PAND`/`POR`, `VBLENDVPD`, mask-register operations: bitwise | `FABS`, `FNEG`, `BSL`, `AND`, `ORR`, `MVN` |
+| `add_u`, `sub_u`, `shl_u`, `shr_u` | `PADDQ`, `PSUBQ`, `PSLLQ`, `PSRLQ`: 64-bit modular, logical shifts | `ADD`, `SUB` (2D), `USHL` (a negative count shifts right, logically) |
+| `eq_u` | `PCMPEQQ`; on SSE2 `PCMPEQD` with its shuffled partner, `AND` | `CMEQ` |
+| `mask_bits` | `MOVMSKPD`, or the mask register | each lane's mask word read and masked to its bit |
+
+and that the default rounding mode and flush settings are never changed (the
+crate never writes `MXCSR` or `FPCR`; a caller that does leaves the library's
+results outside its contract, as for scalar `f64`). A NaN lane's payload is
+whatever the instruction returns; no kernel reads it, and the proofs show
+that a lane whose result is not decided in lanes is replaced by the scalar
+function's result for its argument. The tests below check the same
+equalities, instruction by instruction, on the hardware.
+
+The compiler is assumed to preserve each operation as written: Rust does not
+contract or reassociate `f64` operations, and the kernels use `mul_add` only
+where their derivation specifies a fused operation (ADR 0002).
+
 ## Checked by
 
 `crates/morphiq-numerics-arch/src/tests.rs`, on every backend the CPU has:
