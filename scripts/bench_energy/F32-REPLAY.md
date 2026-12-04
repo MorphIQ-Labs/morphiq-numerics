@@ -37,6 +37,14 @@ or selectors. Apply it instead of the other source patches and use
 helper tests and updated access proofs are included; it is not a qualified
 production change.
 
+`f32_firstterm_v4.patch` is a separate first-term-initialization source snapshot
+based on replay-support commit `9d40da1fd304e50a5cbe18e8b7c174067e1e24a4`.
+It includes the seeded-bucket/public-bit-equivalence model and focused tests.
+Apply it instead of the other snapshots and use
+`--implementation-revision F32-SR-FIRSTTERM-v4`. D/E is affected by this
+initialization change and must be checked and measured, not treated as an
+unchanged control. The snapshot is not a qualified production API.
+
 Do not infer that a patch applied to a newer baseline has the old build or
 timing identity. New builds/runs need new receipts. The numerical design is
 fixed: 32 logical residues, separately rounded terms/additions, adjacent
