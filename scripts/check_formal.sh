@@ -35,7 +35,7 @@
 #      runs on the bvn lines of the internal corpus, with the library functions it
 #      calls given by the results the Rust recorded. Write the arguments first with
 #        cargo run --locked -p morphiq-numerics-reference --bin crosscheck-corpus > target/crosscheck.txt
-#        MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked -p morphiq-numerics --lib internal_crosscheck -- --ignored
+#        MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked -p morphiq-numerics --features simd,std --lib internal_crosscheck -- --ignored
 #        ./scripts/write_gappa_proofs.sh target/gappa-proofs   (in the certificates image)
 #
 # The builds of 3, 5 and 6 are one parallel make over a generated _CoqProject.

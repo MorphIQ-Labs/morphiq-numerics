@@ -11,6 +11,8 @@
 //! (`ln::stages::stage_h_screen`, `stage_b_screen`, `stage_h_parts`,
 //! `stage_b_parts`), and `exp2`'s fallback reduction and accurate value
 //! `exp`'s public entry and fallback (`elementary::exp`, `exp::fallback`),
+//! the lane kernels of `exp` and `exp2` on every backend of the host (`lanes.rs`, for
+//! `formal/exp/LaneExp.v` and `LaneExp2.v`),
 //! on reproducible inputs, with
 //! this crate's results, and the bivariate normal's scalar kernel (`bivariate.rs`:
 //! `bivariate_norm_cdf` and the table `BivariateNormal::new` builds, with the library
@@ -44,6 +46,8 @@ mod atan2;
 mod bivariate;
 mod checked_division;
 mod eft_nan;
+#[cfg(feature = "simd")]
+mod lanes;
 mod log_radix;
 mod moments;
 mod normal;
@@ -277,6 +281,8 @@ fn internal_crosscheck_corpus() {
     eft_nan::write(&mut out);
     streams::write(&mut out);
     tridiagonal::write(&mut out);
+    #[cfg(feature = "simd")]
+    lanes::write(&mut out);
     q256_exponent_corpus(&mut out);
     erfcx_accurate_tail_corpus(&mut out);
     erfcx_accurate_exponential_corpus(&mut out);

@@ -122,5 +122,18 @@ pub(crate) fn crosscheck_fast(x: f64) -> (DoubleWord, Option<f64>) {
     (y, decided)
 }
 
+/// Whether stage A alone decides `x` (the lane corpus mixes such arguments
+/// with ones that need stage B).
+#[cfg(test)]
+pub(crate) fn crosscheck_stage_a(x: f64) -> bool {
+    let magnitude = x.to_bits() & !(1 << 63);
+    if !(stages::FLOOR..stages::LIMIT).contains(&magnitude) {
+        return false;
+    }
+    let reduced = stages::Stages::of(x);
+    let (y, l) = reduced.a_value();
+    crate::exp::decide(y, l, stages::E_A, reduced.k).is_some()
+}
+
 #[cfg(test)]
 mod tests;
