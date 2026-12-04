@@ -541,3 +541,76 @@ Proof.
   destruct (ln_parts e h) as [[s' lo'] eps'] eqn:LP.
   inversion S. subst. apply ll_decide_ok.
 Qed.
+
+(** * The fallback's table index *)
+
+Lemma bits_roundtrip b : 0 <= b < 2 ^ 64 -> bits_of_b64 (b64_of_bits b) = b.
+Proof. intros H. apply bits_of_binary_float_of_bits, H. Qed.
+
+Lemma idx_calc f c : 0 <= f < 2 ^ 52 -> 0 <= c <= 2047 ->
+  Z.land (Z.shiftr (c * 2 ^ 52 + f) 45) 127 = Z.shiftr f 45.
+Proof.
+  intros Hf Hc. rewrite !Z.shiftr_div_pow2 by lia.
+  replace (c * 2 ^ 52 + f) with (f + (c * 2 ^ 7) * 2 ^ 45) by (change (2 ^ 52) with (2 ^ 7 * 2 ^ 45); ring).
+  rewrite Z.div_add by lia. change 127 with (Z.ones 7). rewrite Z.land_ones by lia.
+  replace (f / 2 ^ 45 + c * 2 ^ 7) with (f / 2 ^ 45 + c * 2 ^ 7) by ring.
+  rewrite Z.mod_add by lia. apply Z.mod_small. split; [apply Z.div_pos; lia | apply Z.div_lt_upper_bound; lia].
+Qed.
+
+(** The index [Reduced::of] returns is the lane's, [(bits(y) >> 45) & 127]. *)
+Lemma ll_y_index v : finite v -> (bpow radix2 (-1022) <= B v)%R ->
+  let bits := bits_of_b64 v in
+  let fraction := Z.land bits (2 ^ 52 - 1) in
+  Z.land (Z.shiftr (bits_of_b64 (b64_of_bits ((bits - Z.land ((bits - st_off) mod two64) ll_not_fraction) mod two64))) 45) 127
+  = Z.shiftr fraction 45.
+Proof.
+  intros Fv Hv. cbv zeta.
+  destruct (pos_normal v Fv Hv) as [mx [ex [Hx [_ [Mx [Ex [_ [_ [_ Bits]]]]]]]]].
+  set (biased := (ex + 1075)%Z). set (f := (Zpos mx - 2 ^ 52)%Z).
+  assert (Hb : 1 <= biased <= 2046) by (unfold biased; lia).
+  assert (Hf : 0 <= f < 2 ^ 52) by (unfold f; lia).
+  assert (BitsE : bits_of_b64 v = biased * 2 ^ 52 + f) by (rewrite Bits, join_eq; reflexivity).
+  rewrite BitsE.
+  assert (La : Z.land (biased * 2 ^ 52 + f) (2 ^ 52 - 1) = f).
+  { change (2 ^ 52 - 1) with (Z.ones 52). rewrite Z.land_ones by lia.
+    rewrite Z.add_comm, Z.mod_add by lia. apply Z.mod_small. lia. }
+  rewrite La.
+  destruct (fused_normalization biased f Hb Hf) as [Y E]. cbv zeta in Y, E.
+  unfold rd_u in Y. unfold two64 in *.
+  assert (U : 0 <= (biased * 2 ^ 52 + f - st_off) mod 2 ^ 64 < 2 ^ 64) by (apply Z.mod_pos_bound; lia).
+  rewrite ll_not_fraction_eq, (land_high _ 52 64 ltac:(lia) ltac:(lia) U), Y.
+  pose proof (normalized_interval f Hf) as Nb. unfold st_off in Nb.
+  unfold normalized_bits in *. 
+  destruct (f / 2 ^ 45 <? 53).
+  - rewrite bits_roundtrip by (unfold st_off; lia). apply idx_calc; lia.
+  - rewrite bits_roundtrip by (unfold st_off; lia). apply idx_calc; lia.
+Qed.
+
+Lemma ll_reduce_index (x : vec) i : finite (x i) -> (0 < B (x i))%R ->
+  let '(_, k, _, _) := LnReduction.reduce (x i) in
+  Z.land (Z.shiftr (bits_of_b64 (fst (ll_reduce x) i)) 45) 127 = Z.of_nat k.
+Proof.
+  intros Fx Px.
+  unfold LnReduction.reduce, ll_reduce, ll_input, ll_tiny, ll_y, ll_u,
+    vselect, vlt, flt, fcmp64, vsplat, vmul, vto_bits, vto_float, vsub_u, vand_u, usplat.
+  cbn [fst snd]. cbv beta.
+  assert (Idx : forall v, finite v -> (bpow radix2 (-1022) <= B v)%R ->
+    Z.land (Z.shiftr (bits_of_b64 (b64_of_bits ((bits_of_b64 v - Z.land ((bits_of_b64 v - st_off) mod two64) ll_not_fraction) mod two64))) 45) 127
+    = Z.of_nat (Z.to_nat (Z.shiftr (Z.land (bits_of_b64 v) (2 ^ 52 - 1)) 45))).
+  { intros v Fv Hv. rewrite Z2Nat.id; [exact (ll_y_index v Fv Hv) | ].
+    apply Z.shiftr_nonneg. apply Z.land_nonneg. right. lia. }
+  destruct (Bcompare 53 1024 (x i) LnReduction.c_min_pos) as [[ | | ] | ] eqn:Cmp.
+  - pose proof (Idx _ Fx (unscaled_normal (x i) Fx ltac:(rewrite Cmp; intro H; discriminate H))) as C.
+    cbv beta iota zeta.
+    match goal with |- context [if ?c then ?a else ?b] => destruct (if c then a else b) as [y e] end.
+    exact C.
+  - destruct (scaled_normal (x i) Fx Px Cmp) as [Fv Hv].
+    pose proof (Idx _ Fv Hv) as C. cbv beta iota zeta.
+    match goal with |- context [if ?c then ?a else ?b] => destruct (if c then a else b) as [y e] end.
+    exact C.
+  - pose proof (Idx _ Fx (unscaled_normal (x i) Fx ltac:(rewrite Cmp; intro H; discriminate H))) as C.
+    cbv beta iota zeta.
+    match goal with |- context [if ?c then ?a else ?b] => destruct (if c then a else b) as [y e] end.
+    exact C.
+  - exfalso. rewrite (Bcompare_correct 53 1024 (x i) LnReduction.c_min_pos Fx (proj1 LnReduction.c_min_pos_ok)) in Cmp. discriminate.
+Qed.
