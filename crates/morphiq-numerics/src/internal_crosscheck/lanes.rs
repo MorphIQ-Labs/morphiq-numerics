@@ -220,8 +220,155 @@ fn exp2_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for `expm1`: the tiny, small and general regions with their edges,
+/// ones stage A does not decide, the exceptional encodings and arbitrary
+/// encodings, in a random order.
+fn expm1_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let mut undecided = Vec::new();
+    for _ in 0..600_000 {
+        let x = (unit(rng) - 0.3) * 60.0;
+        if x.abs() >= 1.0 / 32.0
+            && !crate::expm1::crosscheck_stage_a(x)
+            && crate::expm1::stages::stages(x).is_some()
+        {
+            undecided.push(x);
+            if undecided.len() == 256 {
+                break;
+            }
+        }
+    }
+    assert!(!undecided.is_empty());
+    let mut pool = Vec::new();
+    for bits in [
+        0x3c90_0000_0000_0000_u64,
+        0x3fa0_0000_0000_0000,
+        37.0_f64.to_bits(),
+        704.0_f64.to_bits(),
+        0x4086_2e42_fefa_39f0,
+        0x3e10_0000_0000_0000,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    pool.push(-37.0);
+    pool.push(-37.43);
+    pool.push(f64::from_bits(0xc042_b708_8723_20e2));
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for i in 0..6000_usize {
+        let x = match rng.next_u64() % 20 {
+            0..=4 => {
+                // The small region, on every scale.
+                let x = unit(rng) * f64::from_bits((1023 - 5 - rng.next_u64() % 50) << 52);
+                if rng.next_u64() & 1 == 1 { -x } else { x }
+            }
+            5..=6 => {
+                // The tiny region and just above it.
+                let x = unit(rng) * f64::from_bits((1023 - 54 - rng.next_u64() % 4) << 52);
+                if rng.next_u64() & 1 == 1 { -x } else { x }
+            }
+            7..=11 => (unit(rng) - 0.3) * 60.0,
+            12..=13 => undecided[i % undecided.len()],
+            14 => (unit(rng) - 0.5) * 1500.0,
+            15 => -40.0 + 5.0 * unit(rng),
+            16 => 700.0 + 15.0 * unit(rng),
+            17 => (unit(rng) - 0.5) * 0.07,
+            18 => f64::from_bits(rng.next_u64()),
+            _ => (unit(rng) - 0.5) * 4.0,
+        };
+        pool.push(x);
+    }
+    while pool.len() % 8 != 0 {
+        pool.push(0.75);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
+/// Arguments for `ln`: every scale, the neighbourhood of 1, ones the stage
+/// does not decide (so the shared fallback runs beside decided lanes), the
+/// subnormals, the exceptional encodings and arbitrary encodings, in a random
+/// order.
+fn ln_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    // The stage decides all but a handful of arguments; the reference
+    // fixture's hard cases and the lane tests' corpus hold them.
+    let undecided: Vec<f64> = crate::lanes::tests::ln_corpus()
+        .into_iter()
+        .filter(|&x| {
+            x > 0.0 && x < f64::INFINITY && x != 1.0 && !crate::ln::crosscheck_stage_decided(x)
+        })
+        .take(256)
+        .collect();
+    assert!(!undecided.is_empty());
+    let mut pool = Vec::new();
+    for bits in [
+        0x3ff0_0000_0000_0000_u64,
+        0x3fe6_a09e_667f_3bcd,
+        0x3ff6_a09e_667f_3bcd,
+        0x0010_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x0000_0000_0000_0001,
+        0x000f_ffff_ffff_ffff,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+        0xbff0_0000_0000_0000,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for i in 0..6000_usize {
+        let x = match rng.next_u64() % 20 {
+            0..=5 => f64::from_bits((rng.next_u64() % (0x7fe0_u64 << 48)) | 0x0010_0000_0000_0000),
+            6..=8 => {
+                1.0 + (unit(rng) - 0.5) * f64::from_bits((1023 - 1 - rng.next_u64() % 40) << 52)
+            }
+            9..=12 => undecided[i % undecided.len()],
+            13..=14 => unit(rng) * 32.0,
+            15 => f64::from_bits(rng.next_u64() % (1 << 52)),
+            16 => -unit(rng) * 8.0,
+            17 => f64::from_bits(rng.next_u64()),
+            _ => 0.5 + unit(rng),
+        };
+        pool.push(x);
+    }
+    while pool.len() % 8 != 0 {
+        pool.push(2.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
     backends::<crate::exp2::lanes::Exp2>(out, "lanes_exp2", true, &exp2_pool(&mut rng));
+    backends::<crate::expm1::lanes::Expm1>(out, "lanes_expm1", true, &expm1_pool(&mut rng));
+    backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
 }

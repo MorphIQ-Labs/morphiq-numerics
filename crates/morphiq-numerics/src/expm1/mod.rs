@@ -147,5 +147,18 @@ pub(crate) fn crosscheck_small(x: f64) -> (DoubleWord, Option<f64>, Q128) {
     (fast, decide_with(fast, EPS), small_accurate(x))
 }
 
+/// Whether stage A alone decides `x` (the lane corpus mixes such arguments
+/// with ones that need stage B).
+#[cfg(test)]
+#[allow(clippy::cast_possible_truncation)] // the screen proves -54 <= k <= 1016
+pub(crate) fn crosscheck_stage_a(x: f64) -> bool {
+    if !(x.abs() < 704.0 && x > -37.0 && x.abs() >= SMALL) {
+        return false;
+    }
+    let reduced = crate::exp::Stages::of(x);
+    let (h, l) = reduced.a_value();
+    stages::subtract(h, l, reduced.exponent() as i32, stages::E_A).is_some()
+}
+
 #[cfg(test)]
 mod tests;
