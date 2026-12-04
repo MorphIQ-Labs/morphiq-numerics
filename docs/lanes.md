@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2` and `expm1` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1` and `ln` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -231,6 +231,15 @@ lane's own words; the relative rounding test of `expm1`'s small branch is the sc
 `decide_with` (`LaneRelative.lane_relative_eq`). `exp2`'s error-free product is proved the same word on a
 backend with a fused multiply-add and on one without (§2,
 `LaneTwoProd.two_prod_fma`).
+`formal/ln/LaneLn.v`, `LaneLnFallback.v` and `LaneLnTop.v` do the same for `ln`
+(`ln_lanes_ok`): the subnormal scaling, the integer normalization, the
+packed-table gather and the reciprocal stage give each lane the words of the scalar
+`ln_stage` (`ll_stage_ok`, `ll_stage_decide`; the fused residual is the split
+reduction's, `LnExactFma.v`); the shared double-word fallback gives each lane
+`lf_ln_fast_value` (`ll_fb_ln_ok`, with `LaneTwoProd` for its products); and the lane
+relative test is the scalar `decide_with` on the fallback's high word
+(`fb_accept`). Whether the fallback or the scalar function finishes an undecided
+lane depends only on how many lanes are open, and the theorem holds for each.
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,

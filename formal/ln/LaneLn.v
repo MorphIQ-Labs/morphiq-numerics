@@ -33,7 +33,8 @@ Definition ll_biased (bits : words) : words := vshr_u (vadd_u (ll_u bits) (uspla
 Definition ll_e (bits : words) (offset : vec) : vec :=
   vsub (vto_float (vor_u (ll_biased bits) (usplat ll_two52_bits))) offset.
 Definition ll_reduce (x : vec) : vec * vec :=
-  let bits := vto_bits (ll_input x) in (ll_y bits, ll_e bits (ll_offset x)).
+  let bits := vshare (vto_bits (ll_input x)) in
+  (vshare (ll_y bits), vshare (ll_e bits (ll_offset x))).
 
 (** The packed table: word [2i] is [TH[i] | R[i]'s ten fraction bits], word
     [2i+1] is [TL[i]]. *)
@@ -66,21 +67,23 @@ Definition ll_ln0 (y e : vec) : vec := vadd (vmul e (vsplat st_l0)) (ll_tl y).
 
 (** [evaluate_stage]: [(s, lo, eps)]. *)
 Definition ll_eval (z ln1 ln0 : vec) : vec * vec * vec :=
-  let z2 := vmul z z in
-  let t0 := vsub (vmul z (vsplat (st_hc 0))) (vsplat c_half) in
-  let t1 := vadd (vmul z (vsplat (st_hc 2))) (vsplat (st_hc 1)) in
-  let a1 := vadd (vmul z2 (vsplat (st_hc 3))) t1 in
-  let p := vadd (vmul z2 a1) t0 in
-  let q := vmul z2 p in
-  let s := vadd ln1 z in
-  let e1 := vsub z (vsub s ln1) in
-  let pre := vadd e1 ln0 in
-  let lo := vadd pre q in
+  let z2 := vshare (vmul z z) in
+  let t0 := vshare (vsub (vmul z (vsplat (st_hc 0))) (vsplat c_half)) in
+  let t1 := vshare (vadd (vmul z (vsplat (st_hc 2))) (vsplat (st_hc 1))) in
+  let a1 := vshare (vadd (vmul z2 (vsplat (st_hc 3))) t1) in
+  let p := vshare (vadd (vmul z2 a1) t0) in
+  let q := vshare (vmul z2 p) in
+  let s := vshare (vadd ln1 z) in
+  let e1 := vshare (vsub z (vsub s ln1)) in
+  let pre := vshare (vadd e1 ln0) in
+  let lo := vshare (vadd pre q) in
   let eps := vadd (vmul z2 (vsplat c_kh)) (vadd (vmul (vabs s) (vsplat c_k2h)) (vsplat c_ah)) in
   (s, lo, eps).
 
 Definition ll_stage (x : vec) : vec * vec * vec :=
-  let '(y, e) := ll_reduce x in ll_eval (ll_z y) (ll_ln1 y e) (ll_ln0 y e).
+  let y := fst (ll_reduce x) in
+  let e := snd (ll_reduce x) in
+  ll_eval (vshare (ll_z y)) (vshare (ll_ln1 y e)) (vshare (ll_ln0 y e)).
 End Stage.
 
 (** [finish]: the lower and upper bounds and the lanes where they are equal. *)
@@ -284,7 +287,7 @@ Proof.
   intros Fx Px.
   unfold LnReduction.reduce, ll_reduce, ll_input, ll_offset, ll_tiny, ll_e, ll_y, ll_u, ll_biased,
     vselect, vlt, flt, fcmp64, vsplat, vmul, vto_bits, vto_float, vsub_u, vand_u, vshr_u, vadd_u, vor_u,
-    usplat, vsub. cbn [fst snd]. unfold ll_u, vsub_u, usplat, vadd_u. cbv beta.
+    usplat, vsub, vshare. cbn [fst snd]. unfold ll_u, vsub_u, usplat, vadd_u. cbv beta.
   destruct (Bcompare 53 1024 (x i) LnReduction.c_min_pos) as [[ | | ] | ] eqn:Cmp.
   - pose proof (unscaled_normal (x i) Fx ltac:(rewrite Cmp; intro H; discriminate H)) as Hv.
     pose proof (ll_core (x i) 0 ll_off_1024 1024 Fx Hv (or_introl (conj eq_refl (conj eq_refl eq_refl)))) as C.
@@ -495,10 +498,11 @@ Proof.
   destruct (LnReduction.reduce (x i)) as [[[e k] h] r] eqn:Red. intros R Z0 FM RO.
   destruct R as [Y E]. destruct Z0 as [E0 _]. cbv beta iota zeta in FM, RO.
   destruct RO as [Hk [_ [Fh _]]].
-  unfold ll_stage. destruct (ll_reduce x) as [yv ev] eqn:LR. cbn [fst snd] in Y, E.
+  unfold ll_stage. cbn [fst snd] in Y, E.
+  set (yv := fst (ll_reduce x)) in *. set (ev := snd (ll_reduce x)) in *.
   refine (eq_trans (ll_eval_lane _ _ _ i) _). rewrite ln_parts_core.
   assert (N : (rd_i (bits_of_b64 h) < 512)%nat) by (destruct (ll_index_ok yv i) as [_ N]; rewrite Y in N; exact N).
-  rewrite (ll_z_ok fma yv i h Y Fh N E0 FM).
+  unfold vshare. rewrite (ll_z_ok fma yv i h Y Fh N E0 FM).
   unfold ll_ln1, ll_ln0, vadd, vmul, vsplat. rewrite ll_th_ok, ll_tl_ok, Y, E.
   f_equal.
 Qed.
@@ -580,7 +584,7 @@ Proof.
   assert (U : 0 <= (biased * 2 ^ 52 + f - st_off) mod 2 ^ 64 < 2 ^ 64) by (apply Z.mod_pos_bound; lia).
   rewrite ll_not_fraction_eq, (land_high _ 52 64 ltac:(lia) ltac:(lia) U), Y.
   pose proof (normalized_interval f Hf) as Nb. unfold st_off in Nb.
-  unfold normalized_bits in *. 
+  unfold normalized_bits in *.
   destruct (f / 2 ^ 45 <? 53).
   - rewrite bits_roundtrip by (unfold st_off; lia). apply idx_calc; lia.
   - rewrite bits_roundtrip by (unfold st_off; lia). apply idx_calc; lia.
@@ -592,7 +596,7 @@ Lemma ll_reduce_index (x : vec) i : finite (x i) -> (0 < B (x i))%R ->
 Proof.
   intros Fx Px.
   unfold LnReduction.reduce, ll_reduce, ll_input, ll_tiny, ll_y, ll_u,
-    vselect, vlt, flt, fcmp64, vsplat, vmul, vto_bits, vto_float, vsub_u, vand_u, usplat.
+    vselect, vlt, flt, fcmp64, vsplat, vmul, vto_bits, vto_float, vsub_u, vand_u, usplat, vshare.
   cbn [fst snd]. cbv beta.
   assert (Idx : forall v, finite v -> (bpow radix2 (-1022) <= B v)%R ->
     Z.land (Z.shiftr (bits_of_b64 (b64_of_bits ((bits_of_b64 v - Z.land ((bits_of_b64 v - st_off) mod two64) ll_not_fraction) mod two64))) 45) 127

@@ -24,3 +24,9 @@ Definition vgather_pair_first (tab : Z -> Z) (n : Z) (index : words) : words :=
 Definition vgather_pair_second (tab : Z -> Z) (n : Z) (index : words) : words :=
   fun i => tab (Z.land (index i) (n - 2) + 1).
 Definition vand_m (a b : vmask) : vmask := fun i => (a i && b i)%bool.
+
+(** The identity on a vector. Its meaning is the vector itself; it marks a value
+    that several operations read, so that an evaluation which runs the model
+    (the extraction compared with the kernels, formal/extraction) computes it
+    once per lane, not once per reader. *)
+Definition vshare {A : Type} (v : nat -> A) : nat -> A := v.

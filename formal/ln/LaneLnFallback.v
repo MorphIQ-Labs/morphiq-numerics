@@ -24,25 +24,26 @@ Variable fma : bool.
 (** [polynomial]. *)
 Definition ll_poly (z : dwv) : dwv :=
   let z0 := fst z in
-  let w8 := vadd (vsplat lf_c8) (vmul z0 (vsplat lf_c9)) in
-  let w7 := vadd (vsplat lf_c7) (vmul z0 w8) in
-  let w6 := vadd (vsplat lf_c6) (vmul z0 w7) in
-  let w5 := vadd (vsplat lf_c5) (vmul z0 w6) in
-  let w4 := vadd (vsplat lf_c4) (vmul z0 w5) in
-  let w := vadd (vsplat lf_c3) (vmul z0 w4) in
-  let sh := fst (vtwo_prod fma z0 z0) in
-  let sl := snd (vtwo_prod fma z0 z0) in
-  let t := vmul (vmul z0 sh) w in
+  let w8 := vshare (vadd (vsplat lf_c8) (vmul z0 (vsplat lf_c9))) in
+  let w7 := vshare (vadd (vsplat lf_c7) (vmul z0 w8)) in
+  let w6 := vshare (vadd (vsplat lf_c6) (vmul z0 w7)) in
+  let w5 := vshare (vadd (vsplat lf_c5) (vmul z0 w6)) in
+  let w4 := vshare (vadd (vsplat lf_c4) (vmul z0 w5)) in
+  let w := vshare (vadd (vsplat lf_c3) (vmul z0 w4)) in
+  let sh := vshare (fst (vtwo_prod fma z0 z0)) in
+  let sl := vshare (snd (vtwo_prod fma z0 z0)) in
+  let t := vshare (vmul (vmul z0 sh) w) in
   let b := vtwo_sum (vmul (vsplat lf_mhalf) sh) (vmul (vsplat lf_mhalf) sl) in
-  let v := vsub t (vmul z0 (snd z)) in
+  let v := vshare (vsub t (vmul z0 (snd z))) in
   vadd_f64 (vadd_dw z b) v.
 
 (** [ln_y]'s reciprocal, the product's two words, and [z]. *)
-Definition ll_rvec (x : vec) : vec := ll_lookup ln_r (ll_fidx (fst (ll_reduce x))).
+Definition ll_rvec (x : vec) : vec := vshare (ll_lookup ln_r (ll_fidx (fst (ll_reduce x)))).
 Definition ll_zvec (x : vec) : dwv :=
   let y := fst (ll_reduce x) in
   let r := ll_rvec x in
-  vtwo_sum (vsub (fst (vtwo_prod fma y r)) (vsplat LnReduction.c_one)) (snd (vtwo_prod fma y r)).
+  let pq := vtwo_prod fma y r in
+  vtwo_sum (vshare (vsub (vshare (fst pq)) (vsplat LnReduction.c_one))) (vshare (snd pq)).
 
 (** [fallback::ln] via [ln_y]: [n + p] after [e·ln 2]. *)
 Definition ll_fb_ln (x : vec) : dwv :=
@@ -141,7 +142,7 @@ Proof.
   rewrite ll_value_shape, ll_fb_lane.
   assert (Idx : ll_fidx (fst (ll_reduce x)) i = Z.of_nat k) by exact R2.
   rewrite Idx, Nat2Z.id, E.
-  assert (Rl : ll_rvec x i = ln_r k) by (unfold ll_rvec, ll_lookup; rewrite Idx, Nat2Z.id; reflexivity).
+  assert (Rl : ll_rvec x i = ln_r k) by (unfold ll_rvec, vshare, ll_lookup; rewrite Idx, Nat2Z.id; reflexivity).
   destruct (LnAccurate.ln_r_finite k Hk) as [Fr Br].
   destruct (LnReduction.ln_range k Hk) as [L1 [L2 _]].
   destruct (LnReduction.z_range y k Hk Iy Gy) as [Pr [Az Gz]].
@@ -149,7 +150,7 @@ Proof.
   destruct (LnReduction.reduce_z y (ln_r k)) as [zh zl] eqn:RZ.
   destruct ZO as [Fzh [Fzl [Vz [Dz [Bz [Lz Zc]]]]]].
   assert (ZL : (fst (ll_zvec fma x) i, snd (ll_zvec fma x) i) = (zh, zl)).
-  { rewrite <- RZ. unfold ll_zvec. rewrite vtwo_sum_lane. unfold LnReduction.reduce_z.
+  { rewrite <- RZ. unfold ll_zvec. rewrite vtwo_sum_lane. cbv zeta. unfold vshare. unfold LnReduction.reduce_z.
     pose proof (two_prod64_fst y (ln_r k)) as PF.
     pose proof (vtwo_prod_snd fma 1 1 (fst (ll_reduce x)) (ll_rvec x) i) as SP.
     rewrite Y, Rl in SP.
