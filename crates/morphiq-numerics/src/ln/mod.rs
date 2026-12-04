@@ -377,3 +377,10 @@ pub(crate) fn crosscheck_ln1p_fast(x: f64) -> (DoubleWord, Option<f64>) {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the reciprocal stage decides `x`, a positive finite number other
+/// than 1: the lanes' stage, for the lane cross-check's choice of arguments.
+#[cfg(test)]
+pub(crate) fn crosscheck_stage_decided(x: f64) -> bool {
+    stage::normalized_parts(&Reduced::of(x)).3.is_some()
+}

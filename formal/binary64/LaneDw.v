@@ -3,22 +3,22 @@
 
 From Coq Require Import Reals ZArith.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
-From Binary64 Require Import IEEE64 IEEE64Add LaneModel.
+From Binary64 Require Import IEEE64 IEEE64Add LaneModel LaneInt.
 
 Definition dwv := (vec * vec)%type.
 
 Definition vfast_two_sum (a b : vec) : dwv :=
-  let s := vadd a b in let z := vsub s a in (s, vsub b z).
+  let s := vshare (vadd a b) in let z := vshare (vsub s a) in (s, vshare (vsub b z)).
 
 Definition vtwo_sum (a b : vec) : dwv :=
-  let s := vadd a b in let a1 := vsub s b in let b1 := vsub s a1 in
-  (s, vadd (vsub a a1) (vsub b b1)).
+  let s := vshare (vadd a b) in let a1 := vshare (vsub s b) in let b1 := vshare (vsub s a1) in
+  (s, vshare (vadd (vsub a a1) (vsub b b1))).
 
 Definition vadd_dw (x y : dwv) : dwv :=
   let '(sh, sl) := vtwo_sum (fst x) (fst y) in
   let '(th, tl) := vtwo_sum (snd x) (snd y) in
-  let '(vh, vl) := vfast_two_sum sh (vadd sl th) in
-  vfast_two_sum vh (vadd tl vl).
+  let '(vh, vl) := vfast_two_sum sh (vshare (vadd sl th)) in
+  vfast_two_sum vh (vshare (vadd tl vl)).
 
 Definition vadd_f64 (x : dwv) (y : vec) : dwv :=
   let '(sh, sl) := vtwo_sum (fst x) y in
