@@ -235,3 +235,85 @@ Proof.
 Qed.
 
 End Staged.
+
+(** * The same merge on given decision masks *)
+
+(** [expm1]'s general branch decides by numerical equality, and keeps the value
+    an earlier region gave to a lane it does not decide. Its chunk is this merge
+    of two stages' words, on the masks their tests give. *)
+Section Merge.
+Variable W : nat.
+Variables (open dA dB : Z) (lowA lowB scale fallback : vec).
+
+Definition mg_decided0 : Z := Z.land dA open.
+Definition mg_pending : Z := Z.land open (Z.lnot mg_decided0).
+Definition mg_take : Z := Z.land mg_pending dB.
+Definition mg_low : vec :=
+  if negb (mg_pending =? 0)%Z
+  then (let take := mg_take in vselect (fun i => Z.testbit take (Z.of_nat i)) lowB lowA)
+  else lowA.
+Definition mg_decided : Z :=
+  if negb (mg_pending =? 0)%Z then Z.lor mg_decided0 mg_take else mg_decided0.
+Definition merged : vec :=
+  let decided := mg_decided in
+  let low := mg_low in
+  fun i => if Z.testbit decided (Z.of_nat i) then fmul (low i) (scale i) else fallback i.
+
+Local Notation bt z i := (Z.testbit z (Z.of_nat i)).
+
+Lemma mg_decided0_bit i : (i < W)%nat -> bt mg_decided0 i = (bt dA i && bt open i)%bool.
+Proof. intros Hi. unfold mg_decided0. rewrite Z.land_spec. reflexivity. Qed.
+
+Lemma mg_pending_bit i : (i < W)%nat -> bt mg_pending i = (bt open i && negb (bt dA i))%bool.
+Proof.
+  intros Hi. unfold mg_pending. rewrite Z.land_spec, Z.lnot_spec by lia. rewrite (mg_decided0_bit i Hi).
+  generalize (bt open i) (bt dA i). intros u v. destruct u, v; reflexivity.
+Qed.
+
+Lemma mg_take_bit i : (i < W)%nat -> bt mg_take i = (bt open i && negb (bt dA i) && bt dB i)%bool.
+Proof. intros Hi. unfold mg_take. rewrite Z.land_spec, (mg_pending_bit i Hi). reflexivity. Qed.
+
+Lemma mg_decided_bit i : (i < W)%nat -> bt mg_decided i = (bt open i && (bt dA i || bt dB i))%bool.
+Proof.
+  intros Hi. unfold mg_decided.
+  pose proof (mg_decided0_bit i Hi) as D0. pose proof (mg_take_bit i Hi) as TB. pose proof (mg_pending_bit i Hi) as PB.
+  destruct (negb (mg_pending =? 0)%Z) eqn:NP.
+  - rewrite Z.lor_spec, D0, TB. generalize (bt open i) (bt dA i) (bt dB i). intros u v w. destruct u, v, w; reflexivity.
+  - assert (P0 : mg_pending = 0%Z) by (apply negb_false_iff in NP; apply Z.eqb_eq in NP; exact NP).
+    rewrite P0, Z.bits_0 in PB. rewrite D0. revert PB.
+    generalize (bt open i) (bt dA i) (bt dB i). intros u v w. destruct u, v, w; intros PB; try discriminate PB; reflexivity.
+Qed.
+
+Lemma mg_low_a i : (i < W)%nat -> bt dA i = true -> bt open i = true -> mg_low i = lowA i.
+Proof.
+  intros Hi VA S. unfold mg_low. destruct (negb (mg_pending =? 0)%Z); [ | reflexivity].
+  cbv zeta. unfold vselect. rewrite (mg_take_bit i Hi), S, VA. reflexivity.
+Qed.
+
+Lemma mg_low_b i : (i < W)%nat -> bt dA i = false -> bt open i = true -> bt dB i = true -> mg_low i = lowB i.
+Proof.
+  intros Hi VA S VB. unfold mg_low.
+  assert (NP : negb (mg_pending =? 0)%Z = true).
+  { destruct (mg_pending =? 0)%Z eqn:E; [ | reflexivity]. apply Z.eqb_eq in E.
+    pose proof (mg_pending_bit i Hi) as PB. rewrite E, Z.bits_0, S, VA in PB. discriminate. }
+  rewrite NP. cbv zeta. unfold vselect. rewrite (mg_take_bit i Hi), S, VA, VB. reflexivity.
+Qed.
+
+Theorem merged_spec i : (i < W)%nat ->
+  merged i =
+  if bt open i then
+    (if bt dA i then fmul (lowA i) (scale i)
+     else if bt dB i then fmul (lowB i) (scale i)
+     else fallback i)
+  else fallback i.
+Proof.
+  intros Hi. unfold merged. cbv zeta. rewrite (mg_decided_bit i Hi).
+  destruct (bt open i) eqn:S; [ | reflexivity].
+  destruct (bt dA i) eqn:VA.
+  - cbn [orb andb]. rewrite (mg_low_a i Hi VA S). reflexivity.
+  - destruct (bt dB i) eqn:VB.
+    + cbn [orb andb]. rewrite (mg_low_b i Hi VA S VB). reflexivity.
+    + reflexivity.
+Qed.
+
+End Merge.
