@@ -20,6 +20,22 @@
 
 use crate::eft::{two_prod_kernel as two_prod, two_sum_kernel as two_sum};
 
+/// Invalid dimensions for a checked reduction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReductionError {
+    /// Input/output dimensions disagree, or a batch extent is not addressable.
+    Shape,
+}
+
+mod batch;
+pub use batch::{
+    RowBatch, complex_energy_rows_into, dot_rows_into, max_abs_rows_into, sum_rows_into,
+    sum_squares_rows_into,
+};
+
+mod energy;
+pub use energy::{EnergyPair, complex_energy, distance_energy};
+
 mod moments;
 pub use moments::{MomentEstimate, Moments2, MomentsError};
 
