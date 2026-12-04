@@ -20,6 +20,15 @@ git apply --check scripts/bench_energy/f32_candidate.patch
 git apply scripts/bench_energy/f32_candidate.patch
 ```
 
+The distinct access-rule implementation snapshot is `f32_access_v2.patch`,
+based on the same numerical sources (with replay-tool commit
+`06c866a8dcde5a3d0688e97132b67ccc16e8f943`). Apply that patch **instead of** the
+first patch to replay its source. It keeps the same mathematical grouping and
+selectors; its checked-span/chunk mapping and tests are part of the snapshot.
+Pass `--implementation-revision F32-SR-BOUND-ACCESS-v2` to the native builder
+and independent oracle checker so observations are attributed separately.
+Neither snapshot is a qualified API in the current numerical tree.
+
 Do not infer that a patch applied to a newer baseline has the old build or
 timing identity. New builds/runs need new receipts. The numerical design is
 fixed: 32 logical residues, separately rounded terms/additions, adjacent
@@ -142,6 +151,13 @@ Screens use one process and five alternating pairs and always report
 `qualified: false`. They support continuation only when the median ratio is
 at most 1.0, under the predeclared stopping rule. No retries-to-pass or outlier
 filtering are permitted.
+
+`f32_inventory.py prepare` freezes the versioned 30-cell inventory and exact
+bank hashes under a study directory; `run` consumes it serially and stops on
+the first slower median or protocol failure. Both take `--study` and
+`--implementation-revision`; preparation additionally takes `--corpus`.
+The two ordered control obligations remain explicit after candidate cells.
+An unrun cell or control is not passed or exempted by this early stop.
 
 Without `--screen`, the controller uses ten independent processes and two
 alternating rounds each. The existing one-sided 95% paired upper ratio must

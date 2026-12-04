@@ -264,7 +264,7 @@ def reference_budget(name, n, target):
     return gamma(h+extra)*target+m*LAMBDA*(1+gamma(max(0, h-1)))
 
 
-def check(inputs, observations, out, native):
+def check(inputs, observations, out, native, implementation_revision=REVISION):
     manifest = json.loads((inputs/"manifest.json").read_text())
     assert manifest["revision"] == REVISION and manifest["frozen_sha256"] == FROZEN_SHA
     for name, expected in manifest["files"].items():
@@ -349,7 +349,8 @@ def check(inputs, observations, out, native):
                        reference_errors=ref_records, failures=bad)
             checked.write(json.dumps(row)+"\n")
             failures.extend(dict(case=c["case"], reason=reason) for reason in bad)
-    summary = dict(revision=REVISION, policy="piecewise-proved-bound-and-explicit-regression-review",
+    summary = dict(revision=REVISION, implementation_revision=implementation_revision,
+                   policy="piecewise-proved-bound-and-explicit-regression-review",
                    cases=manifest["cases"], hard_checks_pass=not failures, failures=failures,
                    reference_closer_count=closer_count, accuracy_review="pending",
                    qualified=False, coverage=coverage, profiles=profiles,
@@ -357,7 +358,7 @@ def check(inputs, observations, out, native):
                    reference_runtime=native.runtime)
     with (out/"summary.json").open("x") as f:
         json.dump(summary, f, indent=2)
-    print(json.dumps({k: summary[k] for k in ["revision", "cases", "hard_checks_pass",
+    print(json.dumps({k: summary[k] for k in ["revision", "implementation_revision", "cases", "hard_checks_pass",
                                              "reference_closer_count", "accuracy_review", "qualified"]}))
     if failures:
         raise SystemExit(1)
@@ -375,6 +376,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--reference-runtime", type=Path, required=True)
     p.add_argument("--fenv", type=Path, required=True)
+    p.add_argument("--implementation-revision", default=REVISION)
     args = parser.parse_args()
     if platform.python_version() != (ROOT/".cargo/python-version").read_text().strip():
         parser.error("use the exact pinned Python")
@@ -384,7 +386,7 @@ def main():
         prepare(args.corpus, args.out)
     else:
         check(args.inputs, args.observations, args.out,
-              NativeReferences(args.reference_runtime, args.fenv))
+              NativeReferences(args.reference_runtime, args.fenv), args.implementation_revision)
 
 
 if __name__ == "__main__":

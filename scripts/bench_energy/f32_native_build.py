@@ -16,6 +16,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--reference-runtime", type=Path, required=True)
     p.add_argument("--features", choices=["default", "simd,std"], required=True)
+    p.add_argument("--implementation-revision", default="F32-SR-BOUND-v1")
     args = p.parse_args()
     if platform.python_version() != (ROOT/".cargo/python-version").read_text().strip():
         p.error("use the exact pinned Python")
@@ -79,7 +80,7 @@ def main():
     sources += ["crates/morphiq-numerics/Cargo.toml", "crates/morphiq-numerics-arch/Cargo.toml"]
     source_hashes = {f: hashlib.sha256((ROOT/f).read_bytes()).hexdigest() for f in sources}
     (out/"source.patch").write_bytes(subprocess.check_output(["git", "diff", "--binary"], cwd=ROOT))
-    record = dict(revision="F32-SR-BOUND-v1", features=args.features, commands=commands,
+    record = dict(revision=args.implementation_revision, features=args.features, commands=commands,
         head=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         platform=platform.platform(), machine=platform.machine(), rustc=subprocess.check_output(
             ["rustc", "--version", "--verbose"], text=True), reference_runtime=runtime,

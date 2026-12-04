@@ -2,9 +2,23 @@ import unittest
 
 import f32_oracle as oracle
 import f32_run as runner
+from f32_inventory import inventory
 
 
 class NativeControllerTests(unittest.TestCase):
+    def test_fixed_inventory_keeps_sentinels_and_fallback_obligations(self):
+        cells = inventory()
+        self.assertEqual([c["index"] for c in cells], list(range(1, 31)))
+        self.assertEqual(
+            [(c["operation"], c["mode"]) for c in cells[:4]],
+            [("distance", "throughput"), ("distance", "chain"),
+             ("complex", "throughput"), ("complex", "chain")],
+        )
+        self.assertEqual(
+            {c["population"] for c in cells},
+            {"ordinary", "nan-heavy", "mixed-fallback", "overflow-entry", "dynamic", "underflow"},
+        )
+
     def test_throughput_visits_are_exact(self):
         self.assertEqual(runner.visits(18, [], "throughput"), [3, 3, 2, 2, 2, 2, 2, 2])
 

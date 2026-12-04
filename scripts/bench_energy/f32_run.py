@@ -247,7 +247,7 @@ def main():
         comparable = all(domain in ["finite-comparable-budget", "matched-special-values"]
                          for process_coverage in coverage for bank in process_coverage
                          for domain in bank["reference_domains"])
-        summary = dict(schema="f32-native-v1", revision="F32-SR-BOUND-v1",
+        summary = dict(schema="f32-native-v1", revision=build["revision"],
             operation=args.operation, mode=args.mode, against=args.against,
             screen=args.screen, observe_only=args.observe_only, features=build["features"],
             processes=processes, rounds=rounds, process_pairs=process_pairs,
