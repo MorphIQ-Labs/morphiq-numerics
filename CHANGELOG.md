@@ -10,6 +10,14 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.35](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.34...v0.0.35) - 2026-12-04
+
+### Added
+
+- *(formal)* prove the SIMD expm1 kernel equals the scalar function ([#397](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/397))
+- *(formal)* prove exp's and exp2's lane kernels equal the scalar functions ([#395](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/395))
+- *(formal)* prove the tridiagonal solver ([#392](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/392))
+
 ## [0.0.34](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.33...v0.0.34) - 2026-11-30
 
 ### Added
