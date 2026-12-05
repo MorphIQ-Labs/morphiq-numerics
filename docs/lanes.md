@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh` and `asin` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin` and `atan2` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -273,6 +273,14 @@ lane and whose `two_prod` is in its proved domain), the series gives each lane `
 `Reduced::fast` gives each lane `asin_fast` (`as_fast_comp`, `as_fast_direct`); the relative test is
 the scalar rounding test on the high word (`fast_facts`, `lane_relative_eq`); and the sign is or'd
 into the encoding. A lane not accepted takes the scalar function's word.
+`formal/atan2/LaneAtan2.v` does the same for `atan2` (`atan2_lanes_ok`): the screen selects the lanes whose
+larger magnitude is in `[2^-100, 2^900]` and whose ratio is at least `2^-898` (so the scalar function's
+tiny-ratio path is never the one a lane would take, and the angle's leading word is at least `2^-900`,
+`live_core`, `yh_lower`); the exponent-field scale is `2^-e` exactly and the double-word ratio is
+`atan2_ratio` (`at_scale_value`, `at_ratio_lane`, with `two_prod`'s product in its proved domain);
+the series is `atan2_series` (`at_series_lane`, as `asin`'s with 64 rows whose leading slopes are in
+`[1/2, 1]`); the four forms are `atan2_post`'s (`at_angle_lane`, with `mul_f64_64` for `pi`); the relative
+test is the scalar rounding test on the angle's high word; and the sign of `y` is or'd into the encoding.
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
@@ -416,7 +424,7 @@ the test doesn't settle calls `asinh` itself.
 `atan2_slice` (`atan2/lanes.rs`) takes paired arguments (`y[i]`, `x[i]`) through
 the `Kernel2` form of the framework (`lanes::map2`, the same backend cascade). Each
 lane runs `atan2`'s fast path: the screen (NaNs, zeros, infinities, and the pairs
-whose larger magnitude is outside `[2^-900, 2^900]` or whose ratio is below `2^-900`
+whose larger magnitude is outside `[2^-100, 2^900]` or whose ratio is below `2^-898`
 are the scalar function's), the smaller-over-larger ratio scaled by the exact power
 of two read from the larger's exponent field, the double-word quotient with
 `two_prod`'s residual, `atan t`'s table and series (as `asin`'s, with 64 rows), the
