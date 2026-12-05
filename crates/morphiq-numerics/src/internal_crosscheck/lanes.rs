@@ -526,6 +526,66 @@ fn asinh_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Chunks of the tridiagonal lane kernel on every backend of this host: factors
+/// of random order, scale and (sometimes) overflowing size, and the columns
+/// of a right-hand side, with the words the kernel returns or `err`.
+fn tridiagonal_lines(out: &mut String, rng: &mut SplitMix64) {
+    fn value(rng: &mut SplitMix64) -> f64 {
+        let m = unit(rng) * 2.0 - 1.0;
+        match rng.next_u64() % 12 {
+            0 => m * f64::from_bits((1023 + 1000) << 52),
+            1 => m * f64::from_bits((1023 - 1000) << 52),
+            2 => 0.0,
+            3..=5 => m * 64.0,
+            _ => m,
+        }
+    }
+    fn pivot(rng: &mut SplitMix64) -> f64 {
+        let v = value(rng);
+        if v == 0.0 { 1.0 } else { v }
+    }
+    fn run<K: Simd>(out: &mut String, rng: &mut SplitMix64, k: K) {
+        let w = K::LANES;
+        for round in 0..400_usize {
+            let n = 1 + round % 6;
+            let lower: Vec<f64> = (1..n).map(|_| value(rng)).collect();
+            let pivots: Vec<f64> = (0..n).map(|_| pivot(rng)).collect();
+            let upper: Vec<f64> = (1..n).map(|_| value(rng)).collect();
+            let rhs: Vec<f64> = (0..n * w).map(|_| value(rng)).collect();
+            let result =
+                crate::linalg::tridiagonal::crosscheck_lane_chunk(k, &lower, &pivots, &upper, &rhs);
+            write!(out, "lanes_tridiag {w} {n}").unwrap();
+            for x in lower.iter().chain(&pivots).chain(&upper).chain(&rhs) {
+                write!(out, " {:016x}", x.to_bits()).unwrap();
+            }
+            out.push_str(" :");
+            match result {
+                Some(ys) => {
+                    for y in &ys {
+                        write!(out, " {:016x}", y.to_bits()).unwrap();
+                    }
+                }
+                None => out.push_str(" err"),
+            }
+            out.push('\n');
+        }
+    }
+    run(out, rng, morphiq_numerics_arch::Scalar::new());
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        run(out, rng, Sse2::new());
+        if let Some(k) = Avx2::try_new() {
+            run(out, rng, k);
+        }
+        if let Some(k) = Avx512::try_new() {
+            run(out, rng, k);
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    run(out, rng, morphiq_numerics_arch::Neon::new());
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -533,6 +593,7 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::expm1::lanes::Expm1>(out, "lanes_expm1", true, &expm1_pool(&mut rng));
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
     backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
+    tridiagonal_lines(out, &mut rng);
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
     backends::<crate::log2::lanes::Radix<false>>(
         out,
