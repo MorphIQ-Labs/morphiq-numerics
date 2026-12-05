@@ -6,7 +6,7 @@
 //! Every backend this host has is run, so the widths present in the corpus
 //! are the widths of the host's backends (2 on SSE2, 4 on AVX2, 8 on AVX-512F).
 use super::{SplitMix64, String, stage_argument, unit};
-use crate::lanes::{Kernel, chunks};
+use crate::lanes::{Kernel, Kernel2, chunks, chunks2};
 use core::fmt::Write as _;
 use morphiq_numerics_arch::Simd;
 use std::vec;
@@ -631,6 +631,110 @@ fn asin_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// One line of a two-argument kernel: the chunk's `y` words then its `x` words,
+/// then the words `chunks2` returns for the pairs on backend `k`.
+fn line2<G: Kernel2, K: Simd>(out: &mut String, name: &str, k: K, ys: &[f64], xs: &[f64]) {
+    let mut zs = vec![0.0; ys.len()];
+    assert_eq!(chunks2::<G, K>(k, ys, xs, &mut zs), ys.len());
+    let fused = k
+        .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+        .is_some();
+    write!(out, "{name} {}", u8::from(fused)).unwrap();
+    for v in ys.iter().chain(xs) {
+        write!(out, " {:016x}", v.to_bits()).unwrap();
+    }
+    out.push_str(" :");
+    for z in &zs {
+        write!(out, " {:016x}", z.to_bits()).unwrap();
+    }
+    out.push('\n');
+}
+
+/// Every chunk of the pairs on every backend of this host, and every fourth pair
+/// on the scalar backend.
+fn backends2<G: Kernel2>(out: &mut String, name: &str, ys: &[f64], xs: &[f64]) {
+    use morphiq_numerics_arch::Scalar;
+    let k = Scalar::new();
+    for (&y, &x) in ys.iter().zip(xs).step_by(4) {
+        let (mut ya, mut xa) = (
+            <Scalar as Simd>::Array::default(),
+            <Scalar as Simd>::Array::default(),
+        );
+        ya.as_mut()[0] = y;
+        xa.as_mut()[0] = x;
+        let z = G::lanes(k, ya, xa);
+        writeln!(
+            out,
+            "{name} 0 {:016x} {:016x} : {:016x}",
+            y.to_bits(),
+            x.to_bits(),
+            z.as_ref()[0].to_bits()
+        )
+        .unwrap();
+    }
+    fn run<G: Kernel2, K: Simd>(out: &mut String, name: &str, k: K, ys: &[f64], xs: &[f64]) {
+        for (cy, cx) in ys.chunks_exact(K::LANES).zip(xs.chunks_exact(K::LANES)) {
+            line2::<G, K>(out, name, k, cy, cx);
+        }
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        run::<G, _>(out, name, Sse2::new(), ys, xs);
+        if let Some(k) = Avx2::try_new() {
+            run::<G, _>(out, name, k, ys, xs);
+        }
+        if let Some(k) = Avx512::try_new() {
+            run::<G, _>(out, name, k, ys, xs);
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        use morphiq_numerics_arch::Neon;
+        run::<G, _>(out, name, Neon::new(), ys, xs);
+    }
+}
+
+/// Pairs for `atan2`: the lane tests' corpus (the reference fixture's cases,
+/// every pair of special values and random pairs over every scale), the pairs the
+/// rounding test does not decide, and more random encodings, in a random order.
+fn atan2_pool(rng: &mut SplitMix64) -> (Vec<f64>, Vec<f64>) {
+    let (cy, cx) = crate::lanes::tests::atan2_corpus();
+    let mut pairs: Vec<(f64, f64)> = Vec::new();
+    for (&y, &x) in cy.iter().zip(&cx) {
+        let (a, b) = (y.abs(), x.abs());
+        let (n, d) = if b < a { (b, a) } else { (a, b) };
+        if n > 0.0
+            && d < f64::INFINITY
+            && n >= d * f64::from_bits(0x07d0_0000_0000_0000)
+            && d >= f64::from_bits(0x39b0_0000_0000_0000)
+        {
+            let form = usize::from(b < a) + 2 * usize::from(x.is_sign_negative());
+            if crate::atan2::crosscheck_fast(n, d, form).2.is_none() && pairs.len() < 256 {
+                pairs.push((y, x));
+            }
+        }
+    }
+    assert!(!pairs.is_empty());
+    for _ in 0..6000_usize {
+        let i = usize::try_from(rng.next_u64() % cy.len() as u64).unwrap();
+        pairs.push((cy[i], cx[i]));
+        pairs.push((
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        ));
+    }
+    while !pairs.len().is_multiple_of(8) {
+        pairs.push((1.0, 1.0));
+    }
+    for i in (1..pairs.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pairs.swap(i, j);
+    }
+    pairs.into_iter().unzip()
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -639,6 +743,8 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
     backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
     tridiagonal_lines(out, &mut rng);
+    let (ys, xs) = atan2_pool(&mut rng);
+    backends2::<crate::atan2::lanes::Atan2>(out, "lanes_atan2", &ys, &xs);
     backends::<crate::asin::lanes::Asin>(out, "lanes_asin", true, &asin_pool(&mut rng));
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
     backends::<crate::log2::lanes::Radix<false>>(
