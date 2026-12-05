@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10` and `asinh` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh` and `asin` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -264,6 +264,15 @@ square roots the scalar function per lane and every `two_prod` in its proved dom
 large form give each lane `asinh_fast` (`ah_y_lane`); the relative test is the scalar
 rounding test on the fast value's high word (`radix_accept` with `asinh_fast_ok`); and the
 sign is or'd into the encoding (`land_pos`). A lane not accepted takes the scalar function's word.
+`formal/asin/LaneAsin.v` does the same for `asin` (`asin_lanes_ok`): the screen is `asin`'s on
+every live lane (`live_word_asin`); `Reduced::of` on lanes gives each lane the scalar
+`asin_reduced` (`as_reduce_direct`, `as_reduce_comp`, whose square root is the scalar function per
+lane and whose `two_prod` is in its proved domain), the series gives each lane `asin_series`
+(`as_series_lane`: the small branch where `i = 0`, otherwise the table row the lane gathers, with
+`th*c_hi` in `two_prod`'s domain from `t_split` and the table's slopes in `[1, 2]`), and
+`Reduced::fast` gives each lane `asin_fast` (`as_fast_comp`, `as_fast_direct`); the relative test is
+the scalar rounding test on the high word (`fast_facts`, `lane_relative_eq`); and the sign is or'd
+into the encoding. A lane not accepted takes the scalar function's word.
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk

@@ -185,6 +185,12 @@ let compute op args =
             | [] -> "err"
             | out -> String.concat " " (List.map show_bits out))
        | _ -> failwith "lanes_tridiag takes a width, an order and its words")
+  | "lanes_asin" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_asin (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_asin takes a flag and its words")
   | "lanes_exp2" ->
       (match args with
        | fma :: ws ->
