@@ -154,6 +154,24 @@ let compute op args =
            String.concat " "
              (List.map show_bits (x_lanes_ln (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
        | [] -> failwith "lanes_ln takes a flag and its words")
+  | "lanes_ln1p" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_ln1p (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_ln1p takes a flag and its words")
+  | "lanes_log2" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_log2 (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_log2 takes a flag and its words")
+  | "lanes_log10" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_log10 (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_log10 takes a flag and its words")
   | "lanes_exp2" ->
       (match args with
        | fma :: ws ->

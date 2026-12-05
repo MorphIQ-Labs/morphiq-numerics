@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1` and `ln` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2` and `log10` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -240,6 +240,23 @@ reduction's, `LnExactFma.v`); the shared double-word fallback gives each lane
 relative test is the scalar `decide_with` on the fallback's high word
 (`fb_accept`). Whether the fallback or the scalar function finishes an undecided
 lane depends only on how many lanes are open, and the theorem holds for each.
+`formal/ln/LaneLn1p.v` does the same for `ln_1p` (`ln1p_lanes_ok`): stage H's float
+screen is the scalar bit screen on every encoding (`l1_mask_iff`, `screen_complete`);
+its split, table loads, polynomial and interval test give each lane the words of
+`stage_h_parts` and decide it exactly when `stage_h` does (`l1_stage_ok`,
+`l1_stage_decide`); stage B and the special values stay scalar; and the
+double-word fallback gives each lane `lf_ln1p_fast_value` (`l1_fb_ok`, on top of
+`ll_fb_ln_ok` and the polynomial of `LnFastPoly`), whose relative test is the scalar
+`decide_with` (`ln1p_accept`). The accurate path is one shared function, `ln_1p_accurate`.
+`formal/ln/LaneLogRadix.v` does the same for `log2` and `log10` (`log2_lanes_ok`,
+`log10_lanes_ok`): the screen is the scalar special-value screen on every active
+lane (`rx_active_facts`); `ln`'s double-word fallback gives each lane `lf_ln_fast_value`
+(`log10`) or `lf_ln_y` and the exponent (`log2`, `ll_ly_ok`); `mul_dw` is the scalar
+`mul64` because the grids of `LogRadixGrid.v` put every `two_prod` operand in its proved
+domain (`vmul_dw_lane`); the `log2` exponent is added exactly where it is nonzero
+(`rx_value2_lane`, `rx_fe_zero`); and the relative test is the scalar `decide_with`
+wherever the value is bounded (`radix_accept`). A lane not accepted takes the scalar
+function's word, so the theorem needs no further case.
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,

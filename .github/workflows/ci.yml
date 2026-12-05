@@ -461,7 +461,9 @@ jobs:
           echo "$RUNNER_TEMP/wasmtime/bin" >> "$GITHUB_PATH"
       - name: QEMU for bare-metal Cortex-M4F
         if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.target == 'thumbv7em-none-eabihf') }}
-        run: sudo apt-get install --yes --no-install-recommends qemu-system-arm
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-arm
       - run: ./scripts/check_digest_target.sh ${{ matrix.target }}
         if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
       - name: Prose-only change

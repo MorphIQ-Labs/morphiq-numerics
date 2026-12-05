@@ -1981,7 +1981,7 @@ Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
-Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop.
+Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix.
 Print Assumptions Binary64.LaneModel.flt_abs_bits.
 Print Assumptions Binary64.LaneModel.active_iff.
 Print Assumptions Binary64.LaneModel.scale_by_pow2.
@@ -1997,3 +1997,8 @@ Print Assumptions LaneExpm1.expm1_lanes_ok.
 Print Assumptions LaneLn.ll_stage_decide.
 Print Assumptions LaneLnFallback.ll_fb_ln_ok.
 Print Assumptions LaneLnTop.ln_lanes_ok.
+Print Assumptions LaneLn1p.l1_stage_decide.
+Print Assumptions LaneLn1p.l1_fb_ok.
+Print Assumptions LaneLn1p.ln1p_lanes_ok.
+Print Assumptions LaneLogRadix.log2_lanes_ok.
+Print Assumptions LaneLogRadix.log10_lanes_ok.
