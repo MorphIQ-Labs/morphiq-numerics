@@ -452,12 +452,8 @@ fn finish_ln_1p_fallback<K: Simd>(k: K, x: K::Array, mut out: K::Array, open: u6
             let xi = x.as_ref()[i];
             *o = if accepted >> i & 1 != 0 {
                 values.as_ref()[i]
-            } else if xi.abs() < super::TWO_M7 {
-                super::small_accurate(xi).to_f64()
             } else {
-                let (h, l) = super::split(xi);
-                let r = super::Reduced::of(h);
-                r.accurate_value(r.z_prime(l)).to_f64()
+                super::ln_1p_accurate(xi)
             };
         }
     }

@@ -299,6 +299,76 @@ fn expm1_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for `ln_1p`: the ones neither stage decides (the reference
+/// fixture's hard cases and arguments from `2^1020`, where stage B's screen
+/// ends), each screen's edge, near `-1`, the exceptional encodings and
+/// arbitrary encodings, in a random order.
+fn ln1p_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let mut undecided: Vec<f64> = crate::lanes::tests::ln_1p_corpus()
+        .into_iter()
+        .filter(|&x| crate::ln::crosscheck_ln1p_open(x))
+        .take(256)
+        .collect();
+    for k in 0..64_u64 {
+        undecided.push(f64::from_bits(0x7fb0_0000_0000_0000 + (k << 40)));
+    }
+    assert!(!undecided.is_empty());
+    let mut pool = Vec::new();
+    for bits in [
+        0x3c90_0000_0000_0000_u64,
+        0x3d10_0000_0000_0000,
+        0x3f60_0000_0000_0000,
+        0x3f80_0000_0000_0000,
+        0x4340_0000_0000_0000,
+        0x7fb0_0000_0000_0000,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+        0xbff0_0000_0000_0000,
+        0xbfe0_0000_0000_0000,
+        0xbfef_ffff_ffff_ffff,
+        0xbff0_0000_0000_0001,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for i in 0..6000_usize {
+        let x = match rng.next_u64() % 20 {
+            0..=2 => f64::from_bits(rng.next_u64()),
+            3..=7 => {
+                let m = f64::from_bits((1023 - rng.next_u64() % 60) << 52);
+                (unit(rng) * 2.0 - 1.0) * m
+            }
+            8..=10 => -1.0 + unit(rng) * f64::from_bits((1023 - 1 - rng.next_u64() % 52) << 52),
+            11..=14 => undecided[i % undecided.len()],
+            15..=16 => f64::from_bits(
+                ((1023 + rng.next_u64() % 1000) << 52) | (rng.next_u64() & ((1 << 52) - 1)),
+            ),
+            17 => unit(rng) * 64.0,
+            _ => (unit(rng) - 0.5) * 4.0,
+        };
+        pool.push(x);
+    }
+    while pool.len() % 8 != 0 {
+        pool.push(1.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
 /// Arguments for `ln`: every scale, the neighbourhood of 1, ones the stage
 /// does not decide (so the shared fallback runs beside decided lanes), the
 /// subnormals, the exceptional encodings and arbitrary encodings, in a random
@@ -371,4 +441,5 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::exp2::lanes::Exp2>(out, "lanes_exp2", true, &exp2_pool(&mut rng));
     backends::<crate::expm1::lanes::Expm1>(out, "lanes_expm1", true, &expm1_pool(&mut rng));
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
+    backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
 }
