@@ -376,17 +376,6 @@ pub(crate) fn decide_with(y: DoubleWord, eps: f64) -> Option<f64> {
     (y_lo.abs() + eps * magnitude < g * 0.5).then_some(y_hi)
 }
 
-/// Whether neither stage H nor stage B decides `x` and the fallback runs on
-/// it: the lane cross-check's undecided arguments.
-#[cfg(test)]
-pub(crate) fn crosscheck_ln1p_open(x: f64) -> bool {
-    !(stages::stage_h_screen(x) && stages::stage_h(x).is_some())
-        && !(stages::stage_b_screen(x) && stages::stage_b(x).is_some())
-        && x > -1.0
-        && x < f64::INFINITY
-        && x.abs() >= TWO_M54
-}
-
 #[cfg(test)]
 pub(crate) fn crosscheck_ln1p_fast(x: f64) -> (DoubleWord, Option<f64>) {
     let y = if x.abs() < TWO_M7 {
@@ -396,6 +385,17 @@ pub(crate) fn crosscheck_ln1p_fast(x: f64) -> (DoubleWord, Option<f64>) {
         Reduced::of(h).fast_value().add_f64(l / h)
     };
     (y, decide(y))
+}
+
+/// Whether neither stage H nor stage B decides `x` and the fallback runs on
+/// it: the lane cross-check's undecided arguments.
+#[cfg(test)]
+pub(crate) fn crosscheck_ln1p_open(x: f64) -> bool {
+    !(stages::stage_h_screen(x) && stages::stage_h(x).is_some())
+        && !(stages::stage_b_screen(x) && stages::stage_b(x).is_some())
+        && x > -1.0
+        && x < f64::INFINITY
+        && x.abs() >= TWO_M54
 }
 
 #[cfg(test)]
