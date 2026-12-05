@@ -33,11 +33,65 @@ pub struct RowBatch<'a> {
     column_stride: usize,
 }
 
+/// Complete pair rows borrowed from one original owner, including every
+/// imaginary partner. Only the checked view owner can create this capability.
+pub(crate) struct NativePairRows<'a> {
+    data: &'a [f64],
+    row_stride: usize,
+    columns: usize,
+}
+
+impl<'a> NativePairRows<'a> {
+    #[inline]
+    pub(crate) fn columns(&self) -> usize {
+        self.columns
+    }
+
+    #[inline]
+    pub(crate) fn row(&self, row: usize) -> &'a [f64] {
+        let start = row * self.row_stride;
+        &self.data[start..start + 2 * self.columns]
+    }
+}
+
+/// One original column-major component span. Two components are admitted
+/// independently, so their backing allocations and origins need not agree.
+#[derive(Clone, Copy)]
+pub(crate) struct ColumnMajorRows<'a> {
+    data: &'a [f64],
+    rows: usize,
+    columns: usize,
+}
+
+impl<'a> ColumnMajorRows<'a> {
+    #[inline]
+    pub(crate) fn rows(self) -> usize {
+        self.rows
+    }
+
+    #[inline]
+    pub(crate) fn columns(self) -> core::slice::ChunksExact<'a, f64> {
+        self.data.chunks_exact(self.rows)
+    }
+
+    #[inline]
+    pub(crate) fn view(self) -> RowBatch<'a> {
+        RowBatch {
+            data: self.data,
+            rows: self.rows,
+            columns: self.columns,
+            row_stride: 1,
+            column_stride: self.rows,
+        }
+    }
+}
+
 impl<'a> RowBatch<'a> {
     /// Borrow an entire row-major buffer with exactly `rows * columns` elements.
     ///
     /// # Errors
     /// [`ReductionError::Shape`] for a size mismatch or dimension-product overflow.
+    #[inline]
     pub fn row_major(data: &'a [f64], rows: usize, columns: usize) -> Result<Self, ReductionError> {
         Self::contiguous(data, rows, columns, columns, 1)
     }
@@ -49,6 +103,7 @@ impl<'a> RowBatch<'a> {
     ///
     /// # Errors
     /// [`ReductionError::Shape`] for a size mismatch or dimension-product overflow.
+    #[inline]
     pub fn column_major(
         data: &'a [f64],
         rows: usize,
@@ -57,6 +112,7 @@ impl<'a> RowBatch<'a> {
         Self::contiguous(data, rows, columns, 1, rows)
     }
 
+    #[inline]
     fn contiguous(
         data: &'a [f64],
         rows: usize,
@@ -80,6 +136,7 @@ impl<'a> RowBatch<'a> {
     /// # Errors
     /// [`ReductionError::Shape`] if any required offset overflows or is outside
     /// the supplied slice. Validation is O(1) and does not inspect input values.
+    #[inline]
     pub fn strided(
         data: &'a [f64],
         rows: usize,
@@ -117,8 +174,85 @@ impl<'a> RowBatch<'a> {
     }
 
     #[inline]
-    fn value(self, row: usize, column: usize) -> f64 {
+    pub(crate) fn value(self, row: usize, column: usize) -> f64 {
         self.data[row * self.row_stride + column * self.column_stride]
+    }
+
+    /// Minimal borrowed span of a logical row and its element stride.
+    /// Callers establish `row < rows`; construction already checked the extent.
+    #[inline]
+    pub(crate) fn row_storage(self, row: usize) -> (&'a [f64], usize) {
+        if self.columns == 0 {
+            return (&self.data[..0], self.column_stride);
+        }
+        let start = row * self.row_stride;
+        let end = start + (self.columns - 1) * self.column_stride + 1;
+        (&self.data[start..end], self.column_stride)
+    }
+
+    /// A complete pair row, borrowed only from this view's original storage.
+    /// Address equality checks the imaginary origin; it never grants access
+    /// beyond either borrow. Minimal 2*n-1 real spans deliberately return None.
+    #[inline]
+    pub(crate) fn native_pair_row(self, imaginary: RowBatch<'_>, row: usize) -> Option<&'a [f64]> {
+        if self.rows != imaginary.rows
+            || self.columns != imaginary.columns
+            || row >= self.rows
+            || self.columns == 0
+            || self.column_stride != 2
+            || imaginary.column_stride != 2
+        {
+            return None;
+        }
+        // The local row guard plus construction's checked extent prove both
+        // row-start products fit and address the original component storage.
+        // The extra partner extent is a new capability and still needs checks.
+        let start = row * self.row_stride;
+        let end = start.checked_add(self.columns.checked_mul(2)?)?;
+        let pairs = self.data.get(start..end)?;
+        let imaginary_first = &imaginary.data[row * imaginary.row_stride];
+        core::ptr::eq(&pairs[1], imaginary_first).then_some(pairs)
+    }
+
+    /// Resolve the pair geometry once for every row, including overlapping
+    /// and broadcast rows. Matching addresses never extend the real borrow.
+    #[inline]
+    pub(crate) fn native_pair_rows(self, imaginary: RowBatch<'_>) -> Option<NativePairRows<'a>> {
+        if self.rows == 0
+            || self.columns == 0
+            || self.rows != imaginary.rows
+            || self.columns != imaginary.columns
+            || self.row_stride != imaginary.row_stride
+            || self.column_stride != 2
+            || imaginary.column_stride != 2
+        {
+            return None;
+        }
+        let end = (self.rows - 1)
+            .checked_mul(self.row_stride)?
+            .checked_add(self.columns.checked_mul(2)?)?;
+        let data = self.data.get(..end)?;
+        if !core::ptr::eq(&data[1], &imaginary.data[0]) {
+            return None;
+        }
+        Some(NativePairRows {
+            data,
+            row_stride: self.row_stride,
+            columns: self.columns,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn column_major_rows(self) -> Option<ColumnMajorRows<'a>> {
+        if self.row_stride != 1 || self.column_stride != self.rows {
+            return None;
+        }
+        let data = self.data.get(..self.rows.checked_mul(self.columns)?)?;
+        Some(ColumnMajorRows {
+            data,
+            rows: self.rows,
+            columns: self.columns,
+        })
     }
 }
 

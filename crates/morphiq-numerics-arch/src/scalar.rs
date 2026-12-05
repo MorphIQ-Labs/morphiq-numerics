@@ -64,6 +64,14 @@ impl Simd for Scalar {
         a + b
     }
     #[inline(always)]
+    fn pairwise_add(self, a: f64, b: f64) -> f64 {
+        a + b
+    }
+    #[inline(always)]
+    fn horizontal_adjacent(self, value: f64) -> f64 {
+        value
+    }
+    #[inline(always)]
     fn sub(self, a: f64, b: f64) -> f64 {
         a - b
     }

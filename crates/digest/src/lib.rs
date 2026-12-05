@@ -1170,8 +1170,87 @@ pub fn corpus_digest() -> [u8; 32] {
     eft_non_finite_section(&mut r);
     energy_section(&mut r);
     reduction_batch_section(&mut r);
+    fast_reduction_section(&mut r);
 
     r.0.finalize().into()
+}
+
+fn fast_reduction_section(r: &mut Recorder) {
+    use morphiq_numerics::fast::reduce::{
+        complex_energy, complex_energy_rows_into, distance_energy,
+    };
+    use morphiq_numerics::reduce::RowBatch;
+
+    r.label("fast_fixed_32_energies");
+    let mut words = Words::new(0x0378_0032_d165_0001);
+    let mut x = [0.0; 65];
+    let mut y = [0.0; 65];
+    for len in 0..=65 {
+        for (a, b) in x.iter_mut().zip(&mut y).take(len) {
+            *a = normal_in(&mut words, -550, 520);
+            *b = normal_in(&mut words, -550, 520);
+        }
+        let x = &x[..len];
+        let y = &y[..len];
+        let pair = distance_energy(x, y).unwrap();
+        r.f64(pair.squared_distance);
+        r.f64(pair.reference_energy);
+        let re = RowBatch::row_major(x, 1, len).unwrap();
+        let im = RowBatch::row_major(y, 1, len).unwrap();
+        let mut out = [0.0];
+        complex_energy_rows_into(re, im, &mut out).unwrap();
+        let mut native_pairs = [[0.0; 2]; 65];
+        for (pair, (&re, &im)) in native_pairs.iter_mut().zip(x.iter().zip(y)) {
+            *pair = [re, im];
+        }
+        assert_eq!(
+            complex_energy(&native_pairs[..len]).to_bits(),
+            out[0].to_bits()
+        );
+        r.f64(out[0]);
+    }
+    let values = [
+        0,
+        1 << 63,
+        1,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for a in values {
+        for b in values {
+            for c in values {
+                let x = [a, b, c];
+                let y = [c, a, b];
+                let pair = distance_energy(&x, &y).unwrap();
+                r.f64(pair.squared_distance);
+                r.f64(pair.reference_energy);
+                let re = RowBatch::row_major(&x, 1, 3).unwrap();
+                let im = RowBatch::row_major(&y, 1, 3).unwrap();
+                let mut out = [0.0];
+                complex_energy_rows_into(re, im, &mut out).unwrap();
+                assert_eq!(
+                    complex_energy(&[[a, c], [b, a], [c, b]]).to_bits(),
+                    out[0].to_bits()
+                );
+                r.f64(out[0]);
+            }
+        }
+    }
+    // Overlapping/broadcast storage is part of the same numerical contract.
+    for rows in [0, 1, 2, 3, 4, 7, 8, 9, 32] {
+        let re = RowBatch::strided(&[1.0, 2.0, 3.0], rows, 3, 0, 1).unwrap();
+        let im = RowBatch::strided(&[-0.0], rows, 3, 0, 0).unwrap();
+        let mut out = [0.0; 32];
+        complex_energy_rows_into(re, im, &mut out[..rows]).unwrap();
+        for &value in &out[..rows] {
+            r.f64(value);
+        }
+    }
 }
 
 fn reduction_batch_section(r: &mut Recorder) {

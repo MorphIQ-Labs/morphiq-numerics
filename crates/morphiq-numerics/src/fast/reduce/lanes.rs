@@ -1,0 +1,309 @@
+//! Placement of the fixed 32-residue graph in the architecture's lanes.
+//!
+//! The representation is selected once by the checked row owner. `PAIRS`
+//! denotes a real-owned 2*n slice, not adjacent independent component borrows.
+//! Every operation below is a separate rounded multiply or add.
+
+use morphiq_numerics_arch::{Simd, WithSimd};
+
+/// Checked original columns, not arbitrary producers. Advancing these two
+/// spans together avoids retaining 32 independently checked offset ranges.
+struct ColumnTerms<'a, 'b> {
+    real: core::slice::ChunksExact<'a, f64>,
+    imaginary: core::slice::ChunksExact<'b, f64>,
+    row: usize,
+    end: usize,
+}
+
+impl ColumnTerms<'_, '_> {
+    #[inline(always)]
+    fn next<S: Simd>(&mut self, s: S) -> S::F {
+        if let Some(re) = self.real.next() {
+            let im = self.imaginary.next().expect("equal checked column counts");
+            let re = s.load_partial(&re[self.row..self.end]);
+            let im = s.load_partial(&im[self.row..self.end]);
+            s.add(s.mul(re, re), s.mul(im, im))
+        } else {
+            s.splat(0.0)
+        }
+    }
+}
+
+#[inline(always)]
+fn column_subtree8<S: Simd>(s: S, terms: &mut ColumnTerms<'_, '_>) -> S::F {
+    let ab = s.add(terms.next(s), terms.next(s));
+    let cd = s.add(terms.next(s), terms.next(s));
+    let left = s.add(ab, cd);
+    let ef = s.add(terms.next(s), terms.next(s));
+    let gh = s.add(terms.next(s), terms.next(s));
+    s.add(left, s.add(ef, gh))
+}
+
+/// One complete packet of independent rows. All additions are pointwise:
+/// unlike the within-row kernels, this path never horizontally combines lanes.
+#[inline(always)]
+pub(super) fn column_rows<S: Simd>(
+    s: S,
+    real: crate::reduce::ColumnMajorRows<'_>,
+    imaginary: crate::reduce::ColumnMajorRows<'_>,
+    row: usize,
+) -> S::F {
+    let end = row.checked_add(S::LANES).expect("full row packet");
+    // Carry the packet bound into the arithmetic's feature-enabled body.
+    // These are packet checks, not revalidation of each logical element.
+    assert!(end <= real.rows() && end <= imaginary.rows());
+    let mut terms = ColumnTerms {
+        real: real.columns(),
+        imaginary: imaginary.columns(),
+        row,
+        end,
+    };
+    let a = column_subtree8(s, &mut terms);
+    let b = column_subtree8(s, &mut terms);
+    let c = column_subtree8(s, &mut terms);
+    let d = column_subtree8(s, &mut terms);
+    s.add(s.add(a, b), s.add(c, d))
+}
+
+#[inline(always)]
+fn full_terms<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], column: usize) -> S::F {
+    if PAIRS {
+        let start = 2 * column;
+        let a = s.load_partial(&re[start..start + S::LANES]);
+        let b = s.load_partial(&re[start + S::LANES..start + 2 * S::LANES]);
+        s.pairwise_add(s.mul(a, a), s.mul(b, b))
+    } else {
+        let a = s.load_partial(&re[column..column + S::LANES]);
+        let b = s.load_partial(&im[column..column + S::LANES]);
+        s.add(s.mul(a, a), s.mul(b, b))
+    }
+}
+
+#[inline(always)]
+fn partial_terms<S: Simd, const PAIRS: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    column: usize,
+    columns: usize,
+) -> S::F {
+    if column >= columns {
+        return s.splat(0.0);
+    }
+    let count = (columns - column).min(S::LANES);
+    if count == S::LANES {
+        return full_terms::<S, PAIRS>(s, re, im, column);
+    }
+    if PAIRS {
+        let values = &re[2 * column..2 * (column + count)];
+        let split = values.len().min(S::LANES);
+        let a = s.load_partial(&values[..split]);
+        let b = s.load_partial(&values[split..]);
+        s.pairwise_add(s.mul(a, a), s.mul(b, b))
+    } else {
+        let a = s.load_partial(&re[column..column + count]);
+        let b = s.load_partial(&im[column..column + count]);
+        s.add(s.mul(a, a), s.mul(b, b))
+    }
+}
+
+#[inline(always)]
+fn merge4<S: Simd>(s: S, a: S::F, b: S::F, c: S::F, d: S::F) -> S::F {
+    s.pairwise_add(s.pairwise_add(a, b), s.pairwise_add(c, d))
+}
+
+/// One vector of adjacent subtree roots covering exactly eight logical leaves.
+/// A two-lane backend retains two four-leaf roots, not eight scalar partials.
+#[inline(always)]
+fn subtree8<S: Simd, const PAIRS: bool, const FULL: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    column: usize,
+    columns: usize,
+) -> S::F {
+    let term = |offset| {
+        if FULL {
+            full_terms::<S, PAIRS>(s, re, im, column + offset)
+        } else {
+            partial_terms::<S, PAIRS>(s, re, im, column + offset, columns)
+        }
+    };
+    let a = term(0);
+    if S::LANES == 8 {
+        return a;
+    }
+    let ab = s.pairwise_add(a, term(S::LANES));
+    if S::LANES == 4 {
+        return ab;
+    }
+    let cd = s.pairwise_add(term(2 * S::LANES), term(3 * S::LANES));
+    let abcd = s.pairwise_add(ab, cd);
+    if S::LANES == 2 {
+        return abcd;
+    }
+    s.pairwise_add(abcd, merge4(s, term(4), term(5), term(6), term(7)))
+}
+
+#[inline(always)]
+fn short<S: Simd, const PAIRS: bool, const FULL: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    columns: usize,
+) -> f64 {
+    let a = subtree8::<S, PAIRS, FULL>(s, re, im, 0, columns);
+    let b = subtree8::<S, PAIRS, FULL>(s, re, im, 8, columns);
+    let c = subtree8::<S, PAIRS, FULL>(s, re, im, 16, columns);
+    let d = subtree8::<S, PAIRS, FULL>(s, re, im, 24, columns);
+    s.horizontal_adjacent(merge4(s, a, b, c, d))
+}
+
+/// Full blocks seed/update named vector registers. There is no partial array
+/// in the loop, nor any merge before the last residue update. The macro only
+/// expresses the same register schedule at the three supported vector widths.
+#[inline(always)]
+fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize) -> f64 {
+    let mut re_blocks = re.chunks_exact(if PAIRS { 64 } else { 32 });
+    let (im_blocks, tail_im) = im.as_chunks::<32>();
+    let mut im_blocks = im_blocks.iter();
+    let first_re = re_blocks.next().expect("long row has a full block");
+    let first_im = if PAIRS {
+        &[][..]
+    } else {
+        im_blocks.next().expect("equal component lengths")
+    };
+    let tail_re = re_blocks.remainder();
+    let tail_columns = columns % 32;
+
+    macro_rules! registers {
+        ($root:expr; $($p:ident: $index:literal),+) => {{
+            $(let mut $p = full_terms::<S, PAIRS>(s, first_re, first_im, $index * S::LANES);)+
+            for re in re_blocks {
+                let im = if PAIRS { &[][..] } else {
+                    im_blocks.next().expect("equal component lengths")
+                };
+                $($p = s.add($p, full_terms::<S, PAIRS>(s, re, im, $index * S::LANES));)+
+            }
+            $(
+                if tail_columns > $index * S::LANES {
+                    let count = (tail_columns - $index * S::LANES).min(S::LANES);
+                    let term = partial_terms::<S, PAIRS>(
+                        s, tail_re, tail_im, $index * S::LANES, tail_columns,
+                    );
+                    // Absent lanes retain their old bits, not RN(old + zero).
+                    $p = s.select(s.mask_from_bits((1 << count) - 1), s.add($p, term), $p);
+                }
+            )+
+            s.horizontal_adjacent($root)
+        }};
+    }
+    match S::LANES {
+        2 => registers!(
+            merge4(s, merge4(s, a, b, c, d), merge4(s, e, f, g, h),
+                merge4(s, i, j, k, l), merge4(s, m, n, o, p));
+            a:0, b:1, c:2, d:3, e:4, f:5, g:6, h:7,
+            i:8, j:9, k:10, l:11, m:12, n:13, o:14, p:15
+        ),
+        4 => registers!(
+            merge4(s, s.pairwise_add(a, b), s.pairwise_add(c, d),
+                s.pairwise_add(e, f), s.pairwise_add(g, h));
+            a:0, b:1, c:2, d:3, e:4, f:5, g:6, h:7
+        ),
+        8 => registers!(merge4(s, a, b, c, d); a:0, b:1, c:2, d:3),
+        _ => unreachable!("scalar rows use their original borrowed kernel"),
+    }
+}
+
+struct ShortRow<'a, const PAIRS: bool, const FULL: bool> {
+    real: &'a [f64],
+    imaginary: &'a [f64],
+    columns: usize,
+}
+
+impl<const PAIRS: bool, const FULL: bool> WithSimd for ShortRow<'_, PAIRS, FULL> {
+    type Output = f64;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> f64 {
+        // Establish the fixed span within the feature-enabled operation.
+        // Passing a dynamically sized slice across the callable boundary does
+        // not otherwise carry that length fact into the arithmetic body.
+        let real = if FULL {
+            &self.real[..if PAIRS { 64 } else { 32 }]
+        } else {
+            self.real
+        };
+        let imaginary = if FULL && !PAIRS {
+            &self.imaginary[..32]
+        } else {
+            self.imaginary
+        };
+        short::<S, PAIRS, FULL>(s, real, imaginary, self.columns)
+    }
+}
+
+struct LongRow<'a, const PAIRS: bool> {
+    real: &'a [f64],
+    imaginary: &'a [f64],
+    columns: usize,
+}
+
+impl<const PAIRS: bool> WithSimd for LongRow<'_, PAIRS> {
+    type Output = f64;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> f64 {
+        long::<S, PAIRS>(s, self.real, self.imaginary, self.columns)
+    }
+}
+
+// These callable boundaries separate layout/shape handling and long-row tail
+// setup from the selected arithmetic. They pass only slices/scalars and a
+// capability token, never vector registers across a baseline-feature ABI.
+// Each invokes vectorize *inside* the boundary, so the inline arithmetic stays
+// within the backend's target-feature envelope on dynamically selected x86.
+#[inline(never)]
+fn short_entry<S: Simd, const PAIRS: bool, const FULL: bool>(
+    s: S,
+    real: &[f64],
+    imaginary: &[f64],
+    columns: usize,
+) -> f64 {
+    s.vectorize(ShortRow::<PAIRS, FULL> {
+        real,
+        imaginary,
+        columns,
+    })
+}
+
+#[inline(never)]
+fn long_entry<S: Simd, const PAIRS: bool>(
+    s: S,
+    real: &[f64],
+    imaginary: &[f64],
+    columns: usize,
+) -> f64 {
+    s.vectorize(LongRow::<PAIRS> {
+        real,
+        imaginary,
+        columns,
+    })
+}
+
+#[inline(always)]
+pub(super) fn complex<S: Simd, const PAIRS: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    columns: usize,
+) -> f64 {
+    if columns == 32 {
+        // Full occupancy of one graph block, not a tuned size threshold.
+        short_entry::<S, PAIRS, true>(s, re, im, columns)
+    } else if columns < 32 {
+        short_entry::<S, PAIRS, false>(s, re, im, columns)
+    } else {
+        long_entry::<S, PAIRS>(s, re, im, columns)
+    }
+}

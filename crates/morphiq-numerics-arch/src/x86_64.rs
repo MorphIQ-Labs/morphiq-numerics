@@ -92,6 +92,8 @@ impl Simd for Sse2 {
         fn load_bits(a: [u64; 2]) -> __m128i;
         fn store(v: __m128d) -> [f64; 2];
         fn add(a: __m128d, b: __m128d) -> __m128d;
+        fn pairwise_add(a: __m128d, b: __m128d) -> __m128d;
+        fn horizontal_adjacent(value: __m128d) -> f64;
         fn sub(a: __m128d, b: __m128d) -> __m128d;
         fn mul(a: __m128d, b: __m128d) -> __m128d;
         fn div(a: __m128d, b: __m128d) -> __m128d;
@@ -182,6 +184,8 @@ impl Simd for Avx2 {
         fn load_bits(a: [u64; 4]) -> __m256i;
         fn store(v: __m256d) -> [f64; 4];
         fn add(a: __m256d, b: __m256d) -> __m256d;
+        fn pairwise_add(a: __m256d, b: __m256d) -> __m256d;
+        fn horizontal_adjacent(value: __m256d) -> f64;
         fn sub(a: __m256d, b: __m256d) -> __m256d;
         fn mul(a: __m256d, b: __m256d) -> __m256d;
         fn div(a: __m256d, b: __m256d) -> __m256d;
@@ -299,6 +303,8 @@ impl Simd for Avx512 {
         fn load_bits(a: [u64; 8]) -> __m512i;
         fn store(v: __m512d) -> [f64; 8];
         fn add(a: __m512d, b: __m512d) -> __m512d;
+        fn pairwise_add(a: __m512d, b: __m512d) -> __m512d;
+        fn horizontal_adjacent(value: __m512d) -> f64;
         fn sub(a: __m512d, b: __m512d) -> __m512d;
         fn mul(a: __m512d, b: __m512d) -> __m512d;
         fn div(a: __m512d, b: __m512d) -> __m512d;
@@ -355,6 +361,7 @@ mod helpers {
             _mm_srl_epi64, _mm_storeu_pd, _mm_sub_epi64, _mm_sub_pd, _mm_xor_pd,
         };
         use core::arch::x86_64::{_mm_add_epi64, _mm_sll_epi64};
+        use core::arch::x86_64::{_mm_add_sd, _mm_cvtsd_f64, _mm_unpackhi_pd, _mm_unpacklo_pd};
 
         use super::super::Sse2Mask;
 
@@ -392,6 +399,17 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m128d, b: __m128d) -> __m128d {
             _mm_add_pd(a, b)
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m128d, b: __m128d) -> __m128d {
+            // SSE2 only: HADD would incorrectly require SSE3.
+            _mm_add_pd(_mm_unpacklo_pd(a, b), _mm_unpackhi_pd(a, b))
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m128d) -> f64 {
+            _mm_cvtsd_f64(_mm_add_sd(value, _mm_unpackhi_pd(value, value)))
         }
         #[target_feature(enable = "sse2")]
         #[inline]
@@ -524,6 +542,10 @@ mod helpers {
             _mm256_set1_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64, _mm256_sub_pd,
             _mm256_xor_pd,
         };
+        use core::arch::x86_64::{
+            _mm_add_sd, _mm_cvtsd_f64, _mm256_castpd256_pd128, _mm256_extractf128_pd,
+            _mm256_hadd_pd, _mm256_permute4x64_pd,
+        };
         use core::arch::x86_64::{_mm256_add_epi64, _mm256_sll_epi64};
 
         use super::super::Avx2Mask;
@@ -562,6 +584,21 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m256d, b: __m256d) -> __m256d {
             _mm256_add_pd(a, b)
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m256d, b: __m256d) -> __m256d {
+            // HADD interleaves the a/b pairs across its 128-bit halves.
+            _mm256_permute4x64_pd::<0xd8>(_mm256_hadd_pd(a, b))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m256d) -> f64 {
+            let pairs = _mm256_hadd_pd(value, value);
+            _mm_cvtsd_f64(_mm_add_sd(
+                _mm256_castpd256_pd128(pairs),
+                _mm256_extractf128_pd::<1>(pairs),
+            ))
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
@@ -702,6 +739,7 @@ mod helpers {
         };
 
         use core::arch::x86_64::{_mm256_storeu_si256, _mm512_cvtepi64_epi32};
+        use core::arch::x86_64::{_mm512_cvtsd_f64, _mm512_permutex2var_pd, _mm512_setr_epi64};
 
         use super::super::Avx512Mask;
 
@@ -839,6 +877,24 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m512d, b: __m512d) -> __m512d {
             _mm512_add_pd(a, b)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m512d, b: __m512d) -> __m512d {
+            // All three operations require F only, not AVX-512DQ.
+            let even = _mm512_setr_epi64(0, 2, 4, 6, 8, 10, 12, 14);
+            let odd = _mm512_setr_epi64(1, 3, 5, 7, 9, 11, 13, 15);
+            _mm512_add_pd(
+                _mm512_permutex2var_pd(a, even, b),
+                _mm512_permutex2var_pd(a, odd, b),
+            )
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m512d) -> f64 {
+            let pairs = pairwise_add(value, value);
+            let quads = pairwise_add(pairs, pairs);
+            _mm512_cvtsd_f64(pairwise_add(quads, quads))
         }
         #[target_feature(enable = "avx512f")]
         #[inline]

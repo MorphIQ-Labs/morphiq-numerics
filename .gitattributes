@@ -1,0 +1,4 @@
+# Historical unified-diff snapshots require a single context-marker space on
+# blank context lines. Preserve their recorded bytes; normal source checks stay
+# unchanged. Remove this exception when the last such replay snapshot is removed.
+/scripts/bench_energy/f32*.patch whitespace=-blank-at-eol

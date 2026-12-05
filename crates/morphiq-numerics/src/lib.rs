@@ -34,6 +34,9 @@
 //!   (relative `2^-51` and `2^-38` for `|x| < 704`), `ln`, `erfcx`, `norm_cdf`
 //!   and `log_norm_cdf` entries with matching slices; each states its accelerated
 //!   domain and delegates other inputs to the corresponding strong API;
+//!   [`fast::reduce`] provides fixed-grouped borrowed squared energies with
+//!   independent per-output certificates and explicit ordered fallback budgets,
+//!   including [`fast::reduce::complex_energy`] for borrowed native pairs;
 //! - [`bivariate_normal`]: the bivariate normal distribution function with an
 //!   absolute error bound, and a per-correlation evaluator that reuses its
 //!   quadrature table;
@@ -54,8 +57,7 @@
 //! The crate is `no_std`, forbids `unsafe`, allocates no heap memory and never
 //! calls a platform math library. Specified operation sequences preserve its
 //! results across targets under the documented floating-point environment.
-//! Its one dependency,
-//! optional behind the `simd` feature, is the first-party
+//! Its one mandatory dependency is the first-party
 //! `morphiq-numerics-arch`, which holds the lane intrinsics.
 
 #![no_std]

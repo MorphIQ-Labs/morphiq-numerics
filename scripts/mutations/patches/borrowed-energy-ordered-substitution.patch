@@ -1,0 +1,15 @@
+diff --git a/crates/morphiq-numerics/src/fast/reduce.rs b/crates/morphiq-numerics/src/fast/reduce.rs
+--- a/crates/morphiq-numerics/src/fast/reduce.rs
++++ b/crates/morphiq-numerics/src/fast/reduce.rs
+@@ -287,10 +287,10 @@
+ pub fn complex_energy(pairs: &[[f64; 2]]) -> f64 {
+     if pairs.is_empty() {
+         return 0.0;
+     }
+     let storage = pairs.as_flattened();
+     if !supported_length(pairs.len()) {
+         return ordered_pair_row(storage);
+     }
+-    run_single_pair(storage)
++    ordered_pair_row(storage)
+ }

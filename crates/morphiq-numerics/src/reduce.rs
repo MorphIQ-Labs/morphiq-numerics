@@ -28,6 +28,7 @@ pub enum ReductionError {
 }
 
 mod batch;
+pub(crate) use batch::{ColumnMajorRows, NativePairRows};
 pub use batch::{
     RowBatch, complex_energy_rows_into, dot_rows_into, max_abs_rows_into, sum_rows_into,
     sum_squares_rows_into,

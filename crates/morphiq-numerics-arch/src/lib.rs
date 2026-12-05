@@ -8,9 +8,11 @@
 //! present; every operation takes the token, so no operation can run on a CPU
 //! without its instructions. [`dispatch`] picks the widest available backend.
 //!
-//! Every operation is an IEEE 754 binary64 operation on each lane,
-//! round-to-nearest-even, exactly as the scalar `f64` operation computes it:
-//! the backends differ in width, never in a lane's result.
+//! Arithmetic uses IEEE 754 binary64, round-to-nearest-even, exactly as the
+//! scalar `f64` operations compute it. Pointwise operations differ in width,
+//! never in a lane's result. [`Simd::pairwise_add`] and
+//! [`Simd::horizontal_adjacent`] combine lanes using their specified adjacent
+//! rounding trees; kernels must preserve their logical tree across widths.
 //! [`Simd::mul_add`] is fused (one rounding) and returns `None` on backends
 //! without a hardware fused multiply-add ([`Simd::FMA`]); it is never emulated.
 //!
@@ -84,10 +86,12 @@ pub trait WithSimd {
 /// A backend's lanes and their operations.
 ///
 /// `F` holds [`LANES`](Simd::LANES) binary64 numbers, `U` as many 64-bit words
-/// and `M` as many booleans. Each operation acts on every lane independently,
-/// as the scalar operation it names: `add` is `a + b` rounded to nearest, ties
-/// to even, and so on, with IEEE 754 special values. Comparisons are ordered:
-/// false when either operand is NaN.
+/// and `M` as many booleans. Pointwise operations act on every lane independently,
+/// as the scalar operation they name: `add` is `a + b` rounded to nearest, ties
+/// to even, and so on, with IEEE 754 special values. The explicitly cross-lane
+/// [`pairwise_add`](Simd::pairwise_add) and
+/// [`horizontal_adjacent`](Simd::horizontal_adjacent) have fixed adjacent-tree
+/// semantics. Comparisons are ordered: false when either operand is NaN.
 pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static {
     /// The number of lanes.
     const LANES: usize;
@@ -254,6 +258,15 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
         a.as_mut()[..values.len()].copy_from_slice(values);
         self.load(a)
     }
+    /// Adjacent rounded sums of `a`, followed by adjacent rounded sums of `b`.
+    /// For width one, returns `a + b`. No fusion or reassociation is permitted.
+    fn pairwise_add(self, a: Self::F, b: Self::F) -> Self::F;
+
+    /// Reduce by the balanced adjacent tree, preserving every rounding edge.
+    /// Width one returns its lane unchanged, including its original NaN bits.
+    /// Arithmetic NaN payloads at wider widths are not specified.
+    fn horizontal_adjacent(self, value: Self::F) -> f64;
+
     /// Store only the prefix selected by the output slice's length.
     ///
     /// # Panics

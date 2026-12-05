@@ -124,6 +124,30 @@ impl WithSimd for Check<'_> {
             a.as_mut().copy_from_slice(xs);
             b.as_mut().copy_from_slice(ys);
             let (va, vb) = (s.load(a), s.load(b));
+            let pairs = s.store(s.pairwise_add(va, vb));
+            for (i, &actual) in pairs.as_ref().iter().enumerate() {
+                let expected = if n == 1 {
+                    xs[0] + ys[0]
+                } else {
+                    let input = if i < n / 2 { xs } else { ys };
+                    let j = 2 * (i % (n / 2));
+                    input[j] + input[j + 1]
+                };
+                assert!(same(actual, expected), "{}: adjacent pair {i}", S::NAME);
+            }
+            fn tree(values: &[f64]) -> f64 {
+                if values.len() == 1 {
+                    values[0]
+                } else {
+                    let half = values.len() / 2;
+                    tree(&values[..half]) + tree(&values[half..])
+                }
+            }
+            assert!(
+                same(s.horizontal_adjacent(va), tree(xs)),
+                "{}: tree",
+                S::NAME
+            );
             let lanes = |v: S::F| s.store(v);
             let words = |v: S::U| s.store(s.to_float(v));
             let mask = |m: S::M| s.mask_bits(m);

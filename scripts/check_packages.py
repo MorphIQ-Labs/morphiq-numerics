@@ -76,9 +76,9 @@ def check_archive(path, name, version, root):
                 raise ValueError("the architecture package must remain dependency-free")
         else:
             if set(dependencies) != {"morphiq-numerics-arch"}:
-                raise ValueError("the library must depend only on its optional architecture package")
+                raise ValueError("the library must depend only on its architecture package")
             arch = dependencies["morphiq-numerics-arch"]
-            if arch != {"version": version, "optional": True}:
+            if arch != {"version": version}:
                 raise ValueError(f"the packaged architecture dependency is not registry-ready: {arch}")
             if read("THIRD_PARTY_NOTICES.md") != (root / "crates" / name / "THIRD_PARTY_NOTICES.md").read_bytes():
                 raise ValueError("the packaged third-party notices differ from their source")

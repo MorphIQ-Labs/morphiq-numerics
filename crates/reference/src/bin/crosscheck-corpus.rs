@@ -157,6 +157,17 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
         &[&x, &y],
         reduce::complex_energy(x.iter().zip(&y).map(|(&x, &y)| [x, y])),
     );
+    let mut complex = [0.0];
+    morphiq_numerics::fast::reduce::complex_energy_rows_into(
+        reduce::RowBatch::row_major(&x, 1, x.len()).unwrap(),
+        reduce::RowBatch::row_major(&y, 1, y.len()).unwrap(),
+        &mut complex,
+    )
+    .unwrap();
+    let pairs: Vec<_> = x.iter().zip(&y).map(|(&re, &im)| [re, im]).collect();
+    let scalar = morphiq_numerics::fast::reduce::complex_energy(&pairs);
+    assert_eq!(scalar.to_bits(), complex[0].to_bits());
+    emit("fast_complex_energy", &[&x, &y], scalar);
     let energy = reduce::distance_energy(&x, &y).expect("equal lengths");
     let inputs: String = x
         .iter()
@@ -168,6 +179,14 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
         "distance_energy{inputs} : {} {}",
         hex(energy.squared_distance),
         hex(energy.reference_energy),
+    )
+    .expect("write");
+    let fast = morphiq_numerics::fast::reduce::distance_energy(&x, &y).unwrap();
+    writeln!(
+        out,
+        "fast_distance_energy{inputs} : {} {}",
+        hex(fast.squared_distance),
+        hex(fast.reference_energy),
     )
     .expect("write");
 }
@@ -249,6 +268,7 @@ fn batch_lines(out: &mut impl Write, words: &mut Words, case: usize) {
         "squares_rows",
         "maximum_rows",
         "complex_rows",
+        "fast_complex_rows",
     ] {
         values.fill(f64::from_bits(0x7ff8_0000_fade_0001));
         match operation {
@@ -256,12 +276,17 @@ fn batch_lines(out: &mut impl Write, words: &mut Words, case: usize) {
             "dot_rows" => reduce::dot_rows_into(real.view(), &shared, &mut values),
             "squares_rows" => reduce::sum_squares_rows_into(real.view(), &mut values),
             "maximum_rows" => reduce::max_abs_rows_into(real.view(), &mut values),
+            "fast_complex_rows" => morphiq_numerics::fast::reduce::complex_energy_rows_into(
+                real.view(),
+                imaginary.view(),
+                &mut values,
+            ),
             _ => reduce::complex_energy_rows_into(real.view(), imaginary.view(), &mut values),
         }
         .expect("constructed shapes");
         write!(out, "{operation}").expect("write");
         real.write(out);
-        if operation == "complex_rows" {
+        if operation == "complex_rows" || operation == "fast_complex_rows" {
             imaginary.write(out);
         } else if operation == "dot_rows" {
             for &value in &shared {

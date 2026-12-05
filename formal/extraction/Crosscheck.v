@@ -8,6 +8,8 @@ From Coq Require Import ZArith List Extraction ExtrOcamlBasic.
 From Flocq Require Import IEEE754.Binary IEEE754.Bits.
 From Binary64 Require Import IEEE64 IEEE64Add IEEE64Mul IEEE64Div IEEE64Sqrt SqrtAlgorithm.
 Require DwExp.
+Require FastReduceEntry FastReduceViews.
+Require FastReduceFirstTerm.
 From Binary64 Require Reduce Energy ReductionBatch MaximumEncoding.
 
 Definition of_bits (z : Z) : f64 := b64_of_bits z.
@@ -46,6 +48,10 @@ Definition x_distance_energy x y :=
   pair_bits (Energy.distance_energy64 (combine (of_list x) (of_list y))).
 Definition x_complex_energy x y :=
   bits_of_b64 (Energy.complex64 (combine (of_list x) (of_list y))).
+Definition x_fast_distance_energy x y :=
+  pair_bits (FastReduceFirstTerm.seeded_pair (combine (of_list x) (of_list y))).
+Definition x_fast_complex_energy x y :=
+  bits_of_b64 (FastReduceFirstTerm.seeded_complex (combine (of_list x) (of_list y))).
 
 Definition batch_view nr nc rs cs data : ReductionBatch.view :=
   {| ReductionBatch.storage := of_list data;
@@ -74,9 +80,13 @@ Definition x_dot_rows nr nc rs cs data shared :=
 Definition x_complex_rows nr nc rs cs data ni ci ri si imaginary :=
   batch_bits (ReductionBatch.complex_rows64
     (batch_view nr nc rs cs data) (batch_view ni ci ri si imaginary)).
+Definition x_fast_complex_rows nr nc rs cs data ni ci ri si imaginary :=
+  batch_bits (FastReduceFirstTerm.seeded_rows
+    (batch_view nr nc rs cs data) (batch_view ni ci ri si imaginary)).
 
 Extraction "crosscheck.ml" x_sum x_sum2 x_dot x_dot2 x_sum_squares x_sum_squares2 x_max_abs
   x_distance_energy x_complex_energy
+  x_fast_distance_energy x_fast_complex_energy x_fast_complex_rows
   x_sum_rows x_squares_rows x_maximum_rows x_dot_rows x_complex_rows
   x_maximum_encoding x_maximum_encoding_rows
   x_two_sum x_fast_two_sum x_two_prod x_add_f64 x_add x_sub
