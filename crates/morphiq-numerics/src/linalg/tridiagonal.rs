@@ -1350,7 +1350,7 @@ pub(crate) fn crosscheck_lane_chunk<K: morphiq_numerics_arch::Simd>(
         out: &mut out,
         start: 0,
     };
-    match morphiq_numerics_arch::WithSimd::with(&mut batch, k) {
+    match k.vectorize(&mut batch) {
         Ok(end) => {
             assert_eq!(end, count);
             Some(out)
