@@ -1321,5 +1321,43 @@ impl Certificate {
     }
 }
 
+/// One lane-kernel chunk on backend `k`, for the internal cross-check: the
+/// `K::LANES` columns of the row-major `rhs` (`pivots.len()` rows) solved by the
+/// lanes' recurrence from the given factors, or `None` where it refuses.
+#[cfg(all(test, feature = "simd"))]
+pub(crate) fn crosscheck_lane_chunk<K: morphiq_numerics_arch::Simd>(
+    k: K,
+    lower: &[f64],
+    pivots: &[f64],
+    normalized_upper: &[f64],
+    rhs: &[f64],
+) -> Option<std::vec::Vec<f64>> {
+    let count = K::LANES;
+    let factors = Factors {
+        matrix: Coefficients {
+            lower,
+            diagonal: pivots,
+            upper: normalized_upper,
+        },
+        pivots,
+        normalized_upper,
+    };
+    let mut out = std::vec![0.0; rhs.len()];
+    let mut batch = lanes::Batch {
+        factors: &factors,
+        count,
+        rhs,
+        out: &mut out,
+        start: 0,
+    };
+    match k.vectorize(&mut batch) {
+        Ok(end) => {
+            assert_eq!(end, count);
+            Some(out)
+        }
+        Err(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;
