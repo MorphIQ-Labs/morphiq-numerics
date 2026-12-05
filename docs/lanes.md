@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1` and `ln` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln` and `ln_1p` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -240,6 +240,14 @@ reduction's, `LnExactFma.v`); the shared double-word fallback gives each lane
 relative test is the scalar `decide_with` on the fallback's high word
 (`fb_accept`). Whether the fallback or the scalar function finishes an undecided
 lane depends only on how many lanes are open, and the theorem holds for each.
+`formal/ln/LaneLn1p.v` does the same for `ln_1p` (`ln1p_lanes_ok`): stage H's float
+screen is the scalar bit screen on every encoding (`l1_mask_iff`, `screen_complete`);
+its split, table loads, polynomial and interval test give each lane the words of
+`stage_h_parts` and decide it exactly when `stage_h` does (`l1_stage_ok`,
+`l1_stage_decide`); stage B and the special values stay scalar; and the
+double-word fallback gives each lane `lf_ln1p_fast_value` (`l1_fb_ok`, on top of
+`ll_fb_ln_ok` and the polynomial of `LnFastPoly`), whose relative test is the scalar
+`decide_with` (`ln1p_accept`). The accurate path is one shared function, `ln_1p_accurate`.
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,

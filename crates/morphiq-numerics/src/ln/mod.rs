@@ -121,13 +121,25 @@ pub(crate) fn ln_1p_reference(x: f64) -> f64 {
         if let Some(y) = decide(ln_1p_double_word(DoubleWord::from_f64(x))) {
             return y;
         }
-        return small_accurate(x).to_f64();
+        return ln_1p_accurate(x);
     }
     let (h, l) = split(x);
     let reduced = Reduced::of(h);
     if let Some(y) = decide(reduced.fast_value().add_f64(l / h)) {
         return y;
     }
+    ln_1p_accurate(x)
+}
+
+/// `ln_1p`'s accurate path (§7) for `x > -1` with `|x| >= 2^−54`: the `Q128`
+/// value, shared by the scalar function and the lane kernel so that both run
+/// the same code once their rounding tests fail.
+pub(crate) fn ln_1p_accurate(x: f64) -> f64 {
+    if x.abs() < TWO_M7 {
+        return small_accurate(x).to_f64();
+    }
+    let (h, l) = split(x);
+    let reduced = Reduced::of(h);
     reduced.accurate_value(reduced.z_prime(l)).to_f64()
 }
 
@@ -362,6 +374,17 @@ pub(crate) fn decide_with(y: DoubleWord, eps: f64) -> Option<f64> {
         ulp(magnitude)
     };
     (y_lo.abs() + eps * magnitude < g * 0.5).then_some(y_hi)
+}
+
+/// Whether neither stage H nor stage B decides `x` and the fallback runs on
+/// it: the lane cross-check's undecided arguments.
+#[cfg(test)]
+pub(crate) fn crosscheck_ln1p_open(x: f64) -> bool {
+    !(stages::stage_h_screen(x) && stages::stage_h(x).is_some())
+        && !(stages::stage_b_screen(x) && stages::stage_b(x).is_some())
+        && x > -1.0
+        && x < f64::INFINITY
+        && x.abs() >= TWO_M54
 }
 
 #[cfg(test)]
