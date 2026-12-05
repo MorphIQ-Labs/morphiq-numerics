@@ -483,6 +483,49 @@ fn radix_pool(rng: &mut SplitMix64, base10: bool) -> Vec<f64> {
     pool
 }
 
+/// Arguments for `asinh`: the lane tests' corpus (the reference fixture's cases and
+/// every threshold and region edge with neighbours), the ones the rounding test
+/// does not decide, the exceptional encodings and arbitrary encodings, in a
+/// random order.
+fn asinh_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let corpus = crate::lanes::tests::asinh_corpus();
+    let threshold = f64::from_bits(0x3e57_1374_4912_3ef6);
+    let mut pool: Vec<f64> = corpus
+        .iter()
+        .copied()
+        .filter(|&x| {
+            let a = x.abs();
+            a > threshold && a < f64::INFINITY && crate::asinh::crosscheck_fast(a).1.is_none()
+        })
+        .take(256)
+        .collect();
+    assert!(!pool.is_empty());
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for _ in 0..6000_usize {
+        let i = usize::try_from(rng.next_u64() % corpus.len() as u64).unwrap();
+        pool.push(corpus[i]);
+        pool.push(f64::from_bits(rng.next_u64()));
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -490,6 +533,7 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::expm1::lanes::Expm1>(out, "lanes_expm1", true, &expm1_pool(&mut rng));
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
     backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
+    backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
     backends::<crate::log2::lanes::Radix<false>>(
         out,
         "lanes_log2",

@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2` and `log10` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10` and `asinh` the lane equivalence is proved:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -257,6 +257,13 @@ domain (`vmul_dw_lane`); the `log2` exponent is added exactly where it is nonzer
 (`rx_value2_lane`, `rx_fe_zero`); and the relative test is the scalar `decide_with`
 wherever the value is bounded (`radix_accept`). A lane not accepted takes the scalar
 function's word, so the theorem needs no further case.
+`formal/asinh/LaneAsinh.v` does the same for `asinh` (`asinh_lanes_ok`): the screen is
+`asinh`'s on every live lane (`ah_live_facts`, `ah_classes`); the series, the logarithm of
+`x + sqrt (x^2 + 1)` (four stages, each lane's words the scalar's, `ah_log_lane`, with the
+square roots the scalar function per lane and every `two_prod` in its proved domain) and the
+large form give each lane `asinh_fast` (`ah_y_lane`); the relative test is the scalar
+rounding test on the fast value's high word (`radix_accept` with `asinh_fast_ok`); and the
+sign is or'd into the encoding (`land_pos`). A lane not accepted takes the scalar function's word.
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,
