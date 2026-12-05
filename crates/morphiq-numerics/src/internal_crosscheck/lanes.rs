@@ -435,6 +435,54 @@ fn ln_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for `log2` or `log10`: `ln`'s pool, every power of two and of ten
+/// with its neighbours (where the logarithm is exact or an integer), and
+/// arguments the fast value's rounding test does not decide, so the scalar
+/// function finishes beside accepted lanes.
+fn radix_pool(rng: &mut SplitMix64, base10: bool) -> Vec<f64> {
+    let mut pool = ln_pool(rng);
+    pool.retain(|&x| x != 2.0);
+    for k in -1074..=1023_i32 {
+        let bits = if k < -1022 {
+            1_u64 << (k + 1074)
+        } else {
+            (u64::try_from(k + 1023).unwrap()) << 52
+        };
+        for b in [bits - u64::from(bits > 1), bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+        }
+    }
+    let mut ten = 1.0_f64;
+    for _ in 0..=22 {
+        for b in [ten.to_bits() - 1, ten.to_bits(), ten.to_bits() + 1] {
+            pool.push(f64::from_bits(b));
+        }
+        ten *= 10.0;
+    }
+    let undecided: Vec<f64> = crate::lanes::tests::ln_corpus()
+        .into_iter()
+        .filter(|&x| {
+            x > 0.0
+                && x < f64::INFINITY
+                && x != 1.0
+                && crate::log2::crosscheck_fast(x)[usize::from(base10)]
+                    .1
+                    .is_none()
+        })
+        .take(256)
+        .collect();
+    pool.extend(undecided);
+    while !pool.len().is_multiple_of(8) {
+        pool.push(2.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -442,4 +490,16 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::expm1::lanes::Expm1>(out, "lanes_expm1", true, &expm1_pool(&mut rng));
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
     backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
+    backends::<crate::log2::lanes::Radix<false>>(
+        out,
+        "lanes_log2",
+        true,
+        &radix_pool(&mut rng, false),
+    );
+    backends::<crate::log2::lanes::Radix<true>>(
+        out,
+        "lanes_log10",
+        true,
+        &radix_pool(&mut rng, true),
+    );
 }
