@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.36](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.35...v0.0.36) - 2026-12-05
+
+### Added
+
+- *(formal)* prove the SIMD ln_1p kernel equals the scalar function ([#401](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/401))
+
 ## [0.0.35](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.34...v0.0.35) - 2026-12-04
 
 ### Added
