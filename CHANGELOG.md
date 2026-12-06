@@ -10,6 +10,13 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.37](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.36...v0.0.37) - 2026-12-06
+
+### Added
+
+- *(formal)* prove the erfcx lane kernel equals the scalar function ([#409](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/409))
+- *(formal)* prove the asin lane kernel equals the scalar function ([#405](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/405))
+
 ## [0.0.36](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.35...v0.0.36) - 2026-12-06
 
 ### Added
