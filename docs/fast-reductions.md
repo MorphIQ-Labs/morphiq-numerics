@@ -196,6 +196,11 @@ tree edge remains. Longer rows seed `32/L` vectors at lane width `L`, update
 residues in order, preserve absent tail lanes by selection, and only then
 merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
+The short subtree's full/partial term selection is a named always-inlined
+generic function, not a captured arithmetic callback: it must remain inside
+the selected backend's target-feature envelope. The complete release-library
+test binary is checked by `scripts/check_lane_codegen.sh`, including outlined
+helpers rather than only the selected top-level vector wrappers.
 Distance/reference energy keeps its original seeded scalar implementation.
 Generic component strides use direct checked logical-column lookup, including
 zero strides. The first 32 present terms seed their residues, absent seeds stay

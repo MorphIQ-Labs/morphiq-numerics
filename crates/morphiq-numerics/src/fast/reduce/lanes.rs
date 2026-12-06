@@ -112,6 +112,23 @@ fn merge4<S: Simd>(s: S, a: S::F, b: S::F, c: S::F, d: S::F) -> S::F {
     s.pairwise_add(s.pairwise_add(a, b), s.pairwise_add(c, d))
 }
 
+/// Keep term formation inside the caller's selected target-feature envelope.
+/// A captured arithmetic closure can be outlined into baseline-feature code.
+#[inline(always)]
+fn subtree_term<S: Simd, const PAIRS: bool, const FULL: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    column: usize,
+    columns: usize,
+) -> S::F {
+    if FULL {
+        full_terms::<S, PAIRS>(s, re, im, column)
+    } else {
+        partial_terms::<S, PAIRS>(s, re, im, column, columns)
+    }
+}
+
 /// One vector of adjacent subtree roots covering exactly eight logical leaves.
 /// A two-lane backend retains two four-leaf roots, not eight scalar partials.
 #[inline(always)]
@@ -122,27 +139,35 @@ fn subtree8<S: Simd, const PAIRS: bool, const FULL: bool>(
     column: usize,
     columns: usize,
 ) -> S::F {
-    let term = |offset| {
-        if FULL {
-            full_terms::<S, PAIRS>(s, re, im, column + offset)
-        } else {
-            partial_terms::<S, PAIRS>(s, re, im, column + offset, columns)
-        }
-    };
-    let a = term(0);
+    let a = subtree_term::<S, PAIRS, FULL>(s, re, im, column, columns);
     if S::LANES == 8 {
         return a;
     }
-    let ab = s.pairwise_add(a, term(S::LANES));
+    let ab = s.pairwise_add(
+        a,
+        subtree_term::<S, PAIRS, FULL>(s, re, im, column + S::LANES, columns),
+    );
     if S::LANES == 4 {
         return ab;
     }
-    let cd = s.pairwise_add(term(2 * S::LANES), term(3 * S::LANES));
+    let cd = s.pairwise_add(
+        subtree_term::<S, PAIRS, FULL>(s, re, im, column + 2 * S::LANES, columns),
+        subtree_term::<S, PAIRS, FULL>(s, re, im, column + 3 * S::LANES, columns),
+    );
     let abcd = s.pairwise_add(ab, cd);
     if S::LANES == 2 {
         return abcd;
     }
-    s.pairwise_add(abcd, merge4(s, term(4), term(5), term(6), term(7)))
+    s.pairwise_add(
+        abcd,
+        merge4(
+            s,
+            subtree_term::<S, PAIRS, FULL>(s, re, im, column + 4, columns),
+            subtree_term::<S, PAIRS, FULL>(s, re, im, column + 5, columns),
+            subtree_term::<S, PAIRS, FULL>(s, re, im, column + 6, columns),
+            subtree_term::<S, PAIRS, FULL>(s, re, im, column + 7, columns),
+        ),
+    )
 }
 
 #[inline(always)]
