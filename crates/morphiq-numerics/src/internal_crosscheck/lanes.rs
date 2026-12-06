@@ -735,6 +735,93 @@ fn atan2_pool(rng: &mut SplitMix64) -> (Vec<f64>, Vec<f64>) {
     pairs.into_iter().unzip()
 }
 
+/// Arguments for `erfcx`: the lane tests' corpus sorted into its regions and laid
+/// out in runs of eight, so a chunk of every width is homogeneous and takes its
+/// region's kernel; the edges of every region and of the subnormal boundary,
+/// the scaling limit and the reflection's exponent split; every exceptional
+/// encoding; and chunks that mix them.
+fn erfcx_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let corpus = crate::erfcx::tests::corpus();
+    let mut regions: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for &x in &corpus {
+        let r = if x.is_nan() || x.abs() < 1e-15 || x.is_infinite() || x < -26.6 {
+            continue;
+        } else if x < -0.5 {
+            0
+        } else if x < 16.0 {
+            1
+        } else if x < 512.0 {
+            2
+        } else {
+            3
+        };
+        regions[r].push(x);
+    }
+    let mut edges = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        f64::MAX,
+        f64::MIN,
+        f64::MIN_POSITIVE,
+        5e-324,
+        -5e-324,
+        -0.5,
+        16.0,
+        512.0,
+        1e270,
+        -8.49,
+        -8.5,
+        -8.51,
+        -26.6,
+        -26.63,
+    ];
+    for bits in [
+        0x3c8c_5bf8_91b4_ef6b_u64,
+        0xbc9c_5bf8_91b4_ef69,
+        0xc03a_a0f4_d2e0_63cf,
+        0x7fc2_0dd7_5042_9b6e,
+        0xbfe0_0000_0000_0000,
+        0x4030_0000_0000_0000,
+        0x4080_0000_0000_0000,
+        1e270_f64.to_bits(),
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            edges.push(f64::from_bits(b));
+        }
+    }
+    let mut pool = Vec::new();
+    for region in &regions {
+        let take = region.len().min(1536) / 8 * 8;
+        pool.extend_from_slice(&region[..take]);
+    }
+    // The finite edges of each region in runs of eight, then every edge once.
+    let finite_edges: Vec<f64> = edges.iter().copied().filter(|x| x.is_finite()).collect();
+    for run in finite_edges.chunks(8) {
+        if run.len() == 8 {
+            pool.extend_from_slice(run);
+        }
+    }
+    pool.extend_from_slice(&edges);
+    let mut mixed: Vec<f64> = pool.clone();
+    for &x in &corpus {
+        if x.is_finite() {
+            mixed.push(x);
+        }
+    }
+    for _ in 0..2048 {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % mixed.len() as u64) as usize;
+        pool.push(mixed[j]);
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -747,6 +834,7 @@ pub(super) fn write(out: &mut String) {
     backends2::<crate::atan2::lanes::Atan2>(out, "lanes_atan2", &ys, &xs);
     backends::<crate::asin::lanes::Asin>(out, "lanes_asin", true, &asin_pool(&mut rng));
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
+    backends::<crate::erfcx::lanes::Erfcx>(out, "lanes_erfcx", true, &erfcx_pool(&mut rng));
     backends::<crate::log2::lanes::Radix<false>>(
         out,
         "lanes_log2",

@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin` and `atan2` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2` and `erfcx` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -281,6 +281,23 @@ tiny-ratio path is never the one a lane would take, and the angle's leading word
 the series is `atan2_series` (`at_series_lane`, as `asin`'s with 64 rows whose leading slopes are in
 `[1/2, 1]`); the four forms are `atan2_post`'s (`at_angle_lane`, with `mul_f64_64` for `pi`); the relative
 test is the scalar rounding test on the angle's high word; and the sign of `y` is or'd into the encoding.
+`formal/erfcx/LaneErfcx.v` does the same for `erfcx` (`erfcx_lanes_ok`): a chunk whose lanes all lie in
+one region runs that region's kernel and a mixed chunk sends each lane to its region, so every lane's
+word is `erfcx_entry64` of its argument. The table stage is the scalar `table_eval64` on each lane
+(`LaneErfcxTable.v`: each lane gathers its row and reduced argument with the scalar `t_reduce`, and
+every later operation is the scalar's in its order); the middle tail is the scalar `middle64`
+(`LaneErfcxMiddle.v`, with `two_prod` in its proved domain for the four error-free products); the large
+tail is `tail64` below the scaling limit and `scaled_quotient64` above it (`LaneErfcxTail.v`), and its
+final test is the scalar rounding test, or, at and above the subnormal boundary, the scalar
+`subnormal_candidate64` and `subnormal_accept64` (`LaneErfcxYb.v`: the one-unit adjustments by the
+residual are exclusive, and the encoding arithmetic stays inside the subnormal range); the negative
+branch is `reflection_value64` (`LaneErfcxReflect.v`: the exponential stage is `reflection_exp64` on the
+lane's square, the table value at `-x` is subtracted for `k <= 104`, and the scale is `2^-(k+1)`), with
+its final scaling `erfcx_scale_normal64`. The relative test is the scalar `decide_with` on the high
+word (`LaneErfcxRegions.v`), and a lane it does not accept takes the scalar function's accurate path.
+A mixed two-lane chunk takes the scalar function, and in a wider mixed chunk a region with one lane
+does too; a region with several lanes runs its kernel on the chunk with the other lanes replaced,
+which leaves each of its lanes' arguments unchanged (`mixed_ok`).
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
