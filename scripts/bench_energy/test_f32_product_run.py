@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import f32_product_run
 from f32_banks import LAYOUTS
 from f32_matrix import MATRIX_SHA256, PRODUCTS, per_product
 from f32_oracle import FROZEN_SHA
@@ -16,7 +18,7 @@ from f32_product_run import (
     ROOT, planned_cells, validate_banks, validate_inventory,
     validate_prerequisite, validate_summary,
 )
-from f32_products import OPERATIONS, cell_key, screen_mapping
+from f32_products import OPERATIONS, cell_key, initial_cost_gate, screen_mapping, stopping_policy
 
 
 def inventory():
@@ -33,7 +35,8 @@ def inventory():
              old_operation=mapped["old_operation"], old_measurements_transferred=False)
         for mapped in screen_mapping()
     ]
-    return dict(authority_sha256=MATRIX_SHA256, cells=cells, initial_screens=initial)
+    return dict(authority_sha256=MATRIX_SHA256, stopping_policy=stopping_policy(),
+                cells=cells, initial_screens=initial)
 
 
 def summary(cell, stage):
@@ -56,6 +59,13 @@ class InventoryAdmissionTests(unittest.TestCase):
 
     def test_complete_approved_inventory_is_admitted(self):
         validate_inventory(self.inventory)
+
+    def test_missing_or_changed_stopping_policy_is_rejected(self):
+        for policy in (None, dict(stopping_policy(), initial_nonblocking_screen_indices=[1, 19, 20])):
+            changed = copy.deepcopy(self.inventory)
+            changed["stopping_policy"] = policy
+            with self.assertRaisesRegex(ValueError, "stopping policy"):
+                validate_inventory(changed)
 
     def test_authority_label_cannot_hide_an_empty_or_missing_inventory(self):
         for cells in ([], self.inventory["cells"][:-1]):
@@ -105,6 +115,7 @@ class StageEvidenceTests(unittest.TestCase):
 
     def prior(self, stage):
         return dict(stage=stage, status="completed", qualified=False,
+                    stopping_policy=stopping_policy(),
                     worker_sha256=self.identities, inventory_sha256="inventory-pin",
                     results=[dict(cell=cell, exit_code=0, summary=summary(cell, stage))
                              for cell, _ in planned_cells(self.inventory, stage)])
@@ -116,6 +127,102 @@ class StageEvidenceTests(unittest.TestCase):
     def test_complete_preflight_and_screen_prerequisites_are_admitted(self):
         self.check(self.prior("preflight"), "screen")
         self.check(self.prior("screen"), "confidence")
+
+    def test_only_original_unmatched_overflow_costs_are_nonblocking(self):
+        prior = self.prior("screen")
+        exempt = [result for result in prior["results"][:30]
+                  if not initial_cost_gate(result["cell"])]
+        self.assertEqual([r["cell"]["original_screen_index"] for r in exempt], [19, 20])
+        for result in exempt:
+            result["summary"].update(process_pairs=[[100.0, 1.0]], median_ratio=100.0,
+                                     screen_supports_continuation=False)
+            self.assertFalse(result["summary"]["qualified"])
+            self.assertFalse(result["summary"]["comparable_domain"])
+        self.check(prior, "confidence")
+
+    def test_screen_completes_and_retains_slow_original_diagnostic_summaries(self):
+        # Driver control-flow test only: no native worker or timing is launched.
+        with tempfile.TemporaryDirectory(dir=ROOT/"target") as directory:
+            root = Path(directory)
+            inventory_path = root/"inventory.json"
+            inventory_path.write_text(json.dumps(self.inventory))
+            builds = []
+            identities = {}
+            for product in PRODUCTS[:2]:
+                build = root/product
+                build.mkdir()
+                (build/"worker").write_bytes(b"unit-test worker identity")
+                builds.append(build)
+                identities[product] = hashlib.sha256((build/"worker").read_bytes()).hexdigest()
+            prior = self.prior("preflight")
+            prior.update(worker_sha256=identities,
+                         inventory_sha256=hashlib.sha256(inventory_path.read_bytes()).hexdigest())
+            prerequisite = root/"preflight.json"
+            prerequisite.write_text(json.dumps(prior))
+            planned = planned_cells(self.inventory, "screen")
+            calls = []
+
+            def observe(command, **kwargs):
+                cell, _ = planned[len(calls)]
+                record = summary(cell, "screen")
+                if cell.get("original_screen_index") in (19, 20):
+                    record.update(process_pairs=[[100.0, 1.0]], median_ratio=100.0,
+                                  screen_supports_continuation=False)
+                attempt = Path(command[command.index("--out")+1])
+                attempt.mkdir()
+                (attempt/"summary.json").write_text(json.dumps(record))
+                calls.append(record)
+                return subprocess.CompletedProcess(command, 0)
+
+            out = root/"screen"
+            argv = ["f32_product_run.py", "--inventory", str(inventory_path),
+                    "--build-default", str(builds[0]), "--build-simd", str(builds[1]),
+                    "--out", str(out), "--host-notes", str(root/"unused-host.txt"),
+                    "--stage", "screen", "--prerequisite", str(prerequisite)]
+            with patch.object(sys, "argv", argv), patch.object(f32_product_run, "validate_banks"), \
+                    patch.object(f32_product_run.subprocess, "run", side_effect=observe), \
+                    patch("builtins.print"):
+                f32_product_run.main()
+            receipt = json.loads((out/"receipt.json").read_text())
+            self.assertEqual(receipt["status"], "completed")
+            self.assertFalse(receipt["qualified"])
+            self.assertEqual(receipt["stopping_policy"], stopping_policy())
+            self.assertEqual(len(receipt["results"]), 514)
+            for index in (18, 19):
+                self.assertEqual(receipt["results"][index]["summary"], calls[index])
+                self.assertEqual(receipt["results"][index]["summary"]["median_ratio"], 100.0)
+                self.assertFalse(receipt["results"][index]["summary"]["qualified"])
+                self.assertFalse(receipt["results"][index]["summary"]["screen_supports_continuation"])
+
+    def test_nonblocking_diagnostics_still_reject_failed_protocol_or_wrong_results(self):
+        for change in ("exit", "operation"):
+            prior = self.prior("screen")
+            result = prior["results"][18]
+            if change == "exit":
+                result["exit_code"] = 1
+            else:
+                result["summary"]["operation"] = "complex-vector"
+            with self.assertRaises(ValueError):
+                self.check(prior, "confidence")
+
+    def test_matched_fallback_cost_and_required_domains_remain_gates(self):
+        for change in ("cost", "domain"):
+            prior = self.prior("screen")
+            result = prior["results"][16]  # Original mixed-fallback D/E cell17.
+            self.assertEqual(result["cell"]["classification"], "required")
+            if change == "cost":
+                result["summary"].update(process_pairs=[[2.0, 1.0]], median_ratio=2.0,
+                                         screen_supports_continuation=False)
+            else:
+                result["summary"]["comparable_domain"] = False
+            with self.assertRaises(ValueError):
+                self.check(prior, "confidence")
+
+    def test_old_stopping_policy_receipt_is_not_a_new_prerequisite(self):
+        prior = self.prior("screen")
+        del prior["stopping_policy"]
+        with self.assertRaises(ValueError):
+            self.check(prior, "confidence")
 
     def test_completed_label_cannot_hide_missing_or_reordered_results(self):
         for stage, next_stage in (("preflight", "screen"), ("screen", "confidence")):

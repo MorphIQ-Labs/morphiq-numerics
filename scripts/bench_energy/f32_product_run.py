@@ -14,7 +14,9 @@ import time
 from f32_banks import LAYOUTS
 from f32_matrix import MATRIX_SHA256, PRODUCTS, manifest_bytes, per_product
 from f32_oracle import FROZEN_SHA
-from f32_products import OPERATIONS, cell_key, schedule, screen_mapping
+from f32_products import (
+    OPERATIONS, cell_key, initial_cost_gate, schedule, screen_mapping, stopping_policy,
+)
 from f32_run import PROCESSES, ROOT, ROUNDS, require_pinned_python, upper_ratio
 
 
@@ -48,6 +50,8 @@ def validate_inventory(inventory):
         actual[key] = cell
     if actual.keys() != expected.keys():
         raise ValueError("inventory omits approved matrix cells")
+    if inventory.get("stopping_policy") != stopping_policy():
+        raise ValueError("inventory stopping policy differs from the approved prospective policy")
 
     initial = inventory["initial_screens"]
     mapping = screen_mapping()
@@ -129,6 +133,7 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256)
     expected_stage = "preflight" if stage == "screen" else "screen"
     if (prior.get("stage") != expected_stage or prior.get("status") != "completed"
             or prior.get("qualified") is not False
+            or prior.get("stopping_policy") != stopping_policy()
             or prior.get("worker_sha256") != identities
             or prior.get("inventory_sha256") != inventory_sha256):
         raise ValueError("preceding stage is incomplete or belongs to other inputs/workers")
@@ -150,7 +155,7 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256)
 def planned_cells(inventory, stage, product=None):
     cells, initial = inventory["cells"], inventory["initial_screens"]
     if stage == "screen":
-        return ([(c, True) for c in initial]
+        return ([(c, initial_cost_gate(c)) for c in initial]
                 + [(c, True) for c in schedule(cells, initial, "additional")]
                 + [(c, False) for c in schedule(cells, initial, "diagnostics")])
     if stage == "confidence":
@@ -198,6 +203,7 @@ def main():
         raise ValueError("cannot complete or qualify an empty stage")
     cap = 14400 if args.stage == "confidence" else 7200
     receipt = dict(stage=args.stage, product=args.product, status="running", qualified=False,
+        stopping_policy=stopping_policy(),
         inventory_sha256=sha(args.inventory), worker_sha256=identities,
         runner_sha256=sha(Path(__file__)), cap_seconds=cap, results=[],
         not_applicable=[c for c in inventory["cells"] if c["product"] in PRODUCTS[:2]

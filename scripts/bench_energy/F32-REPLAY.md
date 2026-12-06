@@ -181,6 +181,15 @@ row-entry costs remain diagnostics, not renamed passes. It emits the complete
 six-product matrix and disjoint ARM screen schedules; actual x86 host/backend/
 reference admission is still required before x86 timing.
 
+The prospective `fast-borrowed-stopping-v2` policy (issue #378,
+comment 7458414103) records original initial cells 19/20 as measured,
+nonblocking unmatched-overflow diagnostics. Only their slower cost medians
+are nonblocking; numerical, preflight and protocol failures still stop.
+Required comparable cells, including matched fallback costs and unexpected
+required-domain failures, keep their unchanged gates. The materialized inventory
+and stage receipts carry the exact policy identity; old-policy receipts are
+not accepted as new prerequisites. Historical failures retain their old rules.
+
 The four required strided 3×257 cells per product use the approved `prefix-v1`
 supplement: first 257 encodings from original ordinary/near 4096-element
 records, with unchanged record order and bank/row case selection. Manifest
@@ -205,7 +214,9 @@ python3.15 scripts/bench_energy/f32_run.py \
 Screens use one process and five alternating pairs and always report
 `qualified: false`. They support continuation only when the median ratio is
 at most 1.0, under the predeclared stopping rule. No retries-to-pass or outlier
-filtering are permitted.
+filtering are permitted. The prospective borrowed-product runner applies
+the explicitly recorded 19/20 diagnostic role exception above; the historical
+`f32_inventory.py` replay runner retains its original stopping rule.
 
 `f32_inventory.py prepare` freezes the versioned 30-cell inventory and exact
 bank hashes under a study directory; `run` consumes it serially and stops on

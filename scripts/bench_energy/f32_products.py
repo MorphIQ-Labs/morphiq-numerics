@@ -16,9 +16,33 @@ OPERATIONS = {
     "complex_energy_rows_into": "complex",
 }
 
+INITIAL_NONBLOCKING_OVERFLOW_KEYS = frozenset(
+    (PRODUCTS[0], "distance_energy", "split", 1, 4096, "overflow-entry", mode)
+    for mode in ("throughput", "chain")
+)
+
+
+def stopping_policy():
+    """Prospective owner amendment; matrix shapes and qualification stay fixed."""
+    return dict(
+        id="fast-borrowed-stopping-v2",
+        approval="https://github.com/MorphIQ-Labs/morphiq-numerics/issues/378#issuecomment-7458414103",
+        initial_nonblocking_screen_indices=[19, 20],
+        initial_nonblocking_keys=[list(key) for key in sorted(INITIAL_NONBLOCKING_OVERFLOW_KEYS)],
+        numerical_preflight_protocol_failures="stop",
+        unexpected_required_domain_failures="stop",
+        required_comparable_cells_per_product=184,
+        qualification_upper_95_max=1.0,
+    )
+
 
 def cell_key(cell):
     return tuple(cell[name] for name in ("product", "entry", "layout", "rows", "length", "population", "mode"))
+
+
+def initial_cost_gate(cell):
+    return not (cell_key(cell) in INITIAL_NONBLOCKING_OVERFLOW_KEYS
+                and cell.get("classification") == "unmatched-overflow-diagnostic")
 
 
 def screen_mapping():
@@ -80,7 +104,8 @@ def materialize(corpus, out, prior_inventory):
             assert old[name] == mapped[name], (mapped["index"], name)
         assert cell["banks_sha256"] == old["banks_sha256"], mapped["index"]
         initial.append(cell)
-    record = dict(schema="fast-borrowed-materialized-v1", authority_sha256=MATRIX_SHA256,
+    record = dict(schema="fast-borrowed-materialized-v2", authority_sha256=MATRIX_SHA256,
+        stopping_policy=stopping_policy(),
         corpus_sha256=hashlib.sha256(corpus.read_bytes()).hexdigest(),
         generator_sources={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                            for p in (Path(__file__), Path(__file__).with_name("f32_banks.py"),

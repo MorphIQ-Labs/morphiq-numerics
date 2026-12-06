@@ -41,7 +41,7 @@ class ProductMatrixTests(unittest.TestCase):
         planned = planned_cells(inventory, "screen")
         self.assertEqual(len(planned), 514)
         self.assertEqual(len({cell_key(c) for c, _ in planned}), 514)
-        self.assertEqual(sum(gate for _, gate in planned), 370)
+        self.assertEqual(sum(gate for _, gate in planned), 368)
         self.assertEqual(len(planned_cells(inventory, "preflight")), 260)
         self.assertEqual(len(planned_cells(inventory, "confidence", PRODUCTS[0])), 184)
 
