@@ -75,6 +75,8 @@ impl Simd for Neon {
         fn load_bits(a: [u64; 2]) -> uint64x2_t;
         fn store(v: float64x2_t) -> [f64; 2];
         fn add(a: float64x2_t, b: float64x2_t) -> float64x2_t;
+        fn pairwise_add(a: float64x2_t, b: float64x2_t) -> float64x2_t;
+        fn horizontal_adjacent(value: float64x2_t) -> f64;
         fn sub(a: float64x2_t, b: float64x2_t) -> float64x2_t;
         fn mul(a: float64x2_t, b: float64x2_t) -> float64x2_t;
         fn div(a: float64x2_t, b: float64x2_t) -> float64x2_t;
@@ -145,6 +147,16 @@ mod helpers {
     #[inline]
     pub(super) fn add(a: float64x2_t, b: float64x2_t) -> float64x2_t {
         vaddq_f64(a, b)
+    }
+    #[target_feature(enable = "neon")]
+    #[inline]
+    pub(super) fn pairwise_add(a: float64x2_t, b: float64x2_t) -> float64x2_t {
+        core::arch::aarch64::vpaddq_f64(a, b)
+    }
+    #[target_feature(enable = "neon")]
+    #[inline]
+    pub(super) fn horizontal_adjacent(value: float64x2_t) -> f64 {
+        core::arch::aarch64::vaddvq_f64(value)
     }
     #[target_feature(enable = "neon")]
     #[inline]

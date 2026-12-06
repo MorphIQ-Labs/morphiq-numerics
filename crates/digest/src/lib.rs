@@ -1168,8 +1168,218 @@ pub fn corpus_digest() -> [u8; 32] {
     trig_slice_section(&mut r);
     reduce_non_finite_section(&mut r);
     eft_non_finite_section(&mut r);
+    energy_section(&mut r);
+    reduction_batch_section(&mut r);
+    fast_reduction_section(&mut r);
 
     r.0.finalize().into()
+}
+
+fn fast_reduction_section(r: &mut Recorder) {
+    use morphiq_numerics::fast::reduce::{
+        complex_energy, complex_energy_rows_into, distance_energy,
+    };
+    use morphiq_numerics::reduce::RowBatch;
+
+    r.label("fast_fixed_32_energies");
+    let mut words = Words::new(0x0378_0032_d165_0001);
+    let mut x = [0.0; 65];
+    let mut y = [0.0; 65];
+    for len in 0..=65 {
+        for (a, b) in x.iter_mut().zip(&mut y).take(len) {
+            *a = normal_in(&mut words, -550, 520);
+            *b = normal_in(&mut words, -550, 520);
+        }
+        let x = &x[..len];
+        let y = &y[..len];
+        let pair = distance_energy(x, y).unwrap();
+        r.f64(pair.squared_distance);
+        r.f64(pair.reference_energy);
+        let re = RowBatch::row_major(x, 1, len).unwrap();
+        let im = RowBatch::row_major(y, 1, len).unwrap();
+        let mut out = [0.0];
+        complex_energy_rows_into(re, im, &mut out).unwrap();
+        let mut native_pairs = [[0.0; 2]; 65];
+        for (pair, (&re, &im)) in native_pairs.iter_mut().zip(x.iter().zip(y)) {
+            *pair = [re, im];
+        }
+        assert_eq!(
+            complex_energy(&native_pairs[..len]).to_bits(),
+            out[0].to_bits()
+        );
+        r.f64(out[0]);
+    }
+    let values = [
+        0,
+        1 << 63,
+        1,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for a in values {
+        for b in values {
+            for c in values {
+                let x = [a, b, c];
+                let y = [c, a, b];
+                let pair = distance_energy(&x, &y).unwrap();
+                r.f64(pair.squared_distance);
+                r.f64(pair.reference_energy);
+                let re = RowBatch::row_major(&x, 1, 3).unwrap();
+                let im = RowBatch::row_major(&y, 1, 3).unwrap();
+                let mut out = [0.0];
+                complex_energy_rows_into(re, im, &mut out).unwrap();
+                assert_eq!(
+                    complex_energy(&[[a, c], [b, a], [c, b]]).to_bits(),
+                    out[0].to_bits()
+                );
+                r.f64(out[0]);
+            }
+        }
+    }
+    // Overlapping/broadcast storage is part of the same numerical contract.
+    for rows in [0, 1, 2, 3, 4, 7, 8, 9, 32] {
+        let re = RowBatch::strided(&[1.0, 2.0, 3.0], rows, 3, 0, 1).unwrap();
+        let im = RowBatch::strided(&[-0.0], rows, 3, 0, 0).unwrap();
+        let mut out = [0.0; 32];
+        complex_energy_rows_into(re, im, &mut out[..rows]).unwrap();
+        for &value in &out[..rows] {
+            r.f64(value);
+        }
+    }
+}
+
+fn reduction_batch_section(r: &mut Recorder) {
+    use morphiq_numerics::reduce::{
+        RowBatch, complex_energy_rows_into, dot_rows_into, max_abs_rows_into, sum_rows_into,
+        sum_squares_rows_into,
+    };
+
+    r.label("reduction_batches");
+    let mut words = Words::new(0x0378_ba7c_d165_0001);
+    let specials = [
+        0,
+        1 << 63,
+        1,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for rows in [0, 1, 2, 3, 4, 7, 8, 9] {
+        for columns in [0, 1, 7, 8, 9, 17] {
+            let mut real_rows = [0.0; 153];
+            let mut real_columns = [0.0; 153];
+            let mut imaginary_rows = [0.0; 153];
+            let mut imaginary_columns = [0.0; 153];
+            let mut shared = [0.0; 17];
+            for row in 0..rows {
+                for column in 0..columns {
+                    let at = row * columns + column;
+                    let real = if at % 13 == 0 {
+                        specials[(row + column) % specials.len()]
+                    } else {
+                        normal_in(&mut words, -550, 520)
+                    };
+                    let imaginary = if at % 17 == 0 {
+                        specials[(row * 3 + column) % specials.len()]
+                    } else {
+                        normal_in(&mut words, -550, 520)
+                    };
+                    real_rows[at] = real;
+                    imaginary_rows[at] = imaginary;
+                    real_columns[column * rows + row] = real;
+                    imaginary_columns[column * rows + row] = imaginary;
+                }
+            }
+            for (column, value) in shared[..columns].iter_mut().enumerate() {
+                *value = if column % 7 == 0 {
+                    specials[column % specials.len()]
+                } else {
+                    normal_in(&mut words, -20, 20)
+                };
+            }
+            let len = rows * columns;
+            let variants = [
+                (
+                    RowBatch::row_major(&real_rows[..len], rows, columns).unwrap(),
+                    RowBatch::column_major(&imaginary_columns[..len], rows, columns).unwrap(),
+                ),
+                (
+                    RowBatch::column_major(&real_columns[..len], rows, columns).unwrap(),
+                    RowBatch::row_major(&imaginary_rows[..len], rows, columns).unwrap(),
+                ),
+            ];
+            for (real, imaginary) in variants {
+                let mut buffer = [0.0; 9];
+                let out = &mut buffer[..rows];
+                for operation in 0..5 {
+                    match operation {
+                        0 => sum_rows_into(real, out),
+                        1 => dot_rows_into(real, &shared[..columns], out),
+                        2 => sum_squares_rows_into(real, out),
+                        3 => max_abs_rows_into(real, out),
+                        _ => complex_energy_rows_into(real, imaginary, out),
+                    }
+                    .unwrap();
+                    for &value in out.iter() {
+                        r.f64(value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A local stream leaves every earlier digest section and seed unchanged.
+fn energy_section(r: &mut Recorder) {
+    use morphiq_numerics::reduce::{complex_energy, distance_energy};
+
+    r.label("ordered_energies");
+    let mut words = Words::new(0x0378_e0e0_d165_0001);
+    let mut x = [0.0; 65];
+    let mut y = [0.0; 65];
+    for len in 0..=65 {
+        for (a, b) in x.iter_mut().zip(&mut y).take(len) {
+            *a = normal_in(&mut words, -550, 520);
+            *b = normal_in(&mut words, -550, 520);
+        }
+        let (x, y) = (&x[..len], &y[..len]);
+        let pair = distance_energy(x, y).expect("equal lengths");
+        r.f64(pair.squared_distance);
+        r.f64(pair.reference_energy);
+        r.f64(complex_energy(x.iter().zip(y).map(|(&x, &y)| [x, y])));
+    }
+    let values = [
+        0,
+        1 << 63,
+        1,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0042,
+        0xfff8_0000_0000_1234,
+    ]
+    .map(f64::from_bits);
+    for a in values {
+        for b in values {
+            for c in values {
+                let x = [a, b, c];
+                let y = [c, a, b];
+                let pair = distance_energy(&x, &y).expect("equal lengths");
+                r.f64(pair.squared_distance);
+                r.f64(pair.reference_energy);
+                r.f64(complex_energy(x.into_iter().zip(y).map(|(x, y)| [x, y])));
+            }
+        }
+    }
 }
 
 // Literal encodings only, appended so every earlier section is unchanged.

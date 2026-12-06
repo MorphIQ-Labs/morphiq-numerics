@@ -18,8 +18,8 @@ both scalar and `simd,std` configurations, using an output directory in
 `runner.temp` named for the workflow run and attempt. Receipts and builds stay
 outside the restored Cargo cache, and artifact uploads select that attempt's
 receipts and logs. This checks numerical behavior,
-not native performance. A successful receipt has fourteen numerical rejections
-(seven faults in two configurations) and two equivalent-control passes, each
+not native performance. A successful receipt rejects every cataloged numerical
+fault in both configurations and passes the equivalent control in both, each
 preceded by a passing baseline. It does not claim a whole-crate mutation score.
 
 ## Fault catalog
@@ -38,6 +38,9 @@ contracts:
 | Subtract ln's rounding uncertainty | A midpoint-crossing interval is incorrectly accepted |
 | Skip the obstacle sweep's complementarity check | A two-sided contact set is reported solved |
 | Drop the obstacle underflow allowance | An admitted subnormal residual is refused |
+| Replace borrowed fast energy by ordered energy | The exact dyadic grouping witness has different bits |
+| Canonicalize borrowed energy's original NaN | Original sign/signaling payload bits are lost |
+| Return negative zero for empty borrowed energy | The required positive-zero encoding differs |
 
 Compilation failure, timeout, signal termination, zero or ignored tests, a
 different failing test and an unrelated panic do not count as kills. The named

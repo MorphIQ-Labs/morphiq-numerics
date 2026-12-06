@@ -2,6 +2,42 @@
   "schema": 1,
   "mutations": [
     {
+      "id": "borrowed-energy-ordered-substitution",
+      "category": "changed-reduction-graph",
+      "source": "crates/morphiq-numerics/src/fast/reduce.rs",
+      "patch": "patches/borrowed-energy-ordered-substitution.patch",
+      "derivation": "docs/fast-reductions.md",
+      "reason": "Replace the certified fixed graph by its ordered fallback; the exact 2^54+3 witness must retain fixed-graph rounding to 2^54+4.",
+      "package": "morphiq-numerics",
+      "target": "lib",
+      "test": "fast::reduce::tests::borrowed_pairs_keep_exact_targets_and_every_original_nan_position",
+      "failure_contains": "assertion `left == right` failed"
+    },
+    {
+      "id": "borrowed-energy-lost-nan-payload",
+      "category": "lost-nan-payload",
+      "source": "crates/morphiq-numerics/src/fast/reduce.rs",
+      "patch": "patches/borrowed-energy-lost-nan-payload.patch",
+      "derivation": "docs/fast-reductions.md",
+      "reason": "Canonicalize the restored original NaN; original sign/signaling payload witnesses must reject it.",
+      "package": "morphiq-numerics",
+      "target": "lib",
+      "test": "fast::reduce::tests::borrowed_pairs_keep_exact_targets_and_every_original_nan_position",
+      "failure_contains": "assertion `left == right` failed"
+    },
+    {
+      "id": "borrowed-energy-negative-empty",
+      "category": "wrong-empty-sign",
+      "source": "crates/morphiq-numerics/src/fast/reduce.rs",
+      "patch": "patches/borrowed-energy-negative-empty.patch",
+      "derivation": "docs/fast-reductions.md",
+      "reason": "Return negative zero for an empty pair vector; the positive-zero bit witness must reject it.",
+      "package": "morphiq-numerics",
+      "target": "lib",
+      "test": "fast::reduce::tests::borrowed_pairs_keep_exact_targets_and_every_original_nan_position",
+      "failure_contains": "assertion `left == right` failed"
+    },
+    {
       "id": "dropped-sum-residual",
       "category": "dropped-error-term",
       "source": "crates/morphiq-numerics/src/eft.rs",

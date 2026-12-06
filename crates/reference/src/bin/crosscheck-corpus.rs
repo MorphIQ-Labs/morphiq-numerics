@@ -152,6 +152,153 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
     emit("sum_squares", &[&x], reduce::sum_squares(&x));
     emit("sum_squares2", &[&x], reduce::sum_squares2(&x));
     emit("max_abs", &[&x], reduce::max_abs(&x));
+    emit(
+        "complex_energy",
+        &[&x, &y],
+        reduce::complex_energy(x.iter().zip(&y).map(|(&x, &y)| [x, y])),
+    );
+    let mut complex = [0.0];
+    morphiq_numerics::fast::reduce::complex_energy_rows_into(
+        reduce::RowBatch::row_major(&x, 1, x.len()).unwrap(),
+        reduce::RowBatch::row_major(&y, 1, y.len()).unwrap(),
+        &mut complex,
+    )
+    .unwrap();
+    let pairs: Vec<_> = x.iter().zip(&y).map(|(&re, &im)| [re, im]).collect();
+    let scalar = morphiq_numerics::fast::reduce::complex_energy(&pairs);
+    assert_eq!(scalar.to_bits(), complex[0].to_bits());
+    emit("fast_complex_energy", &[&x, &y], scalar);
+    let energy = reduce::distance_energy(&x, &y).expect("equal lengths");
+    let inputs: String = x
+        .iter()
+        .chain(&y)
+        .map(|&v| format!(" {}", hex(v)))
+        .collect();
+    writeln!(
+        out,
+        "distance_energy{inputs} : {} {}",
+        hex(energy.squared_distance),
+        hex(energy.reference_energy),
+    )
+    .expect("write");
+    let fast = morphiq_numerics::fast::reduce::distance_energy(&x, &y).unwrap();
+    writeln!(
+        out,
+        "fast_distance_energy{inputs} : {} {}",
+        hex(fast.squared_distance),
+        hex(fast.reference_energy),
+    )
+    .expect("write");
+}
+
+struct BatchInput {
+    data: Vec<f64>,
+    rows: usize,
+    columns: usize,
+    row_stride: usize,
+    column_stride: usize,
+}
+
+impl BatchInput {
+    fn new(words: &mut Words, rows: usize, columns: usize, layout: usize, class: u64) -> Self {
+        let (row_stride, column_stride) = match layout % 4 {
+            0 => (columns + 2, 1),
+            1 => (1, rows + 2),
+            2 => (0, 2),
+            _ => (columns * 3 + 3, 3),
+        };
+        let extent = if rows == 0 || columns == 0 {
+            0
+        } else {
+            (rows - 1) * row_stride + (columns - 1) * column_stride + 1
+        };
+        let mut data = vec![f64::from_bits(0x7ff8_0000_dead_beef); extent + 3];
+        for row in 0..rows {
+            for column in 0..columns {
+                data[row * row_stride + column * column_stride] = element(words, class);
+            }
+        }
+        Self {
+            data,
+            rows,
+            columns,
+            row_stride,
+            column_stride,
+        }
+    }
+
+    fn view(&self) -> reduce::RowBatch<'_> {
+        reduce::RowBatch::strided(
+            &self.data,
+            self.rows,
+            self.columns,
+            self.row_stride,
+            self.column_stride,
+        )
+        .expect("constructed view")
+    }
+
+    fn write(&self, out: &mut impl Write) {
+        for dimension in [
+            self.rows,
+            self.columns,
+            self.row_stride,
+            self.column_stride,
+            self.data.len(),
+        ] {
+            write!(out, " {dimension:016x}").expect("write");
+        }
+        for &value in &self.data {
+            write!(out, " {}", hex(value)).expect("write");
+        }
+    }
+}
+
+fn batch_lines(out: &mut impl Write, words: &mut Words, case: usize) {
+    let rows = [0, 1, 2, 3, 4, 7, 8, 9, 32][case % 9];
+    let columns = [0, 1, 2, 7, 8, 9, 17][case / 9 % 7];
+    let class = u64::try_from(case % 6).unwrap();
+    let real = BatchInput::new(words, rows, columns, case % 4, class);
+    let imaginary = BatchInput::new(words, rows, columns, (case + 1) % 4, class);
+    let shared: Vec<_> = (0..columns).map(|_| element(words, class)).collect();
+    let mut values = vec![0.0; rows];
+    for operation in [
+        "sum_rows",
+        "dot_rows",
+        "squares_rows",
+        "maximum_rows",
+        "complex_rows",
+        "fast_complex_rows",
+    ] {
+        values.fill(f64::from_bits(0x7ff8_0000_fade_0001));
+        match operation {
+            "sum_rows" => reduce::sum_rows_into(real.view(), &mut values),
+            "dot_rows" => reduce::dot_rows_into(real.view(), &shared, &mut values),
+            "squares_rows" => reduce::sum_squares_rows_into(real.view(), &mut values),
+            "maximum_rows" => reduce::max_abs_rows_into(real.view(), &mut values),
+            "fast_complex_rows" => morphiq_numerics::fast::reduce::complex_energy_rows_into(
+                real.view(),
+                imaginary.view(),
+                &mut values,
+            ),
+            _ => reduce::complex_energy_rows_into(real.view(), imaginary.view(), &mut values),
+        }
+        .expect("constructed shapes");
+        write!(out, "{operation}").expect("write");
+        real.write(out);
+        if operation == "complex_rows" || operation == "fast_complex_rows" {
+            imaginary.write(out);
+        } else if operation == "dot_rows" {
+            for &value in &shared {
+                write!(out, " {}", hex(value)).expect("write");
+            }
+        }
+        write!(out, " : {rows:016x}").expect("write");
+        for &value in &values {
+            write!(out, " {}", hex(value)).expect("write");
+        }
+        writeln!(out).expect("write");
+    }
 }
 
 fn main() {
@@ -205,6 +352,11 @@ fn main() {
             case % 9
         };
         reduction_lines(&mut out, &mut words, n);
+    }
+    // A new stream does not perturb any existing scalar corpus input.
+    let mut batch_words = Words::new(0x0378_ba7c_0c0c_0001);
+    for case in 0..504 {
+        batch_lines(&mut out, &mut batch_words, case);
     }
     out.flush().expect("flush");
 }

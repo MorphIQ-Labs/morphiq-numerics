@@ -1,0 +1,277 @@
+(** Lane placement of the existing seeded 32-residue graph.
+    No floating-point associativity or add-zero identity is assumed. *)
+From Coq Require Import ZArith Lia List Bool.
+From Binary64 Require Import ReductionBatch.
+Require Import FastReduceBinary FastReduceFirstTerm FastReduceIndexed.
+Open Scope Z_scope.
+
+Definition vstate A := Z -> Z -> tree A.
+Definition vzero {A} : vstate A := fun _ _ => Tzero.
+Definition vfrom {A} w (s : tstate A) : vstate A :=
+  fun q lane => s (q*w+lane).
+Definition vupdate {A} w i a (s : vstate A) : vstate A :=
+  fun q lane =>
+    if (q =? (i mod 32)/w) && (lane =? (i mod 32) mod w) then
+      match s q lane with Tzero => Tleaf a | t => Tadd t (Tleaf a) end
+    else s q lane.
+Fixpoint vfeed {A} w i (xs : list A) (s : vstate A) : vstate A :=
+  match xs with
+  | nil => s
+  | a::rest => vfeed w (i+1) rest (vupdate w i a s)
+  end.
+
+Lemma coordinate_test w i q lane :
+  0<w -> 0<=lane<w ->
+  ((q =? (i mod 32)/w) && (lane =? (i mod 32) mod w)) =
+  ((q*w+lane) =? i mod 32).
+Proof.
+  intros W Lane. apply eq_true_iff_eq.
+  rewrite andb_true_iff, !Z.eqb_eq.
+  split.
+  - intros [Q L]. subst.
+    pose proof (Z.div_mod (i mod 32) w ltac:(lia)). nia.
+  - intros E. split.
+    + apply Z.div_unique with (r:=lane); lia.
+    + apply Z.mod_unique with (q:=q); lia.
+Qed.
+
+(** Every logical update reaches exactly the same residue, and retains its
+    previous expression. This holds for arbitrary input length and values. *)
+Theorem vector_scalar_feed {A} w (xs : list A) :
+  0<w ->
+  forall i (v : vstate A) (s : tstate A),
+  (forall q lane, 0<=lane<w -> v q lane=s (q*w+lane)) ->
+  forall q lane, 0<=lane<w ->
+  vfeed w i xs v q lane=seed_feed i xs s (q*w+lane).
+Proof.
+  intros W. induction xs as [|a rest IH]; intros i v s E q lane L.
+  - apply E; exact L.
+  - cbn [vfeed seed_feed]. apply IH; [|exact L].
+    intros q' lane' L'. unfold vupdate,seed_update.
+    rewrite coordinate_test by assumption.
+    rewrite E by assumption. reflexivity.
+Qed.
+
+Corollary initial_vector_feed {A} w (xs : list A) q lane :
+  0<w -> 0<=lane<w ->
+  vfeed w 0 xs vzero q lane=seed_feed 0 xs tinitial (q*w+lane).
+Proof.
+  intros W L. apply vector_scalar_feed; auto.
+Qed.
+
+(** Pairwise-add gathers adjacent lanes of the first vector, then of the
+    second. Scalar width one adds the two scalar vectors instead. *)
+Fixpoint vmerge {A} levels w (v : vstate A) q lane : tree A :=
+  match levels with
+  | O => v q lane
+  | S k =>
+    if w =? 1 then
+      Tadd (vmerge k w v (2*q) 0) (vmerge k w v (2*q+1) 0)
+    else
+      let input_q := 2*q + lane/(w/2) in
+      let input_lane := 2*(lane mod (w/2)) in
+      Tadd (vmerge k w v input_q input_lane)
+           (vmerge k w v input_q (input_lane+1))
+  end.
+Fixpoint horizontal {A} levels (v : Z -> tree A) lane : tree A :=
+  match levels with
+  | O => v lane
+  | S k => Tadd (horizontal k v lane)
+                (horizontal k v (lane+2^Z.of_nat k))
+  end.
+Definition lane_root {A} w (v : vstate A) : tree A :=
+  match w with
+  | 1 => horizontal 0 (vmerge 5 1 v 0) 0
+  | 2 => horizontal 1 (vmerge 4 2 v 0) 0
+  | 4 => horizontal 2 (vmerge 3 4 v 0) 0
+  | 8 => horizontal 3 (vmerge 2 8 v 0) 0
+  | _ => Tzero
+  end.
+
+Definition short_root {A} w (v : vstate A) : tree A :=
+  match w with
+  | 1 => horizontal 0 (vmerge 2 1 (vmerge 3 1 v) 0) 0
+  | 2 => horizontal 1 (vmerge 2 2 (vmerge 2 2 v) 0) 0
+  | 4 => horizontal 2 (vmerge 2 4 (vmerge 1 4 v) 0) 0
+  | 8 => horizontal 3 (vmerge 2 8 (vmerge 0 8 v) 0) 0
+  | _ => Tzero
+  end.
+Definition width_ok w := w=1 \/ w=2 \/ w=4 \/ w=8.
+
+(** Exact expression-tree equality for arbitrary leaf expressions; hence no
+    NaN/zero/rounding assumption is hidden in a change of lane placement. *)
+Theorem adjacent_tree_all_widths {A} w (s : tstate A) :
+  width_ok w -> lane_root w (vfrom w s)=tmerge 5 s 0.
+Proof.
+  intros W. destruct W as [W|[W|[W|W]]]; subst w; reflexivity.
+Qed.
+Theorem short_schedule_all_widths {A} w (v : vstate A) :
+  width_ok w -> short_root w v=lane_root w v.
+Proof.
+  intros W. destruct W as [W|[W|[W|W]]]; subst w; reflexivity.
+Qed.
+Theorem all_lengths_all_widths {A} w (xs : list A) :
+  width_ok w ->
+  lane_root w (vfeed w 0 xs vzero)=tmerge 5 (seed_feed 0 xs tinitial) 0.
+Proof.
+  intros W. destruct W as [W|[W|[W|W]]]; subst w;
+    cbv - [vfeed seed_feed vzero tinitial];
+    repeat rewrite initial_vector_feed by lia;
+    reflexivity.
+Qed.
+
+(** Short rows cannot contain a second update to any residue. Missing leaves
+    stay Tzero; short_schedule_all_widths retains every addition above them. *)
+Theorem single_block_no_repeated_residue n i j :
+  0<=n<=32 -> 0<=i<n -> 0<=j<n ->
+  i mod 32=j mod 32 -> i=j.
+Proof.
+  intros N I J E. rewrite !Z.mod_small in E by lia. exact E.
+Qed.
+
+(** Complete-row ownership is stronger than minimal component ownership. *)
+Theorem native_pair_reads_within_real_owner start n len c :
+  0<=start -> 0<n -> start+2*n<=len -> 0<=c<n ->
+  0<=start+2*c<len /\ 0<=start+2*c+1<len.
+Proof. lia. Qed.
+Theorem minimal_real_span_does_not_admit_pairs start n :
+  0<n -> ~ (start+2*n<=start+2*n-1).
+Proof. lia. Qed.
+Theorem matching_imaginary_origin real_origin imaginary_origin c :
+  imaginary_origin=real_origin+1 ->
+  imaginary_origin+2*c=real_origin+2*c+1.
+Proof. lia. Qed.
+Theorem checked_row_start v r limit :
+  checked_extent v ->
+  (length (storage v)<=limit)%nat ->
+  (r<row_count v)%nat -> (0<column_count v)%nat ->
+  (r*row_stride v<limit /\ r*row_stride v<length (storage v))%nat.
+Proof.
+  intros E Limit Row Col.
+  pose proof (checked_offset v r 0 E Row Col) as Bound.
+  unfold offset in Bound. lia.
+Qed.
+Theorem pair_term_lane_mapping start half lane :
+  0<half -> 0<=lane<2*half ->
+  (if lane <? half then start+2*lane
+   else start+2*half+2*(lane-half))=start+2*lane.
+Proof. intros. destruct (lane <? half); lia. Qed.
+Theorem full_vector_read_bounds w q lane :
+  0<w -> 0<=q -> (q+1)*w<=32 -> 0<=lane<w ->
+  0<=q*w+lane<32.
+Proof. nia. Qed.
+Theorem partial_lane_present count w lane :
+  0<=count<=w -> 0<=lane<w ->
+  (lane <? count)=true <-> 0<=lane<count.
+Proof. intros. rewrite Z.ltb_lt. lia. Qed.
+Theorem coordinate_roundtrip w q lane :
+  0<w -> 0<=lane<w ->
+  (q*w+lane)/w=q /\ (q*w+lane) mod w=lane.
+Proof.
+  intros. split; symmetry.
+  - apply Z.div_unique with (r:=lane); lia.
+  - apply Z.mod_unique with (q:=q); lia.
+Qed.
+
+(** Whole-batch capabilities: zero dimensions are handled before these guards.
+    Strides are nonnegative; no disjointness of rows is assumed. The extent is
+    checked against the original real borrow, not pointer adjacency. *)
+Theorem whole_pair_extent rows n step len r c :
+  0<rows -> 0<n -> 0<=step ->
+  (rows-1)*step+2*n<=len -> 0<=r<rows -> 0<=c<n ->
+  0<=r*step /\ r*step+2*n<=len /\
+  0<=r*step+2*c<len /\ 0<=r*step+2*c+1<len.
+Proof. nia. Qed.
+
+Theorem whole_pair_origin re_origin im_origin re_step im_step r c :
+  im_origin=re_origin+1 -> im_step=re_step ->
+  im_origin+r*im_step+2*c=re_origin+r*re_step+2*c+1.
+Proof. intros. subst. ring. Qed.
+
+(** Single-row execution uses the existing checked row-local capability.
+    No premise equating row strides is needed for row zero. *)
+Theorem single_pair_steps_irrelevant re_step im_step re_origin im_origin c :
+  im_origin=re_origin+1 ->
+  re_origin+0*re_step+2*c=re_origin+2*c /\
+  im_origin+0*im_step+2*c=re_origin+2*c+1.
+Proof. intros. subst. split; ring. Qed.
+Theorem single_pair_complete_extent n len c :
+  0<n -> 2*n<=len -> 0<=c<n ->
+  0<=2*c<len /\ 0<=2*c+1<len.
+Proof. lia. Qed.
+Theorem single_pair_length n :
+  0<=n -> (2*n)/2=n.
+Proof. intros. replace (2*n) with (n*2) by ring.
+  apply Z.div_mul. lia. Qed.
+
+Theorem column_packet_access rows n len c start w lane :
+  0<rows -> 0<=n -> rows*n<=len -> 0<=c<n ->
+  0<w -> 0<=start -> start+w<=rows -> 0<=lane<w ->
+  0<=c*rows+start+lane<len /\
+  c*rows<=c*rows+start /\
+  c*rows+start+w<=(c+1)*rows.
+Proof. nia. Qed.
+
+(** Division partitions independent rows into full packets and a scalar tail.
+    Every full-packet row has exactly one (packet,lane) coordinate. *)
+Theorem row_packet_partition rows w :
+  0<=rows -> 0<w ->
+  0<=rows/w*w<=rows /\ 0<=rows-rows/w*w<w.
+Proof.
+  intros R W.
+  pose proof (Z.div_mod rows w ltac:(lia)).
+  pose proof (Z.mod_pos_bound rows w W).
+  pose proof (Z.div_pos rows w ltac:(lia) ltac:(lia)).
+  nia.
+Qed.
+Theorem row_packet_unique w q lane q' lane' :
+  0<w -> 0<=lane<w -> 0<=lane'<w ->
+  q*w+lane=q'*w+lane' -> q=q' /\ lane=lane'.
+Proof.
+  intros W L L' E.
+  pose proof (coordinate_roundtrip w q lane W L) as [Q R].
+  pose proof (coordinate_roundtrip w q' lane' W L') as [Q' R'].
+  rewrite E in Q,R. lia.
+Qed.
+
+(** Pointwise eight-column subtree schedule. A lane is a row, not a residue.
+    No horizontal operation occurs and all zero-leaf edges remain present. *)
+Definition row_subtree8 {A} (v : Z -> Z -> tree A) c lane :=
+  let ab := Tadd (v c lane) (v (c+1) lane) in
+  let cd := Tadd (v (c+2) lane) (v (c+3) lane) in
+  let ef := Tadd (v (c+4) lane) (v (c+5) lane) in
+  let gh := Tadd (v (c+6) lane) (v (c+7) lane) in
+  Tadd (Tadd ab cd) (Tadd ef gh).
+Definition row_packet_tree {A} (v : Z -> Z -> tree A) lane :=
+  Tadd (Tadd (row_subtree8 v 0 lane) (row_subtree8 v 8 lane))
+       (Tadd (row_subtree8 v 16 lane) (row_subtree8 v 24 lane)).
+
+Theorem row_lane_projection {A} (v : Z -> Z -> tree A) lane :
+  row_packet_tree v lane=tmerge 5 (fun c=>v c lane) 0.
+Proof. reflexivity. Qed.
+
+Theorem short_row_packet_exact {A} (rows : Z -> list A) w lane :
+  width_ok w -> 0<=lane<w -> (length (rows lane)<=32)%nat ->
+  row_packet_tree (fun c lane=>direct_initial (rows lane) c) lane =
+    tmerge 5 (seed_feed 0 (rows lane) tinitial) 0.
+Proof.
+  intros W L N. rewrite row_lane_projection.
+  apply merge_pointwise. intros c.
+  rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
+Qed.
+
+Print Assumptions vector_scalar_feed.
+Print Assumptions all_lengths_all_widths.
+Print Assumptions short_schedule_all_widths.
+Print Assumptions native_pair_reads_within_real_owner.
+Print Assumptions checked_row_start.
+Print Assumptions whole_pair_extent.
+Print Assumptions whole_pair_origin.
+Print Assumptions single_pair_steps_irrelevant.
+Print Assumptions single_pair_complete_extent.
+Print Assumptions single_pair_length.
+Print Assumptions column_packet_access.
+Print Assumptions row_packet_partition.
+Print Assumptions row_packet_unique.
+Print Assumptions row_lane_projection.
+Print Assumptions short_row_packet_exact.

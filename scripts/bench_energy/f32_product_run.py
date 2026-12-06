@@ -1,0 +1,259 @@
+"""Run one frozen ARM product stage; retain failures, never resume/retry it."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import statistics
+import struct
+import subprocess
+import sys
+import time
+
+from f32_banks import LAYOUTS
+from f32_matrix import MATRIX_SHA256, PRODUCTS, manifest_bytes, per_product
+from f32_oracle import FROZEN_SHA
+from f32_products import (
+    OPERATIONS, cell_key, initial_cost_gate, schedule, screen_mapping, stopping_policy,
+)
+from f32_run import PROCESSES, ROOT, ROUNDS, require_pinned_python, upper_ratio
+
+
+def validate_inventory(inventory):
+    """A copied authority label cannot authorize a reduced or altered matrix."""
+    if (inventory.get("authority_sha256") != MATRIX_SHA256
+            or hashlib.sha256(manifest_bytes()).hexdigest() != MATRIX_SHA256):
+        raise ValueError("inventory authority does not match the approved matrix")
+    expected = {
+        cell_key(dict(cell, product=product)): dict(cell, product=product)
+        for product in PRODUCTS for cell in per_product()
+    }
+    actual = {}
+    bank_shapes = {}
+    for cell in inventory["cells"]:
+        if any(type(cell[name]) is not int for name in ("rows", "length")):
+            raise ValueError("cell dimensions must be integers")
+        key = cell_key(cell)
+        if key in actual or key not in expected:
+            raise ValueError("duplicate or unexpected matrix cell")
+        if any(cell.get(name) != value for name, value in expected[key].items()):
+            raise ValueError("cell metadata differs from the approved matrix")
+        if cell.get("operation") != OPERATIONS[cell["entry"]]:
+            raise ValueError("cell invokes a different public entry product")
+        if (not isinstance(cell.get("banks"), str) or not cell["banks"]
+                or not re.fullmatch(r"[0-9a-f]{64}", cell.get("banks_sha256", ""))):
+            raise ValueError("cell lacks a frozen bank identity")
+        shape = tuple(cell[name] for name in ("layout", "rows", "length", "population"))
+        if bank_shapes.setdefault(shape, cell["banks_sha256"]) != cell["banks_sha256"]:
+            raise ValueError("one logical bank shape has inconsistent product inputs")
+        actual[key] = cell
+    if actual.keys() != expected.keys():
+        raise ValueError("inventory omits approved matrix cells")
+    if inventory.get("stopping_policy") != stopping_policy():
+        raise ValueError("inventory stopping policy differs from the approved prospective policy")
+
+    initial = inventory["initial_screens"]
+    mapping = screen_mapping()
+    if len(initial) != len(mapping):
+        raise ValueError("initial screen does not cover the approved old-to-new map")
+    for cell, mapped in zip(initial, mapping):
+        expected_cell = actual[cell_key(mapped)]
+        if (cell != dict(expected_cell, original_screen_index=mapped["index"],
+                         old_operation=mapped["old_operation"],
+                         old_measurements_transferred=False)):
+            raise ValueError("initial screen order, product or input identity changed")
+
+
+def validate_banks(cell):
+    directory = Path(cell["banks"]).resolve(strict=True)
+    directory.relative_to((ROOT/"target").resolve())
+    binary = directory/"banks.bin"
+    with binary.open("rb") as stream:
+        header = stream.read(32)
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    manifest = json.loads((directory/"banks.json").read_text())
+    if digest != cell["banks_sha256"] or manifest["sha256"] != digest:
+        raise ValueError("selected bank bytes differ from the frozen inventory")
+    if (len(header) != 32 or header[:8] != b"F32BANK1"
+            or struct.unpack("<QQQ", header[8:]) != (
+                cell["rows"], cell["length"], LAYOUTS[cell["layout"]])
+            or binary.stat().st_size != 32 + 128*cell["rows"]*cell["length"]):
+        raise ValueError("selected bank transport dimensions or extent differ from the cell")
+    shape = dict(rows=cell["rows"], n=cell["length"], layout=cell["layout"],
+                 population=cell["population"], corpus_sha256=FROZEN_SHA)
+    if any(manifest.get(name) != value for name, value in shape.items()):
+        raise ValueError("selected bank shape/population differs from the matrix cell")
+    if "input_derivation" in cell:
+        derivation = manifest.get("input_derivation", {})
+        for name in ("method", "source_length", "target_length", "source_corpus_sha256"):
+            if derivation.get(name) != cell["input_derivation"][name]:
+                raise ValueError("supplemental bank provenance differs from the matrix")
+
+
+def validate_summary(summary, cell, stage):
+    """Recompute the existing decision; do not accept a stored qualified flag."""
+    if cell["product"] not in PRODUCTS[:2]:
+        raise ValueError("ARM runner cannot attest an x86 product")
+    # Observe-only starts one worker but never enters its configured timed rounds.
+    processes, rounds = {"preflight": (1, ROUNDS), "screen": (1, 5),
+                         "confidence": (PROCESSES, ROUNDS)}[stage]
+    expected = dict(operation=cell["operation"], mode=cell["mode"], against="native",
+                    features="default" if cell["product"] == PRODUCTS[0] else "simd,std",
+                    processes=processes, rounds=rounds,
+                    screen=stage == "screen", observe_only=stage == "preflight")
+    if any(summary.get(name) != value for name, value in expected.items()):
+        raise ValueError("cell summary belongs to a different product or protocol")
+    if (any(type(summary[name]) is not int for name in ("processes", "rounds"))
+            or any(type(summary[name]) is not bool for name in ("screen", "observe_only"))):
+        raise ValueError("summary protocol fields have invalid types")
+    if type(summary["comparable_domain"]) is not bool:
+        raise ValueError("comparable-domain decision must be a boolean")
+    pairs = summary["process_pairs"]
+    expected_pairs = 0 if stage == "preflight" else processes
+    if not isinstance(pairs, list) or len(pairs) != expected_pairs:
+        raise ValueError("cell summary has incomplete process coverage")
+    if any(not isinstance(pair, list) or len(pair) != 2
+           or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in pair)
+           for pair in pairs):
+        raise ValueError("cell process costs must be finite positive pairs")
+    ratio = statistics.median(a/b for a, b in pairs) if pairs else None
+    upper = upper_ratio(pairs) if stage == "confidence" else None
+    qualified = upper is not None and upper <= 1.0 and summary["comparable_domain"]
+    continuation = stage == "screen" and ratio <= 1.0
+    if (summary["median_ratio"] != ratio or summary["upper_95"] != upper
+            or summary["qualified"] is not qualified
+            or summary["screen_supports_continuation"] is not continuation):
+        raise ValueError("cell summary decision disagrees with its process pairs")
+    return qualified if stage == "confidence" else continuation
+
+
+def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256):
+    expected_stage = "preflight" if stage == "screen" else "screen"
+    if (prior.get("stage") != expected_stage or prior.get("status") != "completed"
+            or prior.get("qualified") is not False
+            or prior.get("stopping_policy") != stopping_policy()
+            or prior.get("worker_sha256") != identities
+            or prior.get("inventory_sha256") != inventory_sha256):
+        raise ValueError("preceding stage is incomplete or belongs to other inputs/workers")
+    expected = planned_cells(inventory, expected_stage)
+    results = prior["results"]
+    if not expected or len(results) != len(expected):
+        raise ValueError("preceding stage has incomplete cell coverage")
+    for result, (cell, cost_gate) in zip(results, expected):
+        if (result["cell"] != cell or type(result["exit_code"]) is not int
+                or result["exit_code"] != 0):
+            raise ValueError("preceding stage contains changed, failed or reordered cells")
+        passes = validate_summary(result["summary"], cell, expected_stage)
+        if cell["classification"] == "required" and not result["summary"]["comparable_domain"]:
+            raise ValueError("preceding stage contains an unmatched required cell")
+        if expected_stage == "screen" and cost_gate and not passes:
+            raise ValueError("preceding screen contains a failed cost gate")
+
+
+def planned_cells(inventory, stage, product=None):
+    cells, initial = inventory["cells"], inventory["initial_screens"]
+    if stage == "screen":
+        return ([(c, initial_cost_gate(c)) for c in initial]
+                + [(c, True) for c in schedule(cells, initial, "additional")]
+                + [(c, False) for c in schedule(cells, initial, "diagnostics")])
+    if stage == "confidence":
+        return [(c, True) for c in schedule(cells, initial, "confidence", product)]
+    # Both modes read identical inputs/outputs: one untimed observation per key.
+    unique = {}
+    for cell in cells:
+        if cell["product"] in PRODUCTS[:2] and cell["classification"] != "not-applicable-outputless-chain":
+            unique.setdefault(cell_key(cell)[:-1], cell)
+    return [(c, False) for c in unique.values()]
+
+
+def main():
+    require_pinned_python()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inventory", type=Path, required=True)
+    parser.add_argument("--build-default", type=Path, required=True)
+    parser.add_argument("--build-simd", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--host-notes", type=Path, required=True)
+    parser.add_argument("--stage", choices=("preflight", "screen", "confidence"), required=True)
+    parser.add_argument("--product", choices=PRODUCTS[:2])
+    parser.add_argument("--prerequisite", type=Path)
+    args = parser.parse_args()
+    if args.stage == "confidence" and args.product is None:
+        parser.error("confidence requires one declared ARM product")
+    if args.stage != "confidence" and args.product is not None:
+        parser.error("preflight/screen cover both ARM products")
+    out = args.out.resolve()
+    if not out.is_relative_to(ROOT/"target"):
+        parser.error("new attempts must stay under target/")
+    out.mkdir(parents=True, exist_ok=False)
+    sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    inventory = json.loads(args.inventory.read_text())
+    validate_inventory(inventory)
+    builds = dict(zip(PRODUCTS[:2], (args.build_default.resolve(), args.build_simd.resolve())))
+    identities = {p: sha(b/"worker") for p, b in builds.items()}
+    if args.stage != "preflight":
+        if args.prerequisite is None:
+            parser.error("supply the completed preceding-stage receipt")
+        prior = json.loads(args.prerequisite.read_text())
+        validate_prerequisite(prior, inventory, args.stage, identities, sha(args.inventory))
+    planned = planned_cells(inventory, args.stage, args.product)
+    if not planned:
+        raise ValueError("cannot complete or qualify an empty stage")
+    cap = 14400 if args.stage == "confidence" else 7200
+    receipt = dict(stage=args.stage, product=args.product, status="running", qualified=False,
+        stopping_policy=stopping_policy(),
+        inventory_sha256=sha(args.inventory), worker_sha256=identities,
+        runner_sha256=sha(Path(__file__)), cap_seconds=cap, results=[],
+        not_applicable=[c for c in inventory["cells"] if c["product"] in PRODUCTS[:2]
+                        and c["classification"] == "not-applicable-outputless-chain"])
+    started = time.monotonic()
+    try:
+        for index, (cell, cost_gate) in enumerate(planned):
+            if time.monotonic()-started >= cap:
+                receipt.update(status="stopped-at-cap", unmeasured=len(planned)-index)
+                break
+            validate_banks(cell)
+            attempt = out/f"{index:04}"
+            command = [sys.executable, str(ROOT/"scripts/bench_energy/f32_run.py"),
+                "--build", str(builds[cell["product"]]), "--banks", cell["banks"],
+                "--operation", cell["operation"], "--mode", cell["mode"],
+                "--out", str(attempt), "--host-notes", str(args.host_notes)]
+            if args.stage == "preflight":
+                command.append("--observe-only")
+            elif args.stage == "screen":
+                command.append("--screen")
+            with (out/f"{index:04}-driver.log").open("x") as log:
+                code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode
+            result = dict(cell=cell, command=command, exit_code=code)
+            receipt["results"].append(result)
+            if code:
+                receipt.update(status="stopped-protocol-or-preflight", unmeasured=len(planned)-index-1)
+                break
+            summary = json.loads((attempt/"summary.json").read_text())
+            result["summary"] = summary
+            passes = validate_summary(summary, cell, args.stage)
+            if cell["classification"] == "required" and not summary["comparable_domain"]:
+                receipt.update(status="blocked-required-domain", unmeasured=len(planned)-index-1)
+                break
+            if args.stage != "preflight" and cost_gate and not passes:
+                receipt.update(status="rejected-cost", unmeasured=len(planned)-index-1)
+                break
+            print(index, cell["product"], cell["entry"], cell["layout"],
+                  cell["rows"], cell["length"], cell["mode"], summary["median_ratio"], flush=True)
+        else:
+            receipt["status"] = "completed"
+            receipt["qualified"] = args.stage == "confidence"
+    except BaseException as error:
+        receipt.update(status="interrupted", error=str(error))
+        raise
+    finally:
+        receipt["elapsed_seconds"] = time.monotonic()-started
+        (out/"receipt.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    if receipt["status"] != "completed":
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,213 @@
+# Fixed-grouped fast squared energies
+
+`fast::reduce::distance_energy(x, y)`,
+`fast::reduce::complex_energy(pairs)` and
+`fast::reduce::complex_energy_rows_into(real, imaginary, out)` opt into a
+fixed-grouped reduction with a **piecewise, per-output** numerical contract.
+They do not change the existing ordered APIs or their identities.
+
+## Arithmetic and representation
+
+With `RN` denoting binary64 round-to-nearest, ties-to-even, form:
+
+```text
+D term: RN(RN(x[i] - y[i])²)
+E term: RN(y[i]²)
+C term: RN(RN(re[i]²) + RN(im[i]²))
+```
+
+Initialize 32 positive-zero partials. Logical term `i` is added to partial
+`i mod 32`, in logical input order. Merge adjacent partials in levels with
+strides 1, 2, 4, 8 and 16. Tail terms enter their residues before merging.
+Products and additions round separately; there is no FMA, compensation,
+rescaling, serial post-merge tail or feature-dependent grouping.
+
+The implementation seeds each populated partial directly from its first term,
+then adds subsequent terms. Unpopulated residues remain positive zero.
+`formal/fast/FastReduceFirstTerm.v` proves identical public-result bits to the
+zero-initialized graph, including empty inputs and nonfinite owner selection;
+intermediate NaN payload propagation is not substituted for original-input
+payload restoration.
+
+The distance/reference API borrows equal-length slices. Scalar complex energy
+borrows `&[[f64; 2]]`, with each element ordered `[real, imaginary]`. The standard
+pair slice makes incomplete pairs unrepresentable and borrows original storage
+without packing. It shares the selected pair kernels, certificates and ordered
+fallback with the row entry, returning identical bits on equivalent inputs.
+`FastReduceViews.borrowed_pair_row_entry_equivalent` proves the common input
+sequence; the existing seeded-graph and owner theorems apply to both entries.
+
+Complex rows reuse `reduce::RowBatch`;
+the two views must have equal logical shapes, but can have independent storage
+and strides. Existing safe flattened native-pair views, split storage,
+column-major rows, zero strides and overlapping read-only rows are supported.
+No input packing or input-sized intermediate is introduced. Shape checks
+precede evaluation/output writes, and an invalid shape leaves all output
+storage unchanged.
+
+The graph is independent of ISA width, features, alignment and representation.
+A row's result does not depend on other rows. The kernels take O(n) work per
+reduction and O(1) stack storage (32 partials per output), with no allocation.
+
+Complex rows preserve a minimal borrowed storage span after the existing
+checked-view validation. Component strides 1 and 2 use complete logical
+32-term blocks; independent stride pairings are supported. Each block borrows
+only through its last indexed component, including the terminal block. An
+empty tail forms no one-past physical offset; a nonempty tail starts at its
+first logical component. Remaining terms enter their residues before merging. Other
+strides use bounded iteration; a zero stride repeats its single component.
+`formal/fast/FastReduceAccess.v` proves the span/index and chunk/tail mapping
+to the same entry/tree, not a different numerical grouping.
+
+## Certificate and selection
+
+For nonempty length `n`, define
+
+```text
+K(n) = 1 + ceil(log2 n)    for n < 32
+       ceil(n/32) + 5     otherwise.
+```
+
+Zero initial additions and merges with empty partials are exact. Their pruning
+in the proof, not a different runtime grouping, explains the short-input depth.
+
+The common length premise is `(K(n)+2)u < 1`, for `u=2^-53`. It holds exactly
+through `n=2^58-256`. Under that premise, each **finite computed tree root**
+certifies all relevant intermediates and original operands finite. Product
+underflow is included in the bound; there is no magnitude-screening window.
+
+Each output selects its own certified tree result. An output failing its
+certificate uses the corresponding existing ordered owner. D and E share at
+most one ordered recomputation, but a failed D does not replace a certified E
+with ordered E, and conversely. E's selected bits depend only on y and valid
+shape/length, not on x or D's certificate. Every complex row selects independently.
+Outside the length premise, the ordered owner supplies the result.
+
+The fast-scoped `EnergyPair` is intentionally distinct from the ordered
+`reduce::EnergyPair`: certified reference energy does **not** promise
+`reduce::sum_squares(y)`'s bits.
+
+## Bounds, by selected domain
+
+Let `lambda=2^-1075`, `eta=2^-1074`, and `gamma_k=ku/(1-ku)`. Lambda is an
+exact-real analysis constant, not a representable binary64 literal. All targets
+below use original exact input encodings, before subtraction/product rounding.
+
+| Output | Exact target | Certified fast absolute error |
+| --- | --- | --- |
+| D | `Σ(x[i]-y[i])²` | `gamma_(K+2)*D + n*lambda*(1+gamma_(K-1))` |
+| E | `Σy[i]²` | `gamma_K*E + n*lambda*(1+gamma_(K-1))` |
+| C | `Σ(re[i]²+im[i]²)` | `gamma_(K+1)*C + n*eta*(1+gamma_K)` |
+
+For an **ordered fallback**, the corresponding established ordered bound
+applies instead, under its own finite-output and length hypotheses:
+
+| Output | Length hypothesis | Ordered absolute error |
+| --- | --- | --- |
+| D | `(n+2)u < 1` | `gamma_(n+2)*D + n*lambda*(1+gamma_(n-1))` |
+| E | `n*u < 1` | `gamma_n*E + n*lambda*(1+gamma_(n-1))` |
+| C | `(n+1)u < 1` | `gamma_(n+1)*C + n*eta*(1+gamma_n)` |
+
+These quantitative bounds require the relevant finite originals/result.
+Outside those hypotheses, established ordered arithmetic and special-value
+semantics remain, but no general quantitative arithmetic budget is established
+here. Empty results are exact positive zero. Product underflow can dominate,
+so a uniform relative-error or faithful-rounding claim is not made.
+
+**A finite returned value does not imply certification.** A finite-input tree
+can overflow while ordered accumulation stays finite. That finite fallback
+can lie outside the fast budget. Conversely, a certified finite tree need not
+match the ordered overflow behavior. The tighter comparative guarantee is not
+a universal guarantee about every finite result of this API.
+
+For example, at n=4096 take `y[0]=next_down(2^512)`, other y values `2^484`,
+`x[0]=2^512`, and other x values `next_up(2^484)`. The E tree overflows, while
+ordered E remains finite. D is independently certified and retains its tree
+bits. Returning the whole ordered pair would incorrectly discard that D.
+
+## Special values and fallback work
+
+Empty/all-zero squared energies are positive zero. Relevant NaN/infinite inputs
+cannot satisfy a finite-root certificate. The existing owner restores the first
+original NaN by logical index, x before y for D and real before imaginary for C,
+preserving sign and signaling payload. E considers only y. Arithmetic-created
+NaNs with no relevant original NaN use the existing canonical NaN.
+
+Fallback can add a full ordered pass and the owner's payload scans. There is
+no implicit fallback-cost ceiling or claim that this work is free.
+
+## Derivation and reference boundary
+
+The analysis uses the repository's ordinary round-to-nearest error model and
+nonnegative summation graphs, based on the notation in Ogita, Rump and Oishi,
+“Accurate sum and dot product”, SIAM J. Sci. Comput. 26(6), 1955–1988, 2005,
+§2. It does not use a compensated or scaled-norm theorem.
+
+Each product contributes a relative rounding factor and at most lambda of
+absolute underflow error. The longest product-to-root path bounds relative
+amplification. There are n product leaves for E/D and 2n for C. Rounded
+subtraction contributes two relative factors when squared; those precede
+product formation and do not shift the product-underflow amplification.
+
+The selected reference arithmetic is the pinned, single-threaded OpenBLAS
+`66d8c04a4bf3ca06164204c765e59f0339307634` VORTEXM4/Haswell/SkylakeX direct
+self-dot and subtract-then-self-dot compositions. Pair and split representations
+use their corresponding direct reductions. Native ABI/addressability,
+rounding-environment and finite-intermediate hypotheses stay explicit.
+The certified fast budgets are no weaker on the common admitted domains;
+this is not a pointwise superiority claim or a claim about ordered fallbacks.
+
+OpenBLAS BSD-3-Clause source was consulted to model those reference arithmetic
+graphs. No OpenBLAS runtime implementation is copied into these kernels.
+The library implementation uses first-party arithmetic and checked views.
+Complex rows select their checked representation and dispatch once per call
+through the mandatory architecture crate, independently of the ordered APIs'
+`simd` selector. The private whole-batch pair capability requires equal shapes,
+component column strides two, equal row strides, matching imaginary origin,
+and the real owner's checked extent `(rows-1)*row_stride + 2*n`. Thus every
+row's full pair span is borrowed from that original owner, including overlapping,
+broadcast and padded rows. The matched executor carries that single span, not
+two arbitrary views. Its ordered fallback reads the same original pair row.
+Exactly one logical row instead uses the existing row-local pair capability
+at row zero and passes just that full original pair span to the selected
+short/long executor. Row strides need not agree in this case: both row offsets
+are zero. No whole-batch plan or row-loop handoff is constructed for one result.
+This execution boundary applies to every admitted length, not a column cutoff;
+the same scalar graph, finite certificate and original-pair fallback apply.
+Minimal component spans and independent strides remain valid and use their
+borrowed routes, including the existing row-local pair capability where valid.
+Unit-stride components retain separate lane squares and addition.
+
+For canonical column-major components (row stride one, column stride equal
+to row count), each original matrix extent is checked independently. In the
+one-block domain `n <= 32`, full packets place independent rows in SIMD lanes.
+Sequential borrowed column spans supply the terms; four eight-column subtrees
+and their balanced combination use pointwise additions, never horizontal row
+mixing. Missing columns remain positive-zero leaves with all tree edges.
+Each row independently applies its finite-root certificate and ordered fallback.
+The final incomplete row packet and longer column-major rows retain the direct
+row-local route. No packing, transpose or input-sized scratch is used.
+`FastReduceSimd.v` proves all-row pair extents/origin correspondence, column
+packet access and unique partition, and exact row projection of this schedule.
+
+Within a single 32-term block, four eight-term subtrees are scheduled early
+without changing any rounded edge. Missing leaves are positive zero and every
+tree edge remains. Longer rows seed `32/L` vectors at lane width `L`, update
+residues in order, preserve absent tail lanes by selection, and only then
+merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
+These operations specify the balanced adjacent tree, not an arbitrary sum.
+The short subtree's full/partial term selection is a named always-inlined
+generic function, not a captured arithmetic callback: it must remain inside
+the selected backend's target-feature envelope. The complete release-library
+test binary is checked by `scripts/check_lane_codegen.sh`, including outlined
+helpers rather than only the selected top-level vector wrappers.
+Distance/reference energy keeps its original seeded scalar implementation.
+Generic component strides use direct checked logical-column lookup, including
+zero strides. The first 32 present terms seed their residues, absent seeds stay
+positive zero, and later columns update `column % 32` in order. No cycling
+producer or zip truncation is part of that access rule. The indexed-prefix
+correspondence is proved in `formal/fast/FastReduceIndexed.v`; original view
+extent checks justify every lookup without a padding assumption.
+Reference-source/codegen/model evidence does not establish native x86 execution,
+and neither proof nor sampled accuracy establishes speed. Performance evidence
+and qualification scope are recorded in the owning issue, not inferred here.
