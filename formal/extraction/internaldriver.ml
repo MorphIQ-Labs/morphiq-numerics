@@ -172,6 +172,19 @@ let compute op args =
            String.concat " "
              (List.map show_bits (x_lanes_log10 (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
        | [] -> failwith "lanes_log10 takes a flag and its words")
+  | "lanes_asinh" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_asinh (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_asinh takes a flag and its words")
+  | "lanes_tridiag" ->
+      (match args with
+       | w :: n :: ws ->
+           (match x_lanes_tridiag (z_of_int (int_of_string w)) (z_of_int (int_of_string n)) (List.map (fun x -> z_of_u64 (hex x)) ws) with
+            | [] -> "err"
+            | out -> String.concat " " (List.map show_bits out))
+       | _ -> failwith "lanes_tridiag takes a width, an order and its words")
   | "lanes_exp2" ->
       (match args with
        | fma :: ws ->
