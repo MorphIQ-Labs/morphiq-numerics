@@ -306,13 +306,18 @@ Proof.
   rewrite Z.bit0_odd, Z.bit0_odd. rewrite Z.add_0_r, Z.odd_add. cbn. destruct (Z.odd k); reflexivity.
 Qed.
 
+(** The reduction of a lane's argument, computed once per argument by the
+    extracted model (the Rust kernel reduces each lane once); the definition
+    is the identity, so the proofs see [trig_reduce64] itself. *)
+Definition memo_red (f : Z -> Z * q256) (b : Z) : Z * q256 := f b.
+
 Section Top.
 Variable act : f64 -> bool.
 Variable x : vec.
 Hypothesis Hact : forall y, act y = true -> finite y /\ bpow radix2 (-63) <= Rabs (B y).
 
 Definition tr_arg (j : nat) : f64 := if act (x j) then x j else half_bits.
-Definition tr_red (j : nat) := trig_reduce64 (bits_of_b64 (b64_abs (tr_arg j))).
+Definition tr_red (j : nat) := memo_red trig_reduce64 (bits_of_b64 (b64_abs (tr_arg j))).
 Definition tr_negj (j : nat) : bool := trig_negative (tr_arg j).
 Definition tr_hi : vec := fun j => fst (trig_q_split (snd (tr_red j))).
 Definition tr_lo : vec := fun j => snd (trig_q_split (snd (tr_red j))).
@@ -692,6 +697,26 @@ Definition tn_value : dwv := vchoose tn_neg (vneg_dw tn_q) tn_q.
 Definition tn_out (scalar : f64 -> f64) (j : nat) : f64 :=
   if (tr_dec tr_eps_tan tn_value j && tn_act j)%bool then fst tn_value j else scalar (x j).
 
+(** The same function with the shared vectors named once, which the extracted
+    model evaluates once per lane instead of at each use. *)
+Definition tn_out_x (scalar : f64 -> f64) (j : nat) : f64 :=
+  let sc := tr_fast (tr_hi act x) (tr_lo act x) in
+  let n := vchoose (tr_odd act x) (snd sc) (fst sc) in
+  let d := vchoose (tr_odd act x) (fst sc) (snd sc) in
+  let inm : vmask := fun j => (tn_ok n d j && act (x j))%bool in
+  let q := tn_div inm n d in
+  let actm : vmask := fun j =>
+    (inm j && negb (checked_float_eq (fst n j) checked_zero
+                    && (negb (checked_float_eq (fst q j) checked_zero)
+                        || negb (checked_float_eq (snd q j) checked_zero))))%bool in
+  let v := vchoose (fun j => xorb (tr_odd act x j) (tr_negj act x j)) (vneg_dw q) q in
+  if (tr_dec tr_eps_tan v j && actm j)%bool then fst v j else scalar (x j).
+
+Opaque tr_fast tn_div tn_ok tr_dec vchoose vneg_dw.
+Lemma tn_out_x_eq : tn_out_x = tn_out.
+Proof. reflexivity. Qed.
+Transparent tr_fast tn_div tn_ok tr_dec vchoose vneg_dw.
+
 Lemma tn_acc j : act (x j) = true -> tr_dec tr_eps_tan tn_value j = true -> tn_act j = true ->
   fst tn_value j = trig_tan_finish (bits_of_b64 (b64_abs (x j))) (trig_negative (x j)).
 Proof.
@@ -700,7 +725,7 @@ Proof.
   destruct (trig_reduce_fast_domain (b64_abs (x j)) (trig_abs_finite _ F)
     ltac:(rewrite B_abs; exact X)) as [n [q [Eq [V [Q [_ [_ _]]]]]]].
   assert (Arg : tr_arg act x j = x j) by (unfold tr_arg; rewrite Act; reflexivity).
-  assert (Red : tr_red act x j = ((n mod 4)%Z, q)) by (unfold tr_red; rewrite Arg; exact Eq).
+  assert (Red : tr_red act x j = ((n mod 4)%Z, q)) by (unfold tr_red, memo_red; rewrite Arg; exact Eq).
   pose proof (tr_fast_lane (tr_hi act x) (tr_lo act x) j q V Q
     ltac:(unfold tr_hi, tr_lo; rewrite Red; cbn [snd]; destruct (trig_q_split q); reflexivity)) as Fast.
   destruct (trig_fast q) as [s c] eqn:TF.
