@@ -17,6 +17,9 @@ Require Import StageGappa ErfcxDecision ErfcxEntryTables ErfcxProduct ErfcxRefle
   NormalConstants NormalCentered NormalAccurateDensity NormalGaussianKernel NormalGaussianRange
   NormalDensityMantissa NormalDensityFast NormalDensityDecision NormalFastDecision
   NormalComparisons NormalFastDispatch NormalPublicModel NormalPublicDomain LaneNormalEntry.
+Require ExpReduction ExpStageTables ExpStageReduction ExpStageA ExpStageB LaneStaged.
+Import ExpStageTables ExpStageReduction ExpStageA ExpStageB LaneStaged.
+Require Import ErfcxReflectionReduction ErfcxReflectionExp ErfcxReflectionSquare ErfcxTableEntry LaneLn1p LaneExp LaneErfcxTable.
 Open Scope R_scope.
 
 Definition dw_at (d : dwv) (i : nat) : f64 * f64 := (fst d i, snd d i).
@@ -34,6 +37,34 @@ Qed.
 
 Lemma product64_mul64 ah al bh bl : product64 ah al bh bl = mul64 ah al bh bl.
 Proof. reflexivity. Qed.
+
+(** [rf_exp_lane] on the wider range [|s| < 762] the finite tail reaches (stage_of_wide_ok). *)
+Lemma rf_exp_lane_wide s se i : finite (s i) -> Rabs (B (s i)) < 762 -> finite (se i) -> Rabs (B (se i)) <= bpow radix2 (-44) ->
+  let '(yh, yl, k) := reflection_exp64 (s i) (se i) in
+  dw_at (rf_y s se) i = (yh, yl) /\ rf_k s i = k.
+Proof.
+  intros Fs Hs Fse Hse.
+  pose proof (stage_of_wide_ok (s i) Fs Hs) as SO.
+  unfold reflection_exp64, reflection_reduce64.
+  rewrite stage_of_eq in SO |- *. cbv iota beta zeta in SO |- *.
+  destruct SO as (ni & Bn & Fn & _ & Hni & Hj & _).
+  assert (Hred : reflection_reduced64 (sx_n (s i)) (sx_r1 (s i)) (se i) = (rf_rh s i, rf_rt s se i)).
+  { unfold reflection_reduced64, sx_n, sx_r1, sx_t.
+    cbv [rf_rh rf_rt rf_r1 rf_p2 rf_n rf_t vadd vsub vmul vsplat]. reflexivity. }
+  rewrite Hred. cbv iota beta.
+  assert (Ht : rf_t s i = sx_t (s i)) by reflexivity.
+  assert (Hnint : tab_nint (rf_t s) 0%Z i = sx_ni (s i)) by (rewrite tab_nint_zero, Ht; reflexivity).
+  assert (Hhi : rf_hi s i = st_t_hi (Z.to_nat (Z.land (sx_ni (s i)) 511)))
+    by (unfold rf_hi, tab_hi; rewrite Hnint; reflexivity).
+  assert (Hlo : rf_lo s i = st_t_lo (Z.to_nat (Z.land (sx_ni (s i)) 511)))
+    by (unfold rf_lo, tab_lo; rewrite Hnint; reflexivity).
+  pose proof (lane_b_pair (rf_hi s) (rf_lo s) (rf_rh s) (rf_rt s se) (Z.to_nat (Z.land (sx_ni (s i)) 511)) i Hhi Hlo) as PB.
+  rewrite PB. cbv iota beta.
+  split.
+  - unfold dw_at, rf_y. exact (vfast_two_sum_lane _ _ i).
+  - unfold rf_k. assert (Hn : rf_n s i = sx_n (s i)) by reflexivity. rewrite Hn, (f2z_ok _ ni Fn Bn), Hni.
+    rewrite Z.mul_comm, Z.div_add_l by lia. rewrite Z.div_small by lia. lia.
+Qed.
 
 Section Pdf.
 Variable fma : bool.
@@ -239,3 +270,51 @@ Proof.
   rewrite <- normal_density_abs.
   rewrite <- (B_abs x). apply normal_density_lower; [exact Fa | rewrite B_abs; exact (conj Pdf Le)].
 Qed.
+
+(** * The regular path, lane by lane
+
+    [Normal<0>::regular] on the active lanes: the screen, the candidate at
+    [|x|], the guard test, and the scalar function for every other lane. *)
+
+Section Regular.
+Variable fma : bool.
+Variable W : nat.
+Variable x : vec.
+
+Definition quarter : f64 := b64_of_bits 4598175219545276416.
+
+(** [special(op, v).is_none() && (TINY..=37.0).contains(&v.abs())]. *)
+Definition pr_active (i : nat) : bool :=
+  match normal_special64 NormalPdf (x i) with
+  | None => normal_le (erfcx_pow2 (-450)) (b64_abs (x i)) && normal_le (b64_abs (x i)) normal_thirty_seven
+  | Some _ => false
+  end.
+
+Definition pr_x : vec := fun i => if pr_active i then x i else quarter.
+Definition pr_a : vec := vabs pr_x.
+Definition pr_count : nat := List.length (List.filter pr_active (List.seq 0 W)).
+Definition pr_decided (i : nat) : bool :=
+  Z.eqb (bits_of_b64 (np_low fma pr_a i)) (bits_of_b64 (np_high fma pr_a i)).
+
+Definition pr_out (i : nat) : f64 :=
+  if Nat.leb pr_count 1 then normal_entry64 NormalPdf (x i)
+  else if pr_active i && pr_decided i then np_low fma pr_a i
+  else normal_entry64 NormalPdf (x i).
+
+Theorem pr_out_ok i : pr_out i = normal_entry64 NormalPdf (x i).
+Proof.
+  unfold pr_out. destruct (Nat.leb pr_count 1); [reflexivity|].
+  destruct (pr_active i) eqn:Act; [|reflexivity].
+  destruct (pr_decided i) eqn:Dec; [|reflexivity].
+  cbn [andb].
+  assert (Act2 : pr_active i = true) by exact Act.
+  unfold pr_active in Act. destruct (normal_special64 NormalPdf (x i)) as [v|] eqn:Sp; [discriminate|].
+  apply andb_true_iff in Act as [_ Le].
+  symmetry. apply (np_entry fma pr_a i (x i)).
+  - exact (normal_special_none_finite _ _ Sp).
+  - unfold pr_a, vabs, pr_x. rewrite Act2. reflexivity.
+  - exact Sp.
+  - exact Le.
+  - exact Dec.
+Qed.
+End Regular.
