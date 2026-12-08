@@ -526,6 +526,94 @@ fn asinh_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for the trigonometric kernels: the screens' edges, the multiples
+/// of `π/2` (where the quotient's divisor is smallest and the rounding test
+/// refuses most often), every exceptional encoding, magnitudes through both
+/// reduction regimes and arbitrary encodings, in a random order.
+fn trig_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let mut pool = Vec::new();
+    // `sin`'s and `tan`'s identity thresholds and `cos`'s small-argument limit.
+    for bits in [
+        0x3e57_1374_4912_3ef6_u64,
+        0x3e4d_12ed_0af1_a27e,
+        0x3e60_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+    ] {
+        for d in [-2_i64, -1, 0, 1, 2] {
+            let x = f64::from_bits(bits.wrapping_add_signed(d));
+            pool.push(x);
+            pool.push(-x);
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        1,
+        0x000f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    // The nearest doubles to the multiples of `π/2`, and their neighbours.
+    for k in 1..=400_u32 {
+        let x = f64::from(k) * core::f64::consts::FRAC_PI_2;
+        for d in [-1_i64, 0, 1] {
+            pool.push(f64::from_bits(x.to_bits().wrapping_add_signed(d)));
+        }
+    }
+    // Magnitudes through both reduction regimes.
+    for _ in 0..600_usize {
+        let e = i64::try_from(rng.next_u64() % 2098).unwrap() - 1074;
+        let m = rng.next_u64() & ((1 << 52) - 1);
+        let biased = u64::try_from((e + 1023).max(0)).unwrap();
+        let x = f64::from_bits(biased << 52 | m);
+        pool.push(if rng.next_u64() & 1 == 0 { x } else { -x });
+    }
+    // The fast path's bulk.
+    for _ in 0..900_usize {
+        let x = (unit(rng) * 2.0 - 1.0) * 8.0;
+        pool.push(x);
+    }
+    for _ in 0..300_usize {
+        pool.push(f64::from_bits(rng.next_u64()));
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
+/// Chunks of the paired kernel: one line per chunk, its arguments, then the
+/// sines and the cosines the cascade returns for them.
+fn sincos_lines(out: &mut String, pool: &[f64]) {
+    for width in [2_usize, 4, 8] {
+        for chunk in pool.chunks_exact(width) {
+            let mut sine = vec![0.0; width];
+            let mut cosine = vec![0.0; width];
+            crate::trig::lanes::sincos(chunk, &mut sine, &mut cosine);
+            out.push_str("lanes_sincos 1");
+            for x in chunk {
+                write!(out, " {:016x}", x.to_bits()).unwrap();
+            }
+            out.push_str(" :");
+            for y in sine.iter().chain(&cosine) {
+                write!(out, " {:016x}", y.to_bits()).unwrap();
+            }
+            out.push('\n');
+        }
+    }
+}
+
 /// Chunks of the tridiagonal lane kernel on every backend of this host: factors
 /// of random order, scale and (sometimes) overflowing size, and the columns
 /// of a right-hand side, with the words the kernel returns or `err`.
@@ -947,6 +1035,26 @@ pub(super) fn write(out: &mut String) {
     let (ys, xs) = atan2_pool(&mut rng);
     backends2::<crate::atan2::lanes::Atan2>(out, "lanes_atan2", &ys, &xs);
     backends::<crate::asin::lanes::Asin>(out, "lanes_asin", true, &asin_pool(&mut rng));
+    let trig = trig_pool(&mut rng);
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::SIN }>>(
+        out,
+        "lanes_sin",
+        true,
+        &trig,
+    );
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::COS }>>(
+        out,
+        "lanes_cos",
+        true,
+        &trig,
+    );
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::TAN }>>(
+        out,
+        "lanes_tan",
+        true,
+        &trig,
+    );
+    sincos_lines(out, &trig);
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
     backends::<crate::erfcx::lanes::Erfcx>(out, "lanes_erfcx", true, &erfcx_pool(&mut rng));
     backends::<crate::normal_distribution::lanes::Normal<0>>(

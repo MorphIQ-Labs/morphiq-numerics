@@ -1885,7 +1885,7 @@ Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
-Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop.
+Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig.
 Print Assumptions Binary64.LaneModel.flt_abs_bits.
 Print Assumptions Binary64.LaneModel.active_iff.
 Print Assumptions Binary64.LaneModel.scale_by_pow2.
@@ -1910,6 +1910,12 @@ Print Assumptions LaneAsinh.ah_log_lane.
 Print Assumptions LaneAsinh.asinh_lanes_ok.
 Print Assumptions LaneAsin.as_series_lane.
 Print Assumptions LaneAsin.asin_lanes_ok.
+Print Assumptions LaneTrig.tr_fast_lane.
+Print Assumptions LaneTrig.tn_div_lane.
+Print Assumptions LaneTrig.sin_lanes_ok.
+Print Assumptions LaneTrig.cos_lanes_ok.
+Print Assumptions LaneTrig.sincos_lanes_ok.
+Print Assumptions LaneTrig.tan_lanes_ok.
 Print Assumptions LaneAtan2.at_pipeline.
 Print Assumptions LaneAtan2.atan2_lanes_ok.
 Print Assumptions LaneErfcxTable.table_lane_ok.
