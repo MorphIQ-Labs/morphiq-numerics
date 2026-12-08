@@ -198,3 +198,55 @@ Proof.
 Qed.
 
 Local Transparent fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
+
+(** A lane's finite-tail test and value are [normal_finite_density64]. *)
+Theorem ft_lane fma (a : vec) i : finite (a i) -> 37 <= B (a i) <= 39 ->
+  normal_finite_density64 (a i) = if ft_accepted fma a i then Some (ft_value fma a i) else None.
+Proof.
+  intros F X.
+  assert (X' : bpow radix2 (-33) <= B (a i) <= 39).
+  { split; [|lra]. apply Rle_trans with 1; [|lra]. change 1 with (bpow radix2 0). apply bpow_le. lia. }
+  pose proof (ft_scaled_lane fma a i F X') as SL.
+  pose proof (normal_density_mantissa_extended_ieee (a i) F X') as Ext.
+  pose proof (normal_finite_density_exponent (a i) F X) as Ex.
+  unfold normal_finite_density64, normal_finite_scaled_fast64.
+  destruct (normal_density_mantissa64 (a i)) as [[h l] k].
+  destruct Ext as [Fh [Fl [Kr [Hb [Ratio [Norm Err]]]]]].
+  assert (Low1 : Rabs (B l) <= bpow radix2 (-51) * B h) by (apply normal_finite_low_ratio; lra || exact Ratio).
+  assert (Hb2 : bpow radix2 (-10) <= B h <= 4) by (bpow_num_all; split; lra).
+  pose proof (normal_finite_normalized_low _ _ Hb2 Low1 Norm) as Low2. 
+  assert (K : (-501 <= k + 600 <= 0)%Z) by lia.
+  pose proof (normal_finite_scaled_ieee h l (k + 600) (normal_density (B (a i)) / bpow radix2 k) Fh Fl Hb2 Low2 K) as Sc.
+  assert (Errh : Rabs (normal_density (B (a i)) / bpow radix2 k - (B h + B l)) <= 11 * bpow radix2 (-69) * B h).
+  { rewrite Rabs_minus_sym. apply Rle_trans with (bpow radix2 (-69)); [exact Err|].
+    pose proof (bpow_gt_0 radix2 (-69)). nra. }
+  specialize (Sc Errh).
+  unfold normal_finite_scaled64 in SL, Sc.
+  set (A := fmul h (erfcx_pow2 (k + 600))) in *. set (Bw := fmul l (erfcx_pow2 (k + 600))) in *.
+  destruct Sc as [FA [FB [Aval [Arange _]]]].
+  injection SL as HA HB.
+  unfold normal_finite_scaled64. cbv iota. fold A Bw. unfold normal_finite_grid64. rewrite ft_accepted_lane.
+  unfold ft_value, vselect. rewrite (ft_c_lane fma a i).
+  unfold ft_normal, ft_initial, vle, vsplat, vabs, vmul. rewrite HA, HB.
+  destruct normal_finite_split_ok as [Fs Sv].
+  assert (Pos : 0 < B A).
+  { rewrite Aval. pose proof (bpow_gt_0 radix2 (k + 600)). nra. }
+  assert (Pw : bpow radix2 (k + 600) <= 1) by (change 1 with (bpow radix2 0); apply bpow_le; lia).
+  destruct (normal_le normal_finite_split A) eqn:Br.
+  - apply (normal_le_true _ _ Fs FA) in Br. rewrite Sv in Br.
+    assert (E : fle normal_finite_split A = true).
+    { unfold fle, fcmp64. rewrite Bcompare_correct by assumption.
+      destruct (Rcompare_spec (B normal_finite_split) (B A)) as [G|G|G]; try reflexivity. rewrite Sv in G. lra. }
+    rewrite E.
+    rewrite (ft_normal_branch A Bw FA).
+    + reflexivity.
+    + split; [exact Br | rewrite Aval; apply Rle_trans with (4 * bpow radix2 (k + 600)); [|nra]; destruct Arange as [_ R]; rewrite Aval in R; exact R].
+  - apply (normal_le_false _ _ Fs FA) in Br. rewrite Sv in Br.
+    assert (E : fle normal_finite_split A = false).
+    { unfold fle, fcmp64. rewrite Bcompare_correct by assumption.
+      destruct (Rcompare_spec (B normal_finite_split) (B A)) as [G|G|G]; try reflexivity; rewrite Sv in G; lra. }
+    rewrite E.
+    rewrite (ft_under_branch A Bw FA).
+    + reflexivity.
+    + split; lra.
+Qed.
