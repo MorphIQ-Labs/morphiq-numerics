@@ -1932,3 +1932,6 @@ Print Assumptions LaneTridiagonal.lane_solve_none.
 Print Assumptions LaneNormalEntry.normal_entry_decided.
 Print Assumptions LaneNormalFinite.ft_lane.
 Print Assumptions LaneNormalPdfTop.pt_out_ok.
+Print Assumptions LaneNormalCenter.nc_center_lane.
+Print Assumptions LaneNormalCentral.cdf_central_entry.
+Print Assumptions LaneNormalCentral.center_central_decided.
