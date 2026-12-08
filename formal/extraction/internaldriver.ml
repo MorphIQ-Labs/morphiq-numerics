@@ -185,6 +185,30 @@ let compute op args =
             | [] -> "err"
             | out -> String.concat " " (List.map show_bits out))
        | _ -> failwith "lanes_tridiag takes a width, an order and its words")
+  | "lanes_sin" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_sin (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_sin takes a flag and its words")
+  | "lanes_cos" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_cos (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_cos takes a flag and its words")
+  | "lanes_tan" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_tan (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_tan takes a flag and its words")
+  | "lanes_sincos" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_sincos (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_sincos takes a flag and its words")
   | "lanes_erfcx" ->
       (match args with
        | fma :: ws ->
