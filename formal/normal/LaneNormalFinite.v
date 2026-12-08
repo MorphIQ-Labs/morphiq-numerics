@@ -106,3 +106,76 @@ Proof.
     pose proof (bpow_gt_0 radix2 (-1023)). nra. }
   rewrite (b64_abs_pos _ Pos). reflexivity.
 Qed.
+
+(** * The underflow branch *)
+
+Definition uw_c (h l : f64) : f64 :=
+  let c0 := b64_abs (fmul h ft_down) in
+  let r := fadd (fsub h (fmul c0 ft_up)) l in
+  if flt ft_half r then b64_of_bits ((bits_of_b64 c0 - (2 ^ 64 - 1)) mod two64)
+  else if (flt r (fneg ft_half) && flt normal_zero c0)%bool then b64_of_bits ((bits_of_b64 c0 - 1) mod two64)
+  else c0.
+
+Local Opaque fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
+
+Lemma ft_c_lane fma a i : ft_c fma a i = uw_c (ft_h fma a i) (ft_l fma a i).
+Proof.
+  unfold ft_c, ft_go_down, ft_plus, ft_minus, ft_residual, ft_initial, uw_c, vselect, vlt, vand_m, vsplat, vabs, vmul, vadd, vsub, vto_float, vto_bits, vsub_u, usplat.
+  reflexivity.
+Qed.
+
+Local Transparent fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
+
+Lemma opt_flt (x y c : f64) :
+  (match Bcompare 53 1024 x y with Some Lt => Some c | _ => None end) = if flt x y then Some c else None.
+Proof. unfold flt, fcmp64. destruct (Bcompare 53 1024 x y) as [[ | | ] | ]; reflexivity. Qed.
+
+Lemma ft_under_branch h l : finite h -> 0 <= B h < 3 * bpow radix2 (-423) ->
+  normal_underflow_fast64 h l =
+  if flt (fadd (b64_abs (fadd (fsub h (fmul (uw_c h l) ft_up)) l)) (fadd (fmul h ft_guard) ft_abs_guard)) ft_half
+  then Some (uw_c h l) else None.
+Proof.
+  intros F H.
+  assert (H' : 0 <= B h <= 3 * bpow radix2 (-423)) by lra.
+  destruct (normal_underflow_initial_ieee h F H') as [Fi [Sign [I Error]]].
+  destruct (normal_nonnegative_encoding (normal_underflow_initial64 h) Fi Sign
+    ltac:(split; [lra | apply Rle_lt_trans with (7 * bpow radix2 (-1024)); [exact (proj2 I) | bpow_num_all; interval with (i_prec 64)]])) as [N Venc].
+  unfold normal_underflow_fast64, normal_underflow_accept64, normal_underflow_candidate64.
+  unfold uw_c, ErfcxSubnormal.subnormal_residual64.
+  change (b64_abs (fmul h ft_down)) with (normal_underflow_initial64 h).
+  change ft_up with (erfcx_pow2 600). change ft_half with (erfcx_pow2 (-475)).
+  change ft_guard with (erfcx_pow2 (-65)). change ft_abs_guard with (erfcx_pow2 (-520)).
+  set (c0 := normal_underflow_initial64 h) in *.
+  set (r := fadd (fsub h (fmul c0 (erfcx_pow2 600))) l).
+  assert (Plus : ((bits_of_b64 c0 - (2 ^ 64 - 1)) mod two64)%Z = (bits_of_b64 c0 + 1)%Z).
+  { unfold two64. replace (bits_of_b64 c0 - (2 ^ 64 - 1))%Z with (bits_of_b64 c0 + 1 + (-1) * 2 ^ 64)%Z by ring.
+    rewrite Z.mod_add by (apply Z.pow_nonzero; lia). apply Z.mod_small. lia. }
+  assert (Swap : Bcompare 53 1024 (erfcx_pow2 (-475)) r = match Bcompare 53 1024 r (erfcx_pow2 (-475)) with Some c => Some (CompOpp c) | None => None end)
+    by apply Bcompare_swap.
+  assert (First : flt (erfcx_pow2 (-475)) r = match Bcompare 53 1024 r (erfcx_pow2 (-475)) with Some Gt => true | _ => false end).
+  { unfold flt, fcmp64. rewrite Swap. destruct (Bcompare 53 1024 r (erfcx_pow2 (-475))) as [[ | | ] | ]; reflexivity. }
+  rewrite First, Plus.
+  assert (Minus : normal_lt normal_zero c0 = true -> ((bits_of_b64 c0 - 1) mod two64)%Z = (bits_of_b64 c0 - 1)%Z).
+  { intros Lt. apply (normal_lt_true _ _ (eq_refl : finite normal_zero) Fi) in Lt.
+    change (B normal_zero) with 0 in Lt.
+    assert (Pos : 0 < IZR (bits_of_b64 c0)).
+    { rewrite Venc in Lt. pose proof (bpow_gt_0 radix2 (-1074)).
+      destruct (Rlt_or_le 0 (IZR (bits_of_b64 c0))) as [G|G]; [exact G | nra]. }
+    apply lt_0_IZR in Pos. unfold two64. apply Z.mod_small. lia. }
+  assert (Cand : (match Bcompare 53 1024 r (erfcx_pow2 (-475)) with
+      | Some Gt => b64_of_bits (bits_of_b64 c0 + 1)
+      | _ => match Bcompare 53 1024 r (fneg (erfcx_pow2 (-475))) with
+             | Some Lt => if normal_lt normal_zero c0 then b64_of_bits (bits_of_b64 c0 - 1) else c0
+             | _ => c0 end end) =
+    (if match Bcompare 53 1024 r (erfcx_pow2 (-475)) with Some Gt => true | _ => false end
+     then b64_of_bits (bits_of_b64 c0 + 1)
+     else if (flt r (fneg (erfcx_pow2 (-475))) && flt normal_zero c0)%bool
+          then b64_of_bits ((bits_of_b64 c0 - 1) mod two64) else c0)).
+  { destruct (Bcompare 53 1024 r (erfcx_pow2 (-475))) as [[ | | ] | ] eqn:C1; try reflexivity;
+    unfold flt, fcmp64; fold (normal_lt normal_zero c0);
+    destruct (Bcompare 53 1024 r (fneg (erfcx_pow2 (-475)))) as [[ | | ] | ] eqn:C2; cbv iota; try reflexivity;
+    destruct (normal_lt normal_zero c0) eqn:Z; cbv iota; try reflexivity;
+    rewrite (Minus eq_refl); reflexivity. }
+  rewrite Cand. unfold normal_underflow_guard64.
+  rewrite opt_flt. reflexivity.
+Qed.
