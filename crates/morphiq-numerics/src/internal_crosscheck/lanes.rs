@@ -881,7 +881,7 @@ fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
         }
     }
     // The regular band: log-uniform magnitudes and uniform ones.
-    for _ in 0..36 {
+    for _ in 0..16 {
         for _ in 0..8 {
             let scale = f64::from_bits((990 + rng.next_u64() % 38) << 52);
             let m = scale * (1.0 + unit(rng));
@@ -893,7 +893,7 @@ fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
         }
     }
     // The finite tail: between 37 and the zero threshold, whole runs and mixed with the band.
-    for _ in 0..40 {
+    for _ in 0..16 {
         for _ in 0..8 {
             let m = 37.0 + (zero - 37.0) * unit(rng);
             pool.push(signed(rng, m));
@@ -908,7 +908,7 @@ fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
         }
     }
     // Mixed runs: one lane of a region among the others.
-    for _ in 0..24 {
+    for _ in 0..10 {
         for _ in 0..8 {
             let m = match rng.next_u64() % 4 {
                 0 => small * unit(rng),

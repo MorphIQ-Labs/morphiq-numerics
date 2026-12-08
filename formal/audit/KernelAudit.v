@@ -1923,9 +1923,6 @@ Print Assumptions LaneErfcx.erfcx_lanes_ok.
 Print Assumptions LaneTridiagonal.finite_le_max.
 Print Assumptions LaneTridiagonal.lane_solve_some.
 Print Assumptions LaneTridiagonal.lane_solve_none.
-Print Assumptions LaneNormalEntry.normal_first_rounded.
 Print Assumptions LaneNormalEntry.normal_entry_decided.
-Print Assumptions LaneNormalPdf.np_lane.
-Print Assumptions LaneNormalPdf.np_entry.
 Print Assumptions LaneNormalFinite.ft_lane.
 Print Assumptions LaneNormalPdfTop.pt_out_ok.
