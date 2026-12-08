@@ -10,7 +10,7 @@ From Interval Require Import Tactic.
 From Binary64 Require Import Binary64Add Binary64Mul Binary64Grid IEEE64 IEEE64Add IEEE64Mul IEEE64Eft RoundingConstant RoundingTest Encodings
   LaneModel LaneInt LaneDw LaneTwoProd.
 Require Import StageGappa ErfcxDecision NormalComparisons NormalConstants NormalCentered NormalAccurateDensity
-  NormalCenterCentral NormalTailAnalytic NormalAccurateCentralCdf NormalCdfCentralFast NormalFastDecision NormalDensityDecision LaneNormalPdf LaneNormalCenter.
+  NormalCenterCentral NormalTailAnalytic NormalAccurateCentralCdf NormalCdfCentralFast NormalFastDecision NormalDensityDecision NormalCdfRn NormalFastDispatch NormalPublicModel LaneNormalEntry LaneNormalPdf LaneNormalCenter.
 Open Scope R_scope.
 
 (** The cdf's central candidate: the series plus one half. *)
@@ -160,4 +160,50 @@ Proof.
   - rewrite q53, Ev, PQ''. rewrite PQ' in Lbound. nra.
   - rewrite Ev. rewrite PQ3 in q107. nra.
   - rewrite Rabs_minus_sym. exact Err.
+Qed.
+
+(** The cdf lane value is the scalar entry's word, which is [rndF Z] for some [Z]
+    within [2^-112] of [Phi] ([NormalCdfRn.norm_cdf_rn]): the interval test pins
+    the rounding of every such [Z]. *)
+Theorem cdf_central_entry x v : finite x -> bpow radix2 (-450) <= Rabs (B x) <= /2 ->
+  (let '(h, l) := normal_cdf_central_fast64 x in
+   normal_interval_decide64 h l (normal_density_guard64 h) = Some v) ->
+  normal_entry64 NormalCdf x = v.
+Proof.
+  intros Fx X Dec.
+  pose proof (normal_cdf_central_fast_ieee x Fx X) as Fast.
+  pose proof (norm_cdf_rn x Fx) as [Fy [Z [ZE Yv]]].
+  pose proof (normal_central_cdf_range (B x) (proj2 X)) as Range.
+  destruct (normal_cdf_central_fast64 x) as [h l].
+  destruct Fast as [Fh [Fl [Norm [H [L Err]]]]].
+  destruct (normal_density_guard_bounds h 0 Fh ltac:(lia) ltac:(change (bpow radix2 0) with 1; lra)) as [Fe [E [Budget Upper]]].
+  replace (0 - 61)%Z with (-61)%Z in Upper by ring.
+  replace (0 - 68)%Z with (-68)%Z in Budget by ring. replace (0 - 75)%Z with (-75)%Z in Budget by ring.
+  assert (Z112 : bpow radix2 (-112) <= bpow radix2 (-75)) by (apply bpow_le; lia).
+  assert (Z1 : Rabs (normal_cdf (B x)) <= 1) by (rewrite Rabs_pos_eq by lra; lra).
+  assert (ZErr : Rabs (Z - (B h + B l)) <= bpow radix2 (-68) + bpow radix2 (-112)).
+  { pose proof (Rabs_triang (Z - normal_cdf (B x)) (normal_cdf (B x) - (B h + B l))) as T.
+    replace (Z - (B h + B l)) with ((Z - normal_cdf (B x)) + (normal_cdf (B x) - (B h + B l))) by ring.
+    assert (bpow radix2 (-112) * Rabs (normal_cdf (B x)) <= bpow radix2 (-112)) by (pose proof (bpow_ge_0 radix2 (-112)); nra).
+    rewrite Rabs_minus_sym in Err. lra. }
+  assert (Vok : finite v /\ B v = rndF Z).
+  { apply (normal_interval_decide_ok h l (normal_density_guard64 h) Z (bpow radix2 (-68) + bpow radix2 (-112)) (-53)%Z v);
+      try assumption.
+    - rewrite Rabs_pos_eq by lra. lra.
+    - lia.
+    - replace (bpow radix2 (-53)) with (bpow radix2 (-54) * 2) by (replace (-53)%Z with (-54 + 1)%Z by lia; rewrite bpow_plus; change (bpow radix2 1) with 2; ring).
+      assert (bpow radix2 (-61) <= bpow radix2 (-54)) by (apply bpow_le; lia). lra.
+    - assert (bpow radix2 (-53 - 54) <= bpow radix2 (-107)) by (apply bpow_le; lia).
+      assert (bpow radix2 (-107) <= bpow radix2 (-75) / 2) by (replace (-107)%Z with (-75 + -32)%Z by lia; rewrite bpow_plus; assert (bpow radix2 (-32) <= /2) by (change (/2) with (bpow radix2 (-1)); apply bpow_le; lia); pose proof (bpow_gt_0 radix2 (-75)); nra).
+      assert (bpow radix2 (-112) <= bpow radix2 (-75) / 2) by (replace (-112)%Z with (-75 + -37)%Z by lia; rewrite bpow_plus; assert (bpow radix2 (-37) <= /2) by (change (/2) with (bpow radix2 (-1)); apply bpow_le; lia); pose proof (bpow_gt_0 radix2 (-75)); nra).
+      lra. }
+  destruct Vok as [Fv Bv].
+  assert (Zpos : /16 <= Z).
+  { pose proof (Rabs_le_inv _ _ ZErr) as [Z1' Z2']. apply Rabs_le_inv in L as [L1 L2].
+    assert (Sm : bpow radix2 (-54) + bpow radix2 (-68) + bpow radix2 (-112) <= /32) by (bpow_num_all; interval with (i_prec 64)).
+    lra. }
+  assert (Vpos : bpow radix2 (-4) <= B v).
+  { rewrite Bv. apply rndF_ge_bpow; [lia|]. change (bpow radix2 (-4)) with (/16). exact Zpos. }
+  pose proof (bpow_gt_0 radix2 (-4)).
+  apply f64_ext; [rewrite Yv, Bv; reflexivity | rewrite Yv; rewrite <- Bv; lra].
 Qed.
