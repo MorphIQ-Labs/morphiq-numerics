@@ -1885,7 +1885,7 @@ Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
-Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx.
+Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop.
 Print Assumptions Binary64.LaneModel.flt_abs_bits.
 Print Assumptions Binary64.LaneModel.active_iff.
 Print Assumptions Binary64.LaneModel.scale_by_pow2.
@@ -1923,3 +1923,9 @@ Print Assumptions LaneErfcx.erfcx_lanes_ok.
 Print Assumptions LaneTridiagonal.finite_le_max.
 Print Assumptions LaneTridiagonal.lane_solve_some.
 Print Assumptions LaneTridiagonal.lane_solve_none.
+Print Assumptions LaneNormalEntry.normal_first_rounded.
+Print Assumptions LaneNormalEntry.normal_entry_decided.
+Print Assumptions LaneNormalPdf.np_lane.
+Print Assumptions LaneNormalPdf.np_entry.
+Print Assumptions LaneNormalFinite.ft_lane.
+Print Assumptions LaneNormalPdfTop.pt_out_ok.

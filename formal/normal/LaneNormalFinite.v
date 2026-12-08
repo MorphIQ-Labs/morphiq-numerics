@@ -214,7 +214,7 @@ Proof.
   destruct Ext as [Fh [Fl [Kr [Hb [Ratio [Norm Err]]]]]].
   assert (Low1 : Rabs (B l) <= bpow radix2 (-51) * B h) by (apply normal_finite_low_ratio; lra || exact Ratio).
   assert (Hb2 : bpow radix2 (-10) <= B h <= 4) by (bpow_num_all; split; lra).
-  pose proof (normal_finite_normalized_low _ _ Hb2 Low1 Norm) as Low2. 
+  pose proof (normal_finite_normalized_low _ _ Hb2 Low1 Norm) as Low2.
   assert (K : (-501 <= k + 600 <= 0)%Z) by lia.
   pose proof (normal_finite_scaled_ieee h l (k + 600) (normal_density (B (a i)) / bpow radix2 k) Fh Fl Hb2 Low2 K) as Sc.
   assert (Errh : Rabs (normal_density (B (a i)) / bpow radix2 k - (B h + B l)) <= 11 * bpow radix2 (-69) * B h).
