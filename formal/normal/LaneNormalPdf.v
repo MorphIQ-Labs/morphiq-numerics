@@ -84,7 +84,7 @@ Definition np_high (a : vec) : vec := vadd (fst (np_cand a)) (vadd (snd (np_cand
 
 End Pdf.
 
-Lemma half_square_lane fma (a : vec) i : finite (a i) -> bpow radix2 (-33) <= B (a i) <= 37 ->
+Lemma half_square_lane fma (a : vec) i : finite (a i) -> bpow radix2 (-33) <= B (a i) <= 39 ->
   dw_at (np_sq fma a) i = normal_half_square64 (a i).
 Proof.
   intros F X.
@@ -112,18 +112,18 @@ Proof.
   f_equal; try reflexivity; symmetry; exact PF.
 Qed.
 
-Lemma np_lane fma (a : vec) i : finite (a i) -> bpow radix2 (-33) <= B (a i) <= 37 ->
-  let '(h, l, k) := normal_density_fast64 (a i) in
-  dw_at (np_cand fma a) i = (h, l) /\ np_k fma a i = k.
+Lemma np_mant fma (a : vec) i : finite (a i) -> bpow radix2 (-33) <= B (a i) <= 39 ->
+  let '(h, l, k) := normal_density_mantissa64 (a i) in
+  dw_at (np_p fma a) i = (h, l) /\ np_k fma a i = k.
 Proof.
   intros F X.
   assert (Domain : bpow radix2 (-400) <= B (a i) <= 39).
   { split; [apply Rle_trans with (bpow radix2 (-33)); [apply bpow_le; lia | exact (proj1 X)] | lra]. }
   pose proof (normal_half_square_exact (a i) F Domain) as Sq.
   pose proof (half_square_lane fma a i F X) as HL.
-  pose proof (normal_gaussian_mantissa_range (a i) F X) as GR.
+  pose proof (normal_gaussian_mantissa_range_extended (a i) F X) as GR.
   pose proof normal_density_constant_words as DW.
-  unfold normal_density_fast64, normal_density_mantissa64.
+  unfold normal_density_mantissa64.
   destruct (normal_gaussian64 (a i)) as [[gh gl] k] eqn:NG.
   destruct normal_density_constant64 as [dh dl] eqn:DC.
   destruct GR as [Fgh [Fgl [Gh Gl]]].
@@ -135,13 +135,13 @@ Proof.
   destruct (reflection_exp64 h l) as [[yh yl] k0] eqn:RE.
   destruct (two_sum64 yh yl) as [g1 g2] eqn:TS.
   inversion NG; subst g1 g2 k0; clear NG.
-  assert (Hs : Rabs (B (fst (np_sq fma a) i)) < 710).
+  assert (Hs : Rabs (B (fst (np_sq fma a) i)) < 762).
   { rewrite H1. apply Rabs_lt. pose proof (bpow_gt_0 radix2 (-44)).
     apply Rabs_le_inv in Ll. destruct X as [X1 X2].
     pose proof (bpow_gt_0 radix2 (-33)).
     change (bpow radix2 (-44)) with (/17592186044416) in *.
     split; nra. }
-  pose proof (rf_exp_lane (fst (np_sq fma a)) (snd (np_sq fma a)) i
+  pose proof (rf_exp_lane_wide (fst (np_sq fma a)) (snd (np_sq fma a)) i
     ltac:(rewrite H1; exact Fh) Hs ltac:(rewrite H2; exact Fl) ltac:(rewrite H2; exact Ll)) as E.
   rewrite H1, H2, RE in E. destruct E as [EY EK].
   unfold dw_at in EY. inj EY Y1 Y2.
@@ -168,10 +168,23 @@ Proof.
   rewrite <- product64_mul64 in M.
   pose proof (eq_trans M (f_equal4 product64 G1 G2 D1 D2)) as M2. clear M. rename M2 into M.
   destruct (product64 gh gl dh dl) as [ph pl] eqn:PR.
-  inj M P1 P2.
   unfold np_k. rewrite EK.
-  split; [|reflexivity].
-  assert (Sc : np_scale fma a i = erfcx_pow2 k) by (unfold np_scale, np_k; rewrite EK; reflexivity).
+  split; [exact M | reflexivity].
+Qed.
+
+Lemma np_lane fma (a : vec) i : finite (a i) -> bpow radix2 (-33) <= B (a i) <= 37 ->
+  let '(h, l, k) := normal_density_fast64 (a i) in
+  dw_at (np_cand fma a) i = (h, l) /\ np_k fma a i = k.
+Proof.
+  intros F X.
+  assert (X39 : bpow radix2 (-33) <= B (a i) <= 39) by (split; [exact (proj1 X) | lra]).
+  pose proof (np_mant fma a i F X39) as M.
+  unfold normal_density_fast64.
+  destruct (normal_density_mantissa64 (a i)) as [[ph pl] k].
+  destruct M as [M K].
+  unfold dw_at in M. destruct (dw_inj _ _ _ _ M) as [P1 P2]; clear M.
+  split; [|exact K].
+  assert (Sc : np_scale fma a i = erfcx_pow2 k) by (unfold np_scale; rewrite K; reflexivity).
   unfold dw_at, np_cand.
   refine (eq_trans (vtwo_sum_lane _ _ i) (f_equal2 two_sum64 (f_equal2 fmul P1 Sc) (f_equal2 fmul P2 Sc))).
 Qed.
