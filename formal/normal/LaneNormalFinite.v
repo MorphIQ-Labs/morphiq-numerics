@@ -179,3 +179,22 @@ Proof.
   rewrite Cand. unfold normal_underflow_guard64.
   rewrite opt_flt. reflexivity.
 Qed.
+
+(** * One lane *)
+
+Local Opaque fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
+
+Lemma ft_accepted_lane fma a i :
+  ft_accepted fma a i =
+  if fle normal_finite_split (ft_h fma a i) then lane_relative (ft_h fma a i) (ft_l fma a i) ft_guard
+  else flt (fadd (b64_abs (fadd (fsub (ft_h fma a i) (fmul (uw_c (ft_h fma a i) (ft_l fma a i)) ft_up)) (ft_l fma a i)))
+            (fadd (fmul (ft_h fma a i) ft_guard) ft_abs_guard)) ft_half.
+Proof.
+  unfold ft_accepted, ft_normal, ft_ordinary, ft_accept_u, ft_distance, ft_error.
+  rewrite vdecide_relative_lane. cbn [fst snd].
+  unfold vle, vsplat, vlt, vadd, vabs, vsub, vmul.
+  rewrite (ft_c_lane fma a i).
+  reflexivity.
+Qed.
+
+Local Transparent fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
