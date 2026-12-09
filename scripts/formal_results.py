@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
 """Choose formal execution and check its exact source-bound completion evidence."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 
-def execution(plan):
+def validate(plan):
     selected = plan["selected"]
     if not selected or len(selected) != len(set(selected)) or not set(selected) <= plan["families"].keys():
         raise ValueError("invalid or empty formal selection")
-    return "full" if set(selected) == plan["families"].keys() else "families"
 
 
 def matrix(plan):
-    if execution(plan) == "full":
-        keys = {name: unit["cache_key"] for name, unit in plan["families"].items()}
-        key = hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest()
-        return {"include": [dict(name="full", family="", cache="formal-build", key=key)]}
+    """One independent job per selected family, whether or not every family is selected."""
+    validate(plan)
     return {"include": [dict(name=name, family=name, cache="formal-family-" + name,
                              key=plan["families"][name]["cache_key"]) for name in plan["selected"]]}
 
@@ -32,25 +28,8 @@ def receipt(plan, family, kernel_reports, certificate_reports):
                 extractions=unit["extractions"])
 
 
-def full_receipt(plan, kernel_reports, certificate_reports):
-    if execution(plan) != "full":
-        raise ValueError("full completion requires every family selected")
-    families = {name: receipt(plan, name, len(unit["kernel_entries"]), len(unit["certificates"]))
-                for name, unit in plan["families"].items()}
-    if kernel_reports != sum(len(r["kernel_entries"]) for r in families.values()) or \
-            certificate_reports != sum(len(r["certificates"]) for r in families.values()):
-        raise ValueError("actual audit counts differ from the full plan")
-    return dict(execution="full", families=families)
-
-
 def aggregate(plan, receipts):
-    mode = execution(plan)
-    if mode == "full":
-        expected = full_receipt(plan, sum(len(u["kernel_entries"]) for u in plan["families"].values()),
-                                sum(len(u["certificates"]) for u in plan["families"].values()))
-        if receipts != [expected]:
-            raise ValueError("missing, stale or incomplete full formal receipt")
-        receipts = list(receipts[0]["families"].values())
+    validate(plan)
     selected = plan["selected"]
     actual = [r.get("family") for r in receipts]
     if len(actual) != len(set(actual)) or set(actual) != set(selected):
@@ -60,7 +39,7 @@ def aggregate(plan, receipts):
         unit = plan["families"][family]
         if result != receipt(plan, family, len(unit["kernel_entries"]), len(unit["certificates"])):
             raise ValueError(f"stale or incomplete formal receipt: {family}")
-    return dict(execution=mode, families=len(receipts), kernel_entries=sum(len(r["kernel_entries"]) for r in receipts),
+    return dict(execution="families", families=len(receipts), kernel_entries=sum(len(r["kernel_entries"]) for r in receipts),
                 base_entries=sum(r["base_entries"] for r in receipts),
                 certificates=sum(len(r["certificates"]) for r in receipts),
                 extractions=sum(len(r["extractions"]) for r in receipts))
@@ -84,7 +63,7 @@ def main():
     routing.add_argument("--plan", type=Path, required=True)
     one = sub.add_parser("receipt")
     one.add_argument("--plan", type=Path, required=True)
-    one.add_argument("--family")
+    one.add_argument("--family", required=True)
     one.add_argument("--kernel-reports", type=int, required=True)
     one.add_argument("--certificate-reports", type=int, required=True)
     one.add_argument("--out", type=Path, required=True)
@@ -100,8 +79,7 @@ def main():
         print(json.dumps(matrix(plan), sort_keys=True))
         return
     if args.command == "receipt":
-        result = (receipt(plan, args.family, args.kernel_reports, args.certificate_reports) if args.family else
-                  full_receipt(plan, args.kernel_reports, args.certificate_reports))
+        result = receipt(plan, args.family, args.kernel_reports, args.certificate_reports)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("x") as handle:
             handle.write(json.dumps(result, indent=2) + "\n")
