@@ -41,7 +41,7 @@ mod moments;
 pub use moments::{MomentEstimate, Moments2, MomentsError};
 
 /// The quiet NaN returned when the arithmetic itself creates one.
-const CANONICAL_NAN: u64 = 0x7ff8_0000_0000_0000;
+pub(crate) const CANONICAL_NAN: u64 = 0x7ff8_0000_0000_0000;
 
 /// `result`, with a NaN's bits taken from the contract: which operand's payload
 /// survives an operation depends on the compiler's operand order, and the NaN
@@ -57,7 +57,7 @@ fn defined(result: f64, x: &[f64], y: &[f64]) -> f64 {
 
 /// The first NaN term in index order, `x` before `y`, or the canonical NaN.
 #[cold]
-fn nan_result(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn nan_result(x: &[f64], y: &[f64]) -> f64 {
     for i in 0..x.len().max(y.len()) {
         for v in [x.get(i), y.get(i)].into_iter().flatten() {
             if v.is_nan() {

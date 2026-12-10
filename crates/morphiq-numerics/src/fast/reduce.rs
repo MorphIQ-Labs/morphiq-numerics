@@ -115,8 +115,8 @@ fn ordered_pair(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
 /// bound. Any other output uses the corresponding ordered-owner result.
 /// At most one shared ordered evaluation is performed. A NaN in `x`, for
 /// example, does not replace certified reference energy with ordered energy.
-/// Original NaN sign/signaling payloads and arithmetic-created NaNs are handled
-/// by the existing ordered owner.
+/// Original NaN sign/signaling payloads and arithmetic-created NaNs follow the
+/// existing ordered owner, bit for bit.
 ///
 /// The public guarantee is piecewise: a finite fallback has the ordered
 /// budget only under its own hypotheses, not the tighter fast budget. See
@@ -124,8 +124,8 @@ fn ordered_pair(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
 /// This does not promise [`crate::reduce::sum_squares`]`(y)`'s bits.
 ///
 /// Work is O(n), with constant stack storage, no allocation or packing.
-/// Inputs are borrowed immutably and may overlap. Fallback recomputation and
-/// the ordered owner's possible NaN scans remain O(n).
+/// Inputs are borrowed immutably and may overlap. A NaN output costs one O(n)
+/// payload scan; only an infinite output needs the O(n) ordered recomputation.
 ///
 /// # Errors
 ///
@@ -144,24 +144,44 @@ pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionErro
         return ordered_pair(x, y);
     }
     let fast = distance_core(x, y);
-    let distance_ok = fast.squared_distance.is_finite();
-    let energy_ok = fast.reference_energy.is_finite();
-    if distance_ok && energy_ok {
+    if fast.squared_distance.is_finite() && fast.reference_energy.is_finite() {
         return Ok(fast);
     }
-    let ordered = ordered_pair(x, y)?;
-    Ok(EnergyPair {
-        squared_distance: if distance_ok {
-            fast.squared_distance
-        } else {
-            ordered.squared_distance
-        },
-        reference_energy: if energy_ok {
-            fast.reference_energy
-        } else {
-            ordered.reference_energy
-        },
-    })
+    pair_fallback(fast, x, y)
+}
+
+/// The ordered owner's result for each uncertified output of [`distance_energy`].
+///
+/// Every tree term is a square, or the positive-zero padding. When not NaN it
+/// is nonnegative or `+inf`, and adding such values never creates a NaN. A NaN
+/// tree output therefore has a NaN term, so the ordered owner's total is NaN
+/// too, and that owner returns its first original NaN: `x` before `y` at each
+/// index for the distance, `y` alone for the reference energy, or the
+/// canonical NaN for `inf - inf`. Select it directly with the owner's own scan
+/// (`FastReduceScan.pair_scan_entry_eq`). Only an infinite output needs the
+/// ordered value, and one evaluation serves both outputs.
+#[cold]
+#[inline(never)]
+fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
+    let mut pair = fast;
+    if fast.squared_distance.is_nan() {
+        pair.squared_distance = crate::reduce::nan_result(x, y);
+    }
+    if fast.reference_energy.is_nan() {
+        pair.reference_energy = crate::reduce::nan_result(y, &[]);
+    }
+    let distance_infinite = fast.squared_distance.is_infinite();
+    let energy_infinite = fast.reference_energy.is_infinite();
+    if distance_infinite || energy_infinite {
+        let ordered = ordered_pair(x, y)?;
+        if distance_infinite {
+            pair.squared_distance = ordered.squared_distance;
+        }
+        if energy_infinite {
+            pair.reference_energy = ordered.reference_energy;
+        }
+    }
+    Ok(pair)
 }
 
 fn complex_core(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 {
@@ -275,7 +295,7 @@ fn ordered_complex_row(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, row: usize
 ///
 /// The pair slice makes incomplete component pairs unrepresentable. Work is
 /// O(n), with constant stack storage, no allocation, packing or input mutation.
-/// A failed certificate can require an ordered recomputation and payload scan.
+/// A NaN result costs one payload scan; an infinite one, an ordered recomputation.
 ///
 /// ```
 /// assert_eq!(morphiq_numerics::fast::reduce::complex_energy(
@@ -332,7 +352,8 @@ fn independent_complex_row<S: Simd>(
 /// accelerated error budget; see `docs/fast-reductions.md`.
 ///
 /// Work is O(rows * columns + rows), with constant stack storage and no
-/// allocation. Each row can require one ordered recomputation.
+/// allocation. A NaN row costs one payload scan; an infinite row, one ordered
+/// recomputation.
 ///
 /// # Errors
 ///
@@ -413,7 +434,7 @@ impl WithSimd for SinglePair<'_> {
         if fast.is_finite() {
             fast
         } else {
-            ordered_pair_row(self.pairs)
+            pair_row_fallback(fast, self.pairs)
         }
     }
 }
@@ -453,7 +474,7 @@ impl WithSimd for PairRows<'_, '_> {
             *value = if fast.is_finite() {
                 fast
             } else {
-                ordered_pair_row(pairs)
+                pair_row_fallback(fast, pairs)
             };
         }
     }
@@ -463,6 +484,57 @@ impl WithSimd for PairRows<'_, '_> {
 #[inline(never)]
 fn ordered_pair_row(pairs: &[f64]) -> f64 {
     crate::reduce::complex_energy(pairs.as_chunks::<2>().0.iter().copied())
+}
+
+// A complex tree value is NaN exactly when one of its terms is, as for
+// `pair_fallback`, and a term `re*re + im*im` is NaN only when a component is.
+// The ordered owner's total is then NaN and it returns the first original
+// component NaN, pair by pair, real before imaginary
+// (`FastReduceScan.complex_scan_entry_eq`; for interleaved native pairs,
+// `interleaved_scan`). Select it with one scan instead of recomputing the
+// ordered sum. An infinite tree value needs the ordered owner.
+
+/// Uncertified native-pair row: interleaved storage is already in NaN order.
+#[inline]
+fn pair_row_fallback(fast: f64, pairs: &[f64]) -> f64 {
+    if fast.is_nan() {
+        crate::reduce::nan_result(pairs, &[])
+    } else {
+        ordered_pair_row(pairs)
+    }
+}
+
+/// Uncertified checked-view row.
+#[inline]
+fn complex_row_fallback(
+    fast: f64,
+    real: &RowBatch<'_>,
+    imaginary: &RowBatch<'_>,
+    row: usize,
+) -> f64 {
+    if fast.is_nan() {
+        first_complex_nan(real, imaginary, row)
+    } else {
+        ordered_complex_row(real, imaginary, row)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn first_complex_nan(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, row: usize) -> f64 {
+    (0..real.columns())
+        .find_map(|column| {
+            let re = real.value(row, column);
+            let im = imaginary.value(row, column);
+            if re.is_nan() {
+                Some(re)
+            } else if im.is_nan() {
+                Some(im)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(f64::from_bits(crate::reduce::CANONICAL_NAN))
 }
 
 #[inline(never)]
@@ -497,7 +569,7 @@ impl WithSimd for ColumnRows<'_, '_, '_> {
                 self.out[row + lane] = if fast.is_finite() {
                     fast
                 } else {
-                    ordered_complex_row(&real, &imaginary, row + lane)
+                    complex_row_fallback(fast, &real, &imaginary, row + lane)
                 };
             }
         }
@@ -506,7 +578,7 @@ impl WithSimd for ColumnRows<'_, '_, '_> {
             *value = if fast.is_finite() {
                 fast
             } else {
-                ordered_complex_row(&real, &imaginary, row)
+                complex_row_fallback(fast, &real, &imaginary, row)
             };
         }
     }
@@ -538,10 +610,12 @@ impl WithSimd for ComplexRows<'_, '_, '_, '_> {
                 } else {
                     independent_complex_row(s, real, imaginary, row)
                 };
-                if fast.is_finite() {
-                    *value = fast;
-                    continue;
-                }
+                *value = if fast.is_finite() {
+                    fast
+                } else {
+                    complex_row_fallback(fast, real, imaginary, row)
+                };
+                continue;
             }
             *value = ordered_complex_row(real, imaginary, row);
         }

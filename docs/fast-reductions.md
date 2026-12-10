@@ -77,11 +77,23 @@ certifies all relevant intermediates and original operands finite. Product
 underflow is included in the bound; there is no magnitude-screening window.
 
 Each output selects its own certified tree result. An output failing its
-certificate uses the corresponding existing ordered owner. D and E share at
-most one ordered recomputation, but a failed D does not replace a certified E
-with ordered E, and conversely. E's selected bits depend only on y and valid
-shape/length, not on x or D's certificate. Every complex row selects independently.
-Outside the length premise, the ordered owner supplies the result.
+certificate returns the corresponding existing ordered owner's bits. D and E
+share at most one ordered recomputation, but a failed D does not replace a
+certified E with ordered E, and conversely. E's selected bits depend only on y
+and valid shape/length, not on x or D's certificate. Every complex row selects
+independently. Outside the length premise, the ordered owner supplies the result.
+
+A NaN tree output needs no ordered recomputation. Every term is a square, a sum
+of two squares, or the positive-zero padding; when not NaN it has a clear sign
+bit, and adding two such values never creates a NaN. A NaN root therefore has a
+NaN term, the ordered owner's total is NaN as well, and that owner returns its
+first original NaN: `x` before `y` at each index for D, `y` alone for E, real
+before imaginary for C, or the canonical quiet NaN for D's `inf - inf`. The
+implementation selects it with that one scan (for native pairs, over the
+interleaved storage). Only an infinite tree output is recomputed by the ordered
+owner. `formal/fast/FastReduceScan.v` proves the scan selection equal to the
+owner-selection entries above (`pair_scan_entry_eq`, `complex_scan_entry_eq`,
+`interleaved_scan`), so every entry theorem applies unchanged.
 
 The fast-scoped `EnergyPair` is intentionally distinct from the ordered
 `reduce::EnergyPair`: certified reference energy does **not** promise
