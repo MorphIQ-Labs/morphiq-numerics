@@ -910,6 +910,120 @@ fn erfcx_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for the density: the saturated runs (every lane below `2^-33`, every
+/// lane at or beyond the zero threshold), the regular band and its edges, the
+/// finite tail between 37 and the zero threshold, runs mixing the regions, the
+/// special values, and arbitrary encodings. Runs of eight keep a chunk of any
+/// backend width inside one region where the pool says so.
+fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let zero = f64::from_bits(0x4043_4a42_9ac2_a6bc);
+    let small = f64::from_bits(0x3de0_0000_0000_0000);
+    let mut edges = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE,
+        5e-324,
+        1.0,
+        -1.0,
+        37.0,
+        -37.0,
+        38.0,
+        39.0,
+        -39.0,
+        100.0,
+        1e300,
+        f64::MAX,
+    ];
+    for bits in [
+        small.to_bits(),
+        37.0_f64.to_bits(),
+        zero.to_bits(),
+        39.0_f64.to_bits(),
+        0x7ff8_0000_0000_0001,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            edges.push(f64::from_bits(b));
+            edges.push(-f64::from_bits(b));
+        }
+    }
+    let mut pool: Vec<f64> = Vec::new();
+    let signed = |rng: &mut SplitMix64, magnitude: f64| {
+        if rng.next_u64() & 1 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
+    // Saturated runs: below 2^-33 and at or beyond the zero threshold.
+    for _ in 0..6 {
+        for _ in 0..8 {
+            let m = small * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = zero + 30.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The regular band: log-uniform magnitudes and uniform ones.
+    for _ in 0..16 {
+        for _ in 0..8 {
+            let scale = f64::from_bits((990 + rng.next_u64() % 38) << 52);
+            let m = scale * (1.0 + unit(rng));
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = 37.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The finite tail: between 37 and the zero threshold, whole runs and mixed with the band.
+    for _ in 0..16 {
+        for _ in 0..8 {
+            let m = 37.0 + (zero - 37.0) * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for i in 0..8 {
+            let m = if i % 3 == 0 {
+                37.0 + (zero - 37.0) * unit(rng)
+            } else {
+                37.0 * unit(rng)
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    // Mixed runs: one lane of a region among the others.
+    for _ in 0..10 {
+        for _ in 0..8 {
+            let m = match rng.next_u64() % 4 {
+                0 => small * unit(rng),
+                1 => 37.0 * unit(rng),
+                2 => 37.0 + (zero - 37.0) * unit(rng),
+                _ => zero + 5.0 * unit(rng),
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    for _ in 0..8 {
+        for _ in 0..8 {
+            pool.push(edges[usize::try_from(rng.next_u64() % edges.len() as u64).unwrap()]);
+        }
+    }
+    for _ in 0..4 {
+        for _ in 0..8 {
+            pool.push(f64::from_bits(rng.next_u64()));
+        }
+    }
+    pool.extend_from_slice(&edges);
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -943,6 +1057,12 @@ pub(super) fn write(out: &mut String) {
     sincos_lines(out, &trig);
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
     backends::<crate::erfcx::lanes::Erfcx>(out, "lanes_erfcx", true, &erfcx_pool(&mut rng));
+    backends::<crate::normal_distribution::lanes::Normal<0>>(
+        out,
+        "lanes_normal_pdf",
+        true,
+        &normal_pdf_pool(&mut rng),
+    );
     backends::<crate::log2::lanes::Radix<false>>(
         out,
         "lanes_log2",

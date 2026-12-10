@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2`, `erfcx`, `sin`, `cos`, `sincos` and `tan` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2`, `erfcx`, `sin`, `cos`, `sincos`, `tan` and the standard normal density the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -316,6 +316,23 @@ word (`LaneErfcxRegions.v`), and a lane it does not accept takes the scalar func
 A mixed two-lane chunk takes the scalar function, and in a wider mixed chunk a region with one lane
 does too; a region with several lanes runs its kernel on the chunk with the other lanes replaced,
 which leaves each of its lanes' arguments unchanged (`mixed_ok`).
+`formal/normal/LaneNormalPdfTop.v` does the same for the standard normal density (`pt_out_ok`): every
+lane's word is `normal_entry64 NormalPdf` of its argument. A chunk whose lanes are all below `2^-33`
+holds the density at zero and one whose lanes are all at or beyond the zero threshold holds zero
+(`entry_pdf_small`, `entry_pdf_zero`). The regular path (`LaneNormalPdf.v`) is the scalar fast stage's
+candidate on each active lane: the exact half square (`half_square_lane`, `two_prod` in its proved domain),
+the shared exponential stage, which is `reflection_exp64` (`rf_exp_lane`, and `rf_exp_lane_wide` for the
+finite tail's `|s| < 762`), the normalising `two_sum`, the product by the density constant (`mul_dw`, again
+in `two_prod`'s domain) and the scaling by `2^k` (`np_lane`). A lane whose guard test passes holds the
+scalar decision's value (`np_decided`), which the scalar entry returns (`np_entry`, `LaneNormalEntry.v`:
+the first stage and the fast dispatch both return the correctly rounded value), and every other lane takes
+the scalar function. Beyond `|x| = 37` and below the zero threshold, `LaneNormalFinite.v` transcribes
+`finite_tail::lanes::decide` and proves each lane is `normal_finite_density64` (`ft_lane`): the candidate
+words scaled by `2^(k+600)` (`ft_scaled_lane`), the normal-grid test as the scalar `decide_with`
+(`ft_normal_branch`) and the underflow grid's one-unit adjustments and acceptance as the scalar
+`normal_underflow_fast64` (`ft_under_branch`); a lane it does not accept takes the scalar accurate path.
+The cdf, centered and log cdf kernels are not yet covered.
+
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
