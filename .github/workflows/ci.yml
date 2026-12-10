@@ -673,14 +673,15 @@ jobs:
     # prevents their skips from suppressing this successful planner's work.
     if: ${{ !cancelled() && needs.formal-plan.result == 'success' && needs.formal-plan.outputs.affected == 'true' }}
     runs-on: ubuntu-24.04
-    # The matched cold full gate took 179 minutes before setup/artifact costs.
+    # One job per selected family; the whole-gate job took 179 minutes cold and
+    # grew past this limit as lane families were added.
     timeout-minutes: 240
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 16
       matrix: ${{ fromJSON(needs.formal-plan.outputs.matrix) }}
     env:
       FORMAL_FAMILY: ${{ matrix.family }}

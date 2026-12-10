@@ -218,7 +218,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10` and `asinh` the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2`, `erfcx`, `sin`, `cos`, `sincos`, `tan` and the standard normal density the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -264,6 +264,75 @@ square roots the scalar function per lane and every `two_prod` in its proved dom
 large form give each lane `asinh_fast` (`ah_y_lane`); the relative test is the scalar
 rounding test on the fast value's high word (`radix_accept` with `asinh_fast_ok`); and the
 sign is or'd into the encoding (`land_pos`). A lane not accepted takes the scalar function's word.
+`formal/asin/LaneAsin.v` does the same for `asin` (`asin_lanes_ok`): the screen is `asin`'s on
+every live lane (`live_word_asin`); `Reduced::of` on lanes gives each lane the scalar
+`asin_reduced` (`as_reduce_direct`, `as_reduce_comp`, whose square root is the scalar function per
+lane and whose `two_prod` is in its proved domain), the series gives each lane `asin_series`
+(`as_series_lane`: the small branch where `i = 0`, otherwise the table row the lane gathers, with
+`th*c_hi` in `two_prod`'s domain from `t_split` and the table's slopes in `[1, 2]`), and
+`Reduced::fast` gives each lane `asin_fast` (`as_fast_comp`, `as_fast_direct`); the relative test is
+the scalar rounding test on the high word (`fast_facts`, `lane_relative_eq`); and the sign is or'd
+into the encoding. A lane not accepted takes the scalar function's word.
+`formal/atan2/LaneAtan2.v` does the same for `atan2` (`atan2_lanes_ok`): the screen selects the lanes whose
+larger magnitude is in `[2^-100, 2^900]` and whose ratio is at least `2^-898` (so the scalar function's
+tiny-ratio path is never the one a lane would take, and the angle's leading word is at least `2^-900`,
+`live_core`, `yh_lower`); the exponent-field scale is `2^-e` exactly and the double-word ratio is
+`atan2_ratio` (`at_scale_value`, `at_ratio_lane`, with `two_prod`'s product in its proved domain);
+the series is `atan2_series` (`at_series_lane`, as `asin`'s with 64 rows whose leading slopes are in
+`[1/2, 1]`); the four forms are `atan2_post`'s (`at_angle_lane`, with `mul_f64_64` for `pi`); the relative
+test is the scalar rounding test on the angle's high word; and the sign of `y` is or'd into the encoding.
+`formal/trig/LaneTrig.v` does the same for `sin`, `cos`, `sincos` and `tan` (`sin_lanes_ok`,
+`cos_lanes_ok`, `sincos_lanes_ok`, `tan_lanes_ok`). The reduction and the split of its remainder into
+`(hi, lo)` are the scalar integer reduction's, one lane at a time, so each lane's input is
+`trig_q_split q` of the scalar remainder; `fast_pair` on lanes is then the scalar `trig_fast`
+(`tr_fast_lane`): the table index and residual are `trig_table_residual`, the polynomials are
+`trig_sin_residual` and `trig_cos_residual` (`tr_sin_t_lane`, `tr_cos_m1_lane`), the four double-word
+products are `trig_mul_dw` (`vmul_dw_lane`) and the sums are the scalar's `add64`. The only operations
+that need a domain are the error-free products, and each is in its proved domain: the square of the
+residual (`tr_core_lane`) and the table-times-residual products (`vmul_dw_lane`, the operands' proved
+readiness, which gives `two_prod`'s product the same bits on a backend with a fused multiply-add and on
+one without). The quadrant and sign selection are `trig_fast_selected`'s (`tr_selected_lane`,
+`sel_cos_odd`); the relative test is the scalar rounding test on the selected value's high word
+(`tr_dec_ok`, `lane_relative_eq`), so an accepted lane holds `trig_finish`'s word (`tr_acc_ok`), and any
+other lane takes the scalar function. `tan` adds the checked double-word division: its admission is the
+scalar's in the scalar's order (`tn_ok`, `tn_divide_of_ok`), its arithmetic is `div64` (`tn_div_lane`,
+with the product of the divisor and the leading quotient proved far from underflow, `tn_domain`), and the
+exact-zero screen is `checked_admit` (`tn_acc`). The pair kernel's two decisions are both required before
+either word is taken (`tr_pair_ok`).
+`formal/erfcx/LaneErfcx.v` does the same for `erfcx` (`erfcx_lanes_ok`): a chunk whose lanes all lie in
+one region runs that region's kernel and a mixed chunk sends each lane to its region, so every lane's
+word is `erfcx_entry64` of its argument. The table stage is the scalar `table_eval64` on each lane
+(`LaneErfcxTable.v`: each lane gathers its row and reduced argument with the scalar `t_reduce`, and
+every later operation is the scalar's in its order); the middle tail is the scalar `middle64`
+(`LaneErfcxMiddle.v`, with `two_prod` in its proved domain for the four error-free products); the large
+tail is `tail64` below the scaling limit and `scaled_quotient64` above it (`LaneErfcxTail.v`), and its
+final test is the scalar rounding test, or, at and above the subnormal boundary, the scalar
+`subnormal_candidate64` and `subnormal_accept64` (`LaneErfcxYb.v`: the one-unit adjustments by the
+residual are exclusive, and the encoding arithmetic stays inside the subnormal range); the negative
+branch is `reflection_value64` (`LaneErfcxReflect.v`: the exponential stage is `reflection_exp64` on the
+lane's square, the table value at `-x` is subtracted for `k <= 104`, and the scale is `2^-(k+1)`), with
+its final scaling `erfcx_scale_normal64`. The relative test is the scalar `decide_with` on the high
+word (`LaneErfcxRegions.v`), and a lane it does not accept takes the scalar function's accurate path.
+A mixed two-lane chunk takes the scalar function, and in a wider mixed chunk a region with one lane
+does too; a region with several lanes runs its kernel on the chunk with the other lanes replaced,
+which leaves each of its lanes' arguments unchanged (`mixed_ok`).
+`formal/normal/LaneNormalPdfTop.v` does the same for the standard normal density (`pt_out_ok`): every
+lane's word is `normal_entry64 NormalPdf` of its argument. A chunk whose lanes are all below `2^-33`
+holds the density at zero and one whose lanes are all at or beyond the zero threshold holds zero
+(`entry_pdf_small`, `entry_pdf_zero`). The regular path (`LaneNormalPdf.v`) is the scalar fast stage's
+candidate on each active lane: the exact half square (`half_square_lane`, `two_prod` in its proved domain),
+the shared exponential stage, which is `reflection_exp64` (`rf_exp_lane`, and `rf_exp_lane_wide` for the
+finite tail's `|s| < 762`), the normalising `two_sum`, the product by the density constant (`mul_dw`, again
+in `two_prod`'s domain) and the scaling by `2^k` (`np_lane`). A lane whose guard test passes holds the
+scalar decision's value (`np_decided`), which the scalar entry returns (`np_entry`, `LaneNormalEntry.v`:
+the first stage and the fast dispatch both return the correctly rounded value), and every other lane takes
+the scalar function. Beyond `|x| = 37` and below the zero threshold, `LaneNormalFinite.v` transcribes
+`finite_tail::lanes::decide` and proves each lane is `normal_finite_density64` (`ft_lane`): the candidate
+words scaled by `2^(k+600)` (`ft_scaled_lane`), the normal-grid test as the scalar `decide_with`
+(`ft_normal_branch`) and the underflow grid's one-unit adjustments and acceptance as the scalar
+`normal_underflow_fast64` (`ft_under_branch`); a lane it does not accept takes the scalar accurate path.
+The cdf, centered and log cdf kernels are not yet covered.
+
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
@@ -407,7 +476,7 @@ the test doesn't settle calls `asinh` itself.
 `atan2_slice` (`atan2/lanes.rs`) takes paired arguments (`y[i]`, `x[i]`) through
 the `Kernel2` form of the framework (`lanes::map2`, the same backend cascade). Each
 lane runs `atan2`'s fast path: the screen (NaNs, zeros, infinities, and the pairs
-whose larger magnitude is outside `[2^-900, 2^900]` or whose ratio is below `2^-900`
+whose larger magnitude is outside `[2^-100, 2^900]` or whose ratio is below `2^-898`
 are the scalar function's), the smaller-over-larger ratio scaled by the exact power
 of two read from the larger's exponent field, the double-word quotient with
 `two_prod`'s residual, `atan t`'s table and series (as `asin`'s, with 64 rows), the

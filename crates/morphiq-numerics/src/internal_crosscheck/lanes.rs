@@ -6,7 +6,7 @@
 //! Every backend this host has is run, so the widths present in the corpus
 //! are the widths of the host's backends (2 on SSE2, 4 on AVX2, 8 on AVX-512F).
 use super::{SplitMix64, String, stage_argument, unit};
-use crate::lanes::{Kernel, chunks};
+use crate::lanes::{Kernel, Kernel2, chunks, chunks2};
 use core::fmt::Write as _;
 use morphiq_numerics_arch::Simd;
 use std::vec;
@@ -526,6 +526,94 @@ fn asinh_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Arguments for the trigonometric kernels: the screens' edges, the multiples
+/// of `π/2` (where the quotient's divisor is smallest and the rounding test
+/// refuses most often), every exceptional encoding, magnitudes through both
+/// reduction regimes and arbitrary encodings, in a random order.
+fn trig_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let mut pool = Vec::new();
+    // `sin`'s and `tan`'s identity thresholds and `cos`'s small-argument limit.
+    for bits in [
+        0x3e57_1374_4912_3ef6_u64,
+        0x3e4d_12ed_0af1_a27e,
+        0x3e60_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+    ] {
+        for d in [-2_i64, -1, 0, 1, 2] {
+            let x = f64::from_bits(bits.wrapping_add_signed(d));
+            pool.push(x);
+            pool.push(-x);
+        }
+    }
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        1,
+        0x000f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    // The nearest doubles to the multiples of `π/2`, and their neighbours.
+    for k in 1..=400_u32 {
+        let x = f64::from(k) * core::f64::consts::FRAC_PI_2;
+        for d in [-1_i64, 0, 1] {
+            pool.push(f64::from_bits(x.to_bits().wrapping_add_signed(d)));
+        }
+    }
+    // Magnitudes through both reduction regimes.
+    for _ in 0..600_usize {
+        let e = i64::try_from(rng.next_u64() % 2098).unwrap() - 1074;
+        let m = rng.next_u64() & ((1 << 52) - 1);
+        let biased = u64::try_from((e + 1023).max(0)).unwrap();
+        let x = f64::from_bits(biased << 52 | m);
+        pool.push(if rng.next_u64() & 1 == 0 { x } else { -x });
+    }
+    // The fast path's bulk.
+    for _ in 0..900_usize {
+        let x = (unit(rng) * 2.0 - 1.0) * 8.0;
+        pool.push(x);
+    }
+    for _ in 0..300_usize {
+        pool.push(f64::from_bits(rng.next_u64()));
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
+/// Chunks of the paired kernel: one line per chunk, its arguments, then the
+/// sines and the cosines the cascade returns for them.
+fn sincos_lines(out: &mut String, pool: &[f64]) {
+    for width in [2_usize, 4, 8] {
+        for chunk in pool.chunks_exact(width) {
+            let mut sine = vec![0.0; width];
+            let mut cosine = vec![0.0; width];
+            crate::trig::lanes::sincos(chunk, &mut sine, &mut cosine);
+            out.push_str("lanes_sincos 1");
+            for x in chunk {
+                write!(out, " {:016x}", x.to_bits()).unwrap();
+            }
+            out.push_str(" :");
+            for y in sine.iter().chain(&cosine) {
+                write!(out, " {:016x}", y.to_bits()).unwrap();
+            }
+            out.push('\n');
+        }
+    }
+}
+
 /// Chunks of the tridiagonal lane kernel on every backend of this host: factors
 /// of random order, scale and (sometimes) overflowing size, and the columns
 /// of a right-hand side, with the words the kernel returns or `err`.
@@ -586,6 +674,356 @@ fn tridiagonal_lines(out: &mut String, rng: &mut SplitMix64) {
     run(out, rng, morphiq_numerics_arch::Neon::new());
 }
 
+/// Arguments for `asin`: the lane tests' corpus (the reference fixture's cases and
+/// every threshold, segment and region edge with neighbours), the ones the
+/// rounding test does not decide, the exceptional encodings and arbitrary
+/// encodings, in a random order.
+fn asin_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let corpus = crate::lanes::tests::asin_corpus();
+    let threshold = f64::from_bits(0x3e57_1374_4912_3ef6);
+    let mut pool: Vec<f64> = corpus
+        .iter()
+        .copied()
+        .filter(|&x| {
+            let a = x.abs();
+            a >= threshold && a < 1.0 && crate::asin::crosscheck_fast(a).2.is_none()
+        })
+        .take(256)
+        .collect();
+    assert!(!pool.is_empty());
+    for bits in [
+        0,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_0042,
+        0x3ff0_0000_0000_0000,
+        0xbff0_0000_0000_0000,
+    ] {
+        pool.push(f64::from_bits(bits));
+    }
+    for _ in 0..6000_usize {
+        let i = usize::try_from(rng.next_u64() % corpus.len() as u64).unwrap();
+        pool.push(corpus[i]);
+        pool.push(f64::from_bits(rng.next_u64()));
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(0.5);
+    }
+    for i in (1..pool.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pool.swap(i, j);
+    }
+    pool
+}
+
+/// One line of a two-argument kernel: the chunk's `y` words then its `x` words,
+/// then the words `chunks2` returns for the pairs on backend `k`.
+fn line2<G: Kernel2, K: Simd>(out: &mut String, name: &str, k: K, ys: &[f64], xs: &[f64]) {
+    let mut zs = vec![0.0; ys.len()];
+    assert_eq!(chunks2::<G, K>(k, ys, xs, &mut zs), ys.len());
+    let fused = k
+        .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+        .is_some();
+    write!(out, "{name} {}", u8::from(fused)).unwrap();
+    for v in ys.iter().chain(xs) {
+        write!(out, " {:016x}", v.to_bits()).unwrap();
+    }
+    out.push_str(" :");
+    for z in &zs {
+        write!(out, " {:016x}", z.to_bits()).unwrap();
+    }
+    out.push('\n');
+}
+
+/// Every chunk of the pairs on every backend of this host, and every fourth pair
+/// on the scalar backend.
+fn backends2<G: Kernel2>(out: &mut String, name: &str, ys: &[f64], xs: &[f64]) {
+    use morphiq_numerics_arch::Scalar;
+    let k = Scalar::new();
+    for (&y, &x) in ys.iter().zip(xs).step_by(4) {
+        let (mut ya, mut xa) = (
+            <Scalar as Simd>::Array::default(),
+            <Scalar as Simd>::Array::default(),
+        );
+        ya.as_mut()[0] = y;
+        xa.as_mut()[0] = x;
+        let z = G::lanes(k, ya, xa);
+        writeln!(
+            out,
+            "{name} 0 {:016x} {:016x} : {:016x}",
+            y.to_bits(),
+            x.to_bits(),
+            z.as_ref()[0].to_bits()
+        )
+        .unwrap();
+    }
+    fn run<G: Kernel2, K: Simd>(out: &mut String, name: &str, k: K, ys: &[f64], xs: &[f64]) {
+        for (cy, cx) in ys.chunks_exact(K::LANES).zip(xs.chunks_exact(K::LANES)) {
+            line2::<G, K>(out, name, k, cy, cx);
+        }
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        run::<G, _>(out, name, Sse2::new(), ys, xs);
+        if let Some(k) = Avx2::try_new() {
+            run::<G, _>(out, name, k, ys, xs);
+        }
+        if let Some(k) = Avx512::try_new() {
+            run::<G, _>(out, name, k, ys, xs);
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        use morphiq_numerics_arch::Neon;
+        run::<G, _>(out, name, Neon::new(), ys, xs);
+    }
+}
+
+/// Pairs for `atan2`: the lane tests' corpus (the reference fixture's cases,
+/// every pair of special values and random pairs over every scale), the pairs the
+/// rounding test does not decide, and more random encodings, in a random order.
+fn atan2_pool(rng: &mut SplitMix64) -> (Vec<f64>, Vec<f64>) {
+    let (cy, cx) = crate::lanes::tests::atan2_corpus();
+    let mut pairs: Vec<(f64, f64)> = Vec::new();
+    for (&y, &x) in cy.iter().zip(&cx) {
+        let (a, b) = (y.abs(), x.abs());
+        let (n, d) = if b < a { (b, a) } else { (a, b) };
+        if n > 0.0
+            && d < f64::INFINITY
+            && n >= d * f64::from_bits(0x07d0_0000_0000_0000)
+            && d >= f64::from_bits(0x39b0_0000_0000_0000)
+        {
+            let form = usize::from(b < a) + 2 * usize::from(x.is_sign_negative());
+            if crate::atan2::crosscheck_fast(n, d, form).2.is_none() && pairs.len() < 256 {
+                pairs.push((y, x));
+            }
+        }
+    }
+    assert!(!pairs.is_empty());
+    for _ in 0..6000_usize {
+        let i = usize::try_from(rng.next_u64() % cy.len() as u64).unwrap();
+        pairs.push((cy[i], cx[i]));
+        pairs.push((
+            f64::from_bits(rng.next_u64()),
+            f64::from_bits(rng.next_u64()),
+        ));
+    }
+    while !pairs.len().is_multiple_of(8) {
+        pairs.push((1.0, 1.0));
+    }
+    for i in (1..pairs.len()).rev() {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+        pairs.swap(i, j);
+    }
+    pairs.into_iter().unzip()
+}
+
+/// Arguments for `erfcx`: the lane tests' corpus sorted into its regions and laid
+/// out in runs of eight, so a chunk of every width is homogeneous and takes its
+/// region's kernel; the edges of every region and of the subnormal boundary,
+/// the scaling limit and the reflection's exponent split; every exceptional
+/// encoding; and chunks that mix them.
+fn erfcx_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let corpus = crate::erfcx::tests::corpus();
+    let mut regions: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for &x in &corpus {
+        let r = if x.is_nan() || x.abs() < 1e-15 || x.is_infinite() || x < -26.6 {
+            continue;
+        } else if x < -0.5 {
+            0
+        } else if x < 16.0 {
+            1
+        } else if x < 512.0 {
+            2
+        } else {
+            3
+        };
+        regions[r].push(x);
+    }
+    let mut edges = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        f64::MAX,
+        f64::MIN,
+        f64::MIN_POSITIVE,
+        5e-324,
+        -5e-324,
+        -0.5,
+        16.0,
+        512.0,
+        1e270,
+        -8.49,
+        -8.5,
+        -8.51,
+        -26.6,
+        -26.63,
+    ];
+    for bits in [
+        0x3c8c_5bf8_91b4_ef6b_u64,
+        0xbc9c_5bf8_91b4_ef69,
+        0xc03a_a0f4_d2e0_63cf,
+        0x7fc2_0dd7_5042_9b6e,
+        0xbfe0_0000_0000_0000,
+        0x4030_0000_0000_0000,
+        0x4080_0000_0000_0000,
+        1e270_f64.to_bits(),
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            edges.push(f64::from_bits(b));
+        }
+    }
+    let mut pool = Vec::new();
+    for region in &regions {
+        let take = region.len().min(1536) / 8 * 8;
+        pool.extend_from_slice(&region[..take]);
+    }
+    // The finite edges of each region in runs of eight, then every edge once.
+    let finite_edges: Vec<f64> = edges.iter().copied().filter(|x| x.is_finite()).collect();
+    for run in finite_edges.chunks(8) {
+        if run.len() == 8 {
+            pool.extend_from_slice(run);
+        }
+    }
+    pool.extend_from_slice(&edges);
+    let mut mixed: Vec<f64> = pool.clone();
+    for &x in &corpus {
+        if x.is_finite() {
+            mixed.push(x);
+        }
+    }
+    for _ in 0..2048 {
+        #[allow(clippy::cast_possible_truncation)] // below the length
+        let j = (rng.next_u64() % mixed.len() as u64) as usize;
+        pool.push(mixed[j]);
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
+/// Arguments for the density: the saturated runs (every lane below `2^-33`, every
+/// lane at or beyond the zero threshold), the regular band and its edges, the
+/// finite tail between 37 and the zero threshold, runs mixing the regions, the
+/// special values, and arbitrary encodings. Runs of eight keep a chunk of any
+/// backend width inside one region where the pool says so.
+fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let zero = f64::from_bits(0x4043_4a42_9ac2_a6bc);
+    let small = f64::from_bits(0x3de0_0000_0000_0000);
+    let mut edges = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE,
+        5e-324,
+        1.0,
+        -1.0,
+        37.0,
+        -37.0,
+        38.0,
+        39.0,
+        -39.0,
+        100.0,
+        1e300,
+        f64::MAX,
+    ];
+    for bits in [
+        small.to_bits(),
+        37.0_f64.to_bits(),
+        zero.to_bits(),
+        39.0_f64.to_bits(),
+        0x7ff8_0000_0000_0001,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            edges.push(f64::from_bits(b));
+            edges.push(-f64::from_bits(b));
+        }
+    }
+    let mut pool: Vec<f64> = Vec::new();
+    let signed = |rng: &mut SplitMix64, magnitude: f64| {
+        if rng.next_u64() & 1 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
+    // Saturated runs: below 2^-33 and at or beyond the zero threshold.
+    for _ in 0..6 {
+        for _ in 0..8 {
+            let m = small * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = zero + 30.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The regular band: log-uniform magnitudes and uniform ones.
+    for _ in 0..16 {
+        for _ in 0..8 {
+            let scale = f64::from_bits((990 + rng.next_u64() % 38) << 52);
+            let m = scale * (1.0 + unit(rng));
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = 37.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The finite tail: between 37 and the zero threshold, whole runs and mixed with the band.
+    for _ in 0..16 {
+        for _ in 0..8 {
+            let m = 37.0 + (zero - 37.0) * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for i in 0..8 {
+            let m = if i % 3 == 0 {
+                37.0 + (zero - 37.0) * unit(rng)
+            } else {
+                37.0 * unit(rng)
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    // Mixed runs: one lane of a region among the others.
+    for _ in 0..10 {
+        for _ in 0..8 {
+            let m = match rng.next_u64() % 4 {
+                0 => small * unit(rng),
+                1 => 37.0 * unit(rng),
+                2 => 37.0 + (zero - 37.0) * unit(rng),
+                _ => zero + 5.0 * unit(rng),
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    for _ in 0..8 {
+        for _ in 0..8 {
+            pool.push(edges[usize::try_from(rng.next_u64() % edges.len() as u64).unwrap()]);
+        }
+    }
+    for _ in 0..4 {
+        for _ in 0..8 {
+            pool.push(f64::from_bits(rng.next_u64()));
+        }
+    }
+    pool.extend_from_slice(&edges);
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -594,7 +1032,37 @@ pub(super) fn write(out: &mut String) {
     backends::<crate::ln::lanes::Ln>(out, "lanes_ln", true, &ln_pool(&mut rng));
     backends::<crate::ln::lanes::Ln1p>(out, "lanes_ln1p", true, &ln1p_pool(&mut rng));
     tridiagonal_lines(out, &mut rng);
+    let (ys, xs) = atan2_pool(&mut rng);
+    backends2::<crate::atan2::lanes::Atan2>(out, "lanes_atan2", &ys, &xs);
+    backends::<crate::asin::lanes::Asin>(out, "lanes_asin", true, &asin_pool(&mut rng));
+    let trig = trig_pool(&mut rng);
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::SIN }>>(
+        out,
+        "lanes_sin",
+        true,
+        &trig,
+    );
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::COS }>>(
+        out,
+        "lanes_cos",
+        true,
+        &trig,
+    );
+    backends::<crate::trig::lanes::Trig<{ crate::trig::lanes::TAN }>>(
+        out,
+        "lanes_tan",
+        true,
+        &trig,
+    );
+    sincos_lines(out, &trig);
     backends::<crate::asinh::lanes::Asinh>(out, "lanes_asinh", true, &asinh_pool(&mut rng));
+    backends::<crate::erfcx::lanes::Erfcx>(out, "lanes_erfcx", true, &erfcx_pool(&mut rng));
+    backends::<crate::normal_distribution::lanes::Normal<0>>(
+        out,
+        "lanes_normal_pdf",
+        true,
+        &normal_pdf_pool(&mut rng),
+    );
     backends::<crate::log2::lanes::Radix<false>>(
         out,
         "lanes_log2",

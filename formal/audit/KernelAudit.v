@@ -1989,7 +1989,7 @@ Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
-Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneTridiagonal.
+Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalCentral.
 Print Assumptions Binary64.LaneModel.flt_abs_bits.
 Print Assumptions Binary64.LaneModel.active_iff.
 Print Assumptions Binary64.LaneModel.scale_by_pow2.
@@ -2012,6 +2012,30 @@ Print Assumptions LaneLogRadix.log2_lanes_ok.
 Print Assumptions LaneLogRadix.log10_lanes_ok.
 Print Assumptions LaneAsinh.ah_log_lane.
 Print Assumptions LaneAsinh.asinh_lanes_ok.
+Print Assumptions LaneAsin.as_series_lane.
+Print Assumptions LaneAsin.asin_lanes_ok.
+Print Assumptions LaneTrig.tr_fast_lane.
+Print Assumptions LaneTrig.tn_div_lane.
+Print Assumptions LaneTrig.sin_lanes_ok.
+Print Assumptions LaneTrig.cos_lanes_ok.
+Print Assumptions LaneTrig.sincos_lanes_ok.
+Print Assumptions LaneTrig.tan_lanes_ok.
+Print Assumptions LaneAtan2.at_pipeline.
+Print Assumptions LaneAtan2.atan2_lanes_ok.
+Print Assumptions LaneErfcxTable.table_lane_ok.
+Print Assumptions LaneErfcxMiddle.er_middle_lane.
+Print Assumptions LaneErfcxTail.er_rec_small.
+Print Assumptions LaneErfcxTail.er_rec_large.
+Print Assumptions LaneErfcxReflect.rf_value_lane.
+Print Assumptions LaneErfcxYb.ybval_ok.
+Print Assumptions LaneErfcxN.nval_ok.
+Print Assumptions LaneErfcx.erfcx_lanes_ok.
 Print Assumptions LaneTridiagonal.finite_le_max.
 Print Assumptions LaneTridiagonal.lane_solve_some.
 Print Assumptions LaneTridiagonal.lane_solve_none.
+Print Assumptions LaneNormalEntry.normal_entry_decided.
+Print Assumptions LaneNormalFinite.ft_lane.
+Print Assumptions LaneNormalPdfTop.pt_out_ok.
+Print Assumptions LaneNormalCenter.nc_center_lane.
+Print Assumptions LaneNormalCentral.cdf_central_entry.
+Print Assumptions LaneNormalCentral.center_central_decided.

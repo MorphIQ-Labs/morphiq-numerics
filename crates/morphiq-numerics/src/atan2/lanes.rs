@@ -8,7 +8,7 @@
 use morphiq_numerics_arch::Simd;
 
 use super::tables::{HALF_PI, POLY0, SEGMENTS};
-use super::{EPS, SHIFTER, TINY, atan2};
+use super::{EPS, SHIFTER, atan2};
 use crate::lanes::{
     Dw, Kernel2, add_dw, add_f64, decide_relative, fast_two_sum, lanes_mask, two_prod, two_sum,
 };
@@ -16,10 +16,16 @@ use crate::lanes::{
 /// `atan2` as a lane kernel.
 pub(crate) struct Atan2;
 
-/// `2^900` and `2^-900`: the lanes served here have `d` between them, where
-/// the scale `2^-e` and its inverse are normal binary64 numbers.
+/// `2^900` and `2^-100`: the lanes served here have `d` between them, where
+/// the scale `2^-e` and its inverse are normal binary64 numbers and the product
+/// `d * LANE_TINY` below is exact, so that `d * LANE_TINY <= n` is `n/d >= 2^-898` and
+/// the scalar function's tiny-ratio path is never the one a lane would take.
 const TWO_900: f64 = f64::from_bits(0x7830_0000_0000_0000);
-const TWO_M900: f64 = f64::from_bits(0x07b0_0000_0000_0000);
+const TWO_M100: f64 = f64::from_bits(0x39b0_0000_0000_0000);
+/// `2^-898`: the lanes serve ratios `n/d` at least this, so the angle's leading
+/// word (at least half the ratio, less the test's `2^-62`) is at least `2^-900` (where `lane_relative`'s proof starts) and the
+/// scalar function's tiny-ratio threshold `2^-900` is never reached.
+const LANE_TINY: f64 = f64::from_bits(0x07d0_0000_0000_0000);
 
 /// `series` on every lane of the double-word `(t_hi, t_lo)`, `t` in `(0, 1]`.
 #[inline(always)]
@@ -93,8 +99,8 @@ impl Kernel2 for Atan2 {
         // atan2's own screen: NaNs, zeros and infinities, and the pairs whose
         // scale or ratio is outside the lanes' range, are the scalar function's.
         let live = k.and_m(
-            k.and_m(k.le(k.splat(TWO_M900), d), k.le(d, k.splat(TWO_900))),
-            k.le(k.mul(d, k.splat(TINY)), n),
+            k.and_m(k.le(k.splat(TWO_M100), d), k.le(d, k.splat(TWO_900))),
+            k.le(k.mul(d, k.splat(LANE_TINY)), n),
         );
         let live = k.and_m(live, k.le(n, d));
         let live_bits = k.mask_bits(live);
