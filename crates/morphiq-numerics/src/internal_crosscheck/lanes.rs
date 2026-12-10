@@ -910,6 +910,145 @@ fn erfcx_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Inputs for the cdf family's lane kernels: the tiny, central, outer, saturated
+/// and finite-tail bands, runs mixing them, the special values, thresholds with
+/// their neighbours, and arbitrary encodings. Runs of eight keep a chunk of any
+/// backend width inside one region where the pool says so.
+fn normal_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let tail_zero = f64::from_bits(0x4043_4a42_9ac2_a6bc);
+    let small = f64::from_bits(0x3de0_0000_0000_0000);
+    let tiny = f64::from_bits(0x23d0_0000_0000_0000);
+    let mut edges = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE,
+        5e-324,
+        0.25,
+        0.5,
+        1.0,
+        -1.0,
+        8.0,
+        9.0,
+        36.0,
+        37.0,
+        -37.0,
+        38.0,
+        39.0,
+        -39.0,
+        100.0,
+        1e300,
+        f64::MAX,
+    ];
+    for bits in [
+        tiny.to_bits(),
+        small.to_bits(),
+        0.5_f64.to_bits(),
+        8.0_f64.to_bits(),
+        36.0_f64.to_bits(),
+        37.0_f64.to_bits(),
+        tail_zero.to_bits(),
+        39.0_f64.to_bits(),
+        0x7ff8_0000_0000_0001,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            edges.push(f64::from_bits(b));
+            edges.push(-f64::from_bits(b));
+        }
+    }
+    let mut pool: Vec<f64> = Vec::new();
+    let signed = |rng: &mut SplitMix64, magnitude: f64| {
+        if rng.next_u64() & 1 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
+    // Tiny and saturated runs.
+    for _ in 0..4 {
+        for _ in 0..8 {
+            let m = tiny * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = tail_zero + 30.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = 8.0 + 30.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The central band, whole runs and log-uniform magnitudes.
+    for _ in 0..12 {
+        for _ in 0..8 {
+            let scale = f64::from_bits((990 + rng.next_u64() % 38) << 52);
+            let m = (scale * (1.0 + unit(rng))).min(0.5);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = 0.5 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The outer band up to the thresholds, then the deep tail up to 37.
+    for _ in 0..12 {
+        for _ in 0..8 {
+            let m = 0.5 + 8.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for _ in 0..8 {
+            let m = 8.0 + 29.0 * unit(rng);
+            pool.push(signed(rng, m));
+        }
+    }
+    // The finite tail between 37 and the zero threshold, alone and among the band.
+    for _ in 0..14 {
+        for _ in 0..8 {
+            let m = 37.0 + (tail_zero - 37.0) * unit(rng);
+            pool.push(signed(rng, m));
+        }
+        for i in 0..8 {
+            let m = if i % 3 == 0 {
+                37.0 + (tail_zero - 37.0) * unit(rng)
+            } else {
+                37.0 * unit(rng)
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    // Mixed runs: one lane of a region among the others.
+    for _ in 0..10 {
+        for _ in 0..8 {
+            let m = match rng.next_u64() % 5 {
+                0 => tiny * unit(rng),
+                1 => 0.5 * unit(rng),
+                2 => 0.5 + 8.0 * unit(rng),
+                3 => 37.0 + (tail_zero - 37.0) * unit(rng),
+                _ => tail_zero + 5.0 * unit(rng),
+            };
+            pool.push(signed(rng, m));
+        }
+    }
+    for _ in 0..8 {
+        for _ in 0..8 {
+            pool.push(edges[usize::try_from(rng.next_u64() % edges.len() as u64).unwrap()]);
+        }
+    }
+    for _ in 0..4 {
+        for _ in 0..8 {
+            pool.push(f64::from_bits(rng.next_u64()));
+        }
+    }
+    pool.extend_from_slice(&edges);
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
 /// Arguments for the density: the saturated runs (every lane below `2^-33`, every
 /// lane at or beyond the zero threshold), the regular band and its edges, the
 /// finite tail between 37 and the zero threshold, runs mixing the regions, the
@@ -1062,6 +1201,25 @@ pub(super) fn write(out: &mut String) {
         "lanes_normal_pdf",
         true,
         &normal_pdf_pool(&mut rng),
+    );
+    let cdf_pool = normal_cdf_pool(&mut rng);
+    backends::<crate::normal_distribution::lanes::Normal<1>>(
+        out,
+        "lanes_normal_cdf",
+        true,
+        &cdf_pool,
+    );
+    backends::<crate::normal_distribution::lanes::Normal<2>>(
+        out,
+        "lanes_normal_ccdf",
+        true,
+        &cdf_pool,
+    );
+    backends::<crate::normal_distribution::lanes::Normal<3>>(
+        out,
+        "lanes_normal_centered",
+        true,
+        &cdf_pool,
     );
     backends::<crate::log2::lanes::Radix<false>>(
         out,

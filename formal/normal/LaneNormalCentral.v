@@ -10,7 +10,7 @@ From Interval Require Import Tactic.
 From Binary64 Require Import Binary64Add Binary64Mul Binary64Grid IEEE64 IEEE64Add IEEE64Mul IEEE64Eft RoundingConstant RoundingTest Encodings
   LaneModel LaneInt LaneDw LaneTwoProd.
 Require Import StageGappa ErfcxDecision NormalComparisons NormalConstants NormalCentered NormalAccurateDensity
-  NormalCenterCentral NormalTailAnalytic NormalAccurateCentralCdf NormalCdfCentralFast NormalFastDecision NormalDensityDecision NormalCdfRn NormalFastDispatch NormalPublicModel LaneNormalEntry LaneNormalPdf LaneNormalCenter.
+  NormalCenterCentral NormalTailAnalytic NormalAccurateCentralCdf NormalCdfCentralFast NormalFastDecision NormalDensityDecision NormalCdfRn NormalFastDispatch NormalPublicModel NormalCenterSmall NormalCenterFastValue LaneNormalRn LaneNormalEntry LaneNormalPdf LaneNormalCenter.
 Open Scope R_scope.
 
 (** The cdf's central candidate: the series plus one half. *)
@@ -56,13 +56,14 @@ Qed.
 Lemma bpow_split a b : bpow radix2 (a + b) = bpow radix2 a * bpow radix2 b.
 Proof. apply bpow_plus. Qed.
 
-Theorem center_central_decided x h l v : finite x -> bpow radix2 (-450) <= Rabs (B x) <= /2 ->
+Theorem center_central_decided x h l v Zt : finite x -> bpow radix2 (-450) <= Rabs (B x) <= /2 ->
   finite h -> finite l -> B h = rndF (B h + B l) ->
   Rabs ((B h + B l) - normal_center (B x)) <= normal_density_constant * Rabs (B x) * bpow radix2 (-66) ->
+  Rabs (Zt - normal_center (B x)) <= bpow radix2 (-112) * Rabs (normal_center (B x)) ->
   normal_interval_decide64 h l (fmul (b64_abs h) (erfcx_pow2 (-64))) = Some v ->
-  finite v /\ B v = rndF (normal_center (B x)).
+  finite v /\ B v = rndF Zt.
 Proof.
-  intros Fx X Fh Fl Norm Err Dec. destruct X as [Xlo Xhi].
+  intros Fx X Fh Fl Norm Err ZE Dec. destruct X as [Xlo Xhi].
   set (c := normal_density_constant) in *.
   set (u := Rabs (B x)) in *.
   assert (C : 39/100 <= c <= 2/5) by (unfold c, normal_density_constant; split; interval with (i_prec 80)).
@@ -152,14 +153,26 @@ Proof.
   assert (PQ'' : p * (8192 * q) = 8192 * (p * q)) by ring.
   assert (PQpos : 0 < p * q) by (apply Rmult_lt_0_compat; lra).
   assert (PQ3 : p * (q / 1000000) = p * q / 1000000) by (unfold Rdiv; ring).
-  apply (normal_interval_decide_ok h l e T (c * u * q) (m - 54)%Z v Fh Fl Fe);
+  assert (Z112 : bpow radix2 (-112) <= q / 1000).
+  { unfold q. replace (-112)%Z with (-66 + -46)%Z by lia. rewrite bpow_plus.
+    assert (bpow radix2 (-46) <= /1000) by (bpow_num; interval with (i_prec 64)).
+    pose proof (bpow_gt_0 radix2 (-66)). unfold Rdiv. nra. }
+  assert (TZ : Rabs (Zt - T) <= c * u * q / 1000).
+  { eapply Rle_trans; [exact ZE|]. rewrite Tabs.
+    assert (c * u * normal_shape (B x) <= c * u) by nra.
+    assert (0 < c * u) by (apply Rmult_lt_0_compat; lra).
+    assert (bpow radix2 (-112) * (c * u * normal_shape (B x)) <= q / 1000 * (c * u)) by (apply Rmult_le_compat; [apply bpow_ge_0 | nra | exact Z112 | lra]).
+    unfold Rdiv in *. nra. }
+  assert (EZ : Rabs (Zt - S) <= c * u * q + c * u * q / 1000).
+  { replace (Zt - S) with ((Zt - T) + (T - S)) by ring.
+    eapply Rle_trans; [apply Rabs_triang|]. rewrite (Rabs_minus_sym T S). lra. }
+  apply (normal_interval_decide_ok h l e Zt (c * u * q + c * u * q / 1000) (m - 54)%Z v Fh Fl Fe);
     try assumption.
   - lra.
   - lia.
   - rewrite Ev; apply Rmult_le_pos; [apply Rabs_pos | lra].
   - rewrite q53, Ev, PQ''. rewrite PQ' in Lbound. nra.
   - rewrite Ev. rewrite PQ3 in q107. nra.
-  - rewrite Rabs_minus_sym. exact Err.
 Qed.
 
 (** The cdf lane value is the scalar entry's word, which is [rndF Z] for some [Z]
@@ -206,4 +219,57 @@ Proof.
   { rewrite Bv. apply rndF_ge_bpow; [lia|]. change (bpow radix2 (-4)) with (/16). exact Zpos. }
   pose proof (bpow_gt_0 radix2 (-4)).
   apply f64_ext; [rewrite Yv, Bv; reflexivity | rewrite Yv; rewrite <- Bv; lra].
+Qed.
+
+(** The centered lane value is the scalar entry's word. *)
+Theorem center_central_entry x v : finite x -> normal_special64 NormalCentered x = None ->
+  bpow radix2 (-450) <= Rabs (B x) <= /2 ->
+  (let '(h, l) := normal_center_central64 x in
+   normal_interval_decide64 h l (fmul (b64_abs h) (erfcx_pow2 (-64))) = Some v) ->
+  normal_entry64 NormalCentered x = v.
+Proof.
+  intros Fx Sp X Dec.
+  pose proof (centered_regular_rn x Fx Sp (proj1 X)) as [Fy [Zt [ZE Yv]]].
+  pose proof (normal_center_small_input_spec x Fx) as Screen.
+  assert (Rel : forall h l, finite h -> finite l -> B h = rndF (B h + B l) ->
+    Rabs ((B h + B l) - normal_center (B x)) <= normal_density_constant * Rabs (B x) * bpow radix2 (-66) ->
+    normal_interval_decide64 h l (fmul (b64_abs h) (erfcx_pow2 (-64))) = Some v ->
+    normal_entry64 NormalCentered x = v).
+  { intros h l Fh Fl Norm Err D.
+    destruct (center_central_decided x h l v Zt Fx X Fh Fl Norm Err ZE D) as [Fv Bv].
+    pose proof (normal_shape_range (B x) (proj2 X)) as Sh.
+    assert (C : 39/100 <= normal_density_constant <= 2/5) by (unfold normal_density_constant; split; interval with (i_prec 80)).
+    set (c := normal_density_constant) in *.
+    set (u := Rabs (B x)) in *.
+    assert (Tabs : Rabs (normal_center (B x)) = c * u * normal_shape (B x)).
+    { unfold normal_center. fold c. rewrite Rabs_mult, Rabs_mult, (Rabs_pos_eq c) by lra.
+      rewrite (Rabs_pos_eq (normal_shape (B x))) by lra. reflexivity. }
+    pose proof (bpow_gt_0 radix2 (-450)) as P450.
+    assert (Hu : 0 < u) by (apply Rlt_le_trans with (bpow radix2 (-450)); [exact P450 | exact (proj1 X)]).
+    assert (c1 : 39/100 * u <= c * u) by (apply Rmult_le_compat_r; lra).
+    assert (c2 : 39/100 * u * (7/8) <= c * u * normal_shape (B x)) by (apply Rmult_le_compat; lra).
+    assert (u1 : bpow radix2 (-450) <= u) by exact (proj1 X).
+    assert (Tlow : 3/10 * bpow radix2 (-450) <= Rabs (normal_center (B x))) by (rewrite Tabs; lra).
+    assert (Z112 : bpow radix2 (-112) <= /2) by (change (/2) with (bpow radix2 (-1)); apply bpow_le; lia).
+    assert (Zhalf : Rabs (normal_center (B x)) / 2 <= Rabs Zt).
+    { pose proof (Rabs_triang_inv (normal_center (B x)) Zt) as A. rewrite Rabs_minus_sym in A.
+      assert (bpow radix2 (-112) * Rabs (normal_center (B x)) <= /2 * Rabs (normal_center (B x)))
+        by (apply Rmult_le_compat_r; [apply Rabs_pos | exact Z112]).
+      lra. }
+    assert (b453 : bpow radix2 (-453) <= 3/10 * bpow radix2 (-450) / 2).
+    { replace (-453)%Z with (-450 + -3)%Z by lia. rewrite bpow_plus. change (bpow radix2 (-3)) with (/8). lra. }
+    assert (Vlow : bpow radix2 (-453) <= Rabs (B v)).
+    { rewrite Bv. apply abs_round_ge_generic; [exact _ | exact _ | | lra].
+      apply generic_format_bpow; unfold FLT_exp, emin, prec; lia. }
+    assert (Vne : B v <> 0) by (intro Z0; rewrite Z0, Rabs_R0 in Vlow; pose proof (bpow_gt_0 radix2 (-453)); lra).
+    apply f64_ext; [rewrite Yv, Bv; reflexivity | rewrite Yv, <- Bv; exact Vne]. }
+  unfold normal_center_central64 in Dec. destruct (normal_center_small_input x) eqn:Small.
+  - pose proof (normal_center_small_ieee x Fx ltac:(split; [exact (proj1 X) | lra])) as Sm.
+    destruct (normal_center_small64 x) as [h l]. destruct Sm as [Fh [Fl [Norm [_ Err]]]].
+    exact (Rel h l Fh Fl Norm Err Dec).
+  - pose proof (normal_center_regular_ieee x Fx ltac:(split; [lra | exact (proj2 X)])) as Rg.
+    destruct (normal_center_regular64 x) as [h l]. destruct Rg as [Fh [Fl [Norm [_ Err]]]].
+    assert (Pc : 0 <= normal_density_constant * Rabs (B x)) by (unfold normal_density_constant; pose proof (Rabs_pos (B x)); apply Rmult_le_pos; [interval with (i_prec 80) | exact H]).
+    assert (q67 : bpow radix2 (-67) <= bpow radix2 (-66)) by (apply bpow_le; lia).
+    apply (Rel h l Fh Fl Norm ltac:(eapply Rle_trans; [exact Err | apply Rmult_le_compat_l; [exact Pc | exact q67]]) Dec).
 Qed.
