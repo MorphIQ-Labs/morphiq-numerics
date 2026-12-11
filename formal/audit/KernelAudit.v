@@ -1885,7 +1885,7 @@ Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
-Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalCentral.
+Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalRn LaneNormalCentral LaneNormalTail LaneNormalGuard LaneNormalOuter LaneNormalOuterLane LaneNormalRegular LaneNormalFiniteTail LaneNormalFirst LaneNormalCdfTop LaneNormalCdfKernel.
 Print Assumptions Binary64.LaneModel.flt_abs_bits.
 Print Assumptions Binary64.LaneModel.active_iff.
 Print Assumptions Binary64.LaneModel.scale_by_pow2.
@@ -1935,3 +1935,24 @@ Print Assumptions LaneNormalPdfTop.pt_out_ok.
 Print Assumptions LaneNormalCenter.nc_center_lane.
 Print Assumptions LaneNormalCentral.cdf_central_entry.
 Print Assumptions LaneNormalCentral.center_central_decided.
+Print Assumptions LaneNormalCentral.center_central_entry.
+Print Assumptions LaneNormalRn.centered_regular_rn.
+Print Assumptions LaneNormalTail.nt_lane.
+Print Assumptions LaneNormalGuard.guard_decide.
+Print Assumptions LaneNormalGuard.normal_tail_lower.
+Print Assumptions LaneNormalOuter.cdf_neg_entry.
+Print Assumptions LaneNormalOuter.cdf_pos_entry.
+Print Assumptions LaneNormalOuter.centered_outer_entry.
+Print Assumptions LaneNormalRegular.reg_cdf_lane.
+Print Assumptions LaneNormalRegular.reg_cent_lane.
+Print Assumptions LaneNormalFiniteTail.ftt_core.
+Print Assumptions LaneNormalFiniteTail.ft_tail_lane.
+Print Assumptions LaneNormalFirst.cf_parts_lane.
+Print Assumptions LaneNormalFirst.cf_entry_cent.
+Print Assumptions LaneNormalFirst.cf_entry_cdf.
+Print Assumptions LaneNormalFirst.special_none_central.
+Print Assumptions LaneNormalCdfTop.cr_out_ok.
+Print Assumptions LaneNormalCdfTop.sat_half.
+Print Assumptions LaneNormalCdfTop.ct_out_ok.
+Print Assumptions LaneNormalCdfKernel.entry_cdf_far.
+Print Assumptions LaneNormalCdfKernel.ck_out_ok.

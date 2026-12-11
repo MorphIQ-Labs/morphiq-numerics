@@ -156,7 +156,8 @@ pub(super) fn scaled_erfcx<K: Simd>(k: K, x: K::F) -> Dw<K> {
         k.mul(k.mul(k.splat(2.0), z.0), f.0),
         k.splat(tables::TWO_INV_SQRT_PI.0),
     );
-    two_sum(k, f.0, k.add(f.1, k.mul(z.1, derivative)))
+    // |f.0| dominates the corrected low word, as in the scalar `Dw::fast_sum`.
+    fast_two_sum(k, f.0, k.add(f.1, k.mul(z.1, derivative)))
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
