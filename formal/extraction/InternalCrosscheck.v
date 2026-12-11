@@ -901,7 +901,7 @@ Definition x_lanes_normal_pdf (fma : Z) (xs : list Z) : list Z :=
 From Binary64 Require Import IEEE64Add.
 (** The cdf family's lane kernels: [cdf], its complement (the argument negated
     except NaN) and [centered]. *)
-Definition ccdf_arg (xs : list Z) : vec :=
+Definition ccdf_arg (xs : list Z) : LaneModel.vec :=
  fun i => let v := lane_vec xs i in if is_nan 53 1024 v then v else fneg v.
 Definition x_lanes_normal_cdf (fma : Z) (xs : list Z) : list Z :=
  map (fun i => bits_of_b64 (LaneNormalCdfKernel.ck_out (Z.eqb fma 1) (length xs) (Nat.eqb (length xs) 2) (lane_vec xs) i)) (seq 0 (length xs)).
