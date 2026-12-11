@@ -33,7 +33,8 @@
 #      arguments; the bivariate normal's scalar kernel (formal/bivariate/BvnKernel.v)
 #      is extracted separately (formal/extraction/BvnCrosscheck.v, bvndriver.ml) and
 #      runs on the bvn lines of the internal corpus, with the library functions it
-#      calls given by the results the Rust recorded. Write the arguments first with
+#      calls given by the results the Rust recorded. The internal corpus is replayed
+#      in parallel processes (scripts/formal_replay.sh). Write the arguments first with
 #        cargo run --locked -p morphiq-numerics-reference --bin crosscheck-corpus > target/crosscheck.txt
 #        MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked -p morphiq-numerics --features simd,std --lib internal_crosscheck -- --ignored
 #        ./scripts/write_gappa_proofs.sh target/gappa-proofs   (in the certificates image)
@@ -127,6 +128,7 @@ corpus=$(realpath "$1")
 icorpus=$(realpath "$2")
 proofs=$(realpath "$3")
 cd "$(dirname "$0")/.."
+root=$PWD
 
 sha256sum --check --quiet formal/binding.sha256
 binding_identity=$(sha256sum formal/binding.sha256)
@@ -362,7 +364,7 @@ if [ -e "$build/extraction/InternalCrosscheck.v" ]; then
   && timed internal-extraction coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../q Q -R ../gappa "" InternalCrosscheck.v \
   && timed internal-ocaml compile_extraction -o internalcrosscheck internalcrosscheck.mli internalcrosscheck.ml internaldriver.ml \
   && echo "extraction: running internalcrosscheck" \
-  && timed internal-corpus ./internalcrosscheck "$icorpus") > "$work/internal_crosscheck.log" 2> "$work/internal_crosscheck.err" &
+  && timed internal-corpus "$root/scripts/formal_replay.sh" ./internalcrosscheck "$icorpus") > "$work/internal_crosscheck.log" 2> "$work/internal_crosscheck.err" &
 internal_crosscheck=$!
 fi
 bvn_crosscheck=
