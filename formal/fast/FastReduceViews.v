@@ -1,6 +1,6 @@
 From Coq Require Import Reals ZArith Lia List Bool.
 From Binary64 Require Import IEEE64 Reduce Energy ReductionBatch.
-Require Import FastReduceBinary FastReduceEntry.
+Require Import FastReduceBinary FastReduceEntry FastReduceScan.
 Import ListNotations.
 
 Definition shape_ok (real imaginary : view) (out : list f64) :=
@@ -70,9 +70,47 @@ Proof.
   intros R I. rewrite R,I,combine_pair_projections. reflexivity.
 Qed.
 
+(** Borrowing row zero of a unit-stride view preserves every logical column. *)
+Lemma first_contiguous_row_prefix v :
+  checked_extent v -> (0 < row_count v)%nat ->
+  column_stride v = 1%nat ->
+  row v 0 = firstn (column_count v) (storage v).
+Proof.
+  intros Ext Rows Stride.
+  assert (Bounds : (column_count v <= length (storage v))%nat).
+  { destruct (Nat.eq_dec (column_count v) 0) as [Empty|Nonempty]; [lia|].
+    pose proof (checked_contiguous_end v 0 Ext Stride Rows ltac:(lia)) as End.
+    cbn in End. exact End. }
+  unfold row.
+  transitivity (map (fun c => nth c (storage v) zero) (seq 0 (column_count v))).
+  - apply map_ext. intros c. unfold offset. now rewrite Stride, Nat.mul_1_r.
+  - assert (Prefix : forall n xs, (n <= length xs)%nat ->
+        map (fun c => nth c xs zero) (seq 0 n) = firstn n xs).
+    { induction n as [|n IH]; intros xs Enough; [reflexivity|].
+      destruct xs as [|a xs]; [cbn in Enough; lia|].
+      cbn [seq map firstn nth]. f_equal.
+      rewrite <- seq_shift, map_map. apply IH. cbn in Enough. lia. }
+    apply Prefix. exact Bounds.
+Qed.
+
+Theorem borrowed_split_scan_entry_equivalent real imaginary :
+  checked_extent real -> checked_extent imaginary ->
+  (0 < row_count real)%nat -> (0 < row_count imaginary)%nat ->
+  column_stride real = 1%nat -> column_stride imaginary = 1%nat ->
+  complex_scan_entry
+    (combine (firstn (column_count real) (storage real))
+             (firstn (column_count imaginary) (storage imaginary))) =
+  fast_complex (combine (row real 0) (row imaginary 0)).
+Proof.
+  intros. rewrite <- !first_contiguous_row_prefix by assumption.
+  apply complex_scan_entry_eq.
+Qed.
+
 Print Assumptions invalid_shape_preserves_output.
 Print Assumptions paired_row_length.
 Print Assumptions row_result_independent.
 Print Assumptions accepted_read_bounds.
 Print Assumptions combine_pair_projections.
 Print Assumptions borrowed_pair_row_entry_equivalent.
+Print Assumptions first_contiguous_row_prefix.
+Print Assumptions borrowed_split_scan_entry_equivalent.

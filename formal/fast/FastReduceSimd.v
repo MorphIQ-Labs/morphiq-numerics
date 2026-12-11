@@ -1,7 +1,7 @@
 (** Lane placement of the existing seeded 32-residue graph.
     No floating-point associativity or add-zero identity is assumed. *)
 From Coq Require Import ZArith Lia List Bool.
-From Binary64 Require Import ReductionBatch.
+From Binary64 Require Import IEEE64 Reduce Energy ReductionBatch.
 Require Import FastReduceBinary FastReduceFirstTerm FastReduceIndexed.
 Open Scope Z_scope.
 
@@ -259,6 +259,58 @@ Proof.
   apply merge_pointwise. intros c.
   rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
 Qed.
+
+(** The short distance kernel reduces each eight-leaf subtree to a
+    scalar before the last two levels. This schedule holds for either
+    projection, with no assumption about the term's value or rounding. *)
+Definition distance_subtree8 {A} w (s : tstate A) start : tree A :=
+  let v := vfrom w (fun i => s (start+i)) in
+  match w with
+  | 1 => horizontal 0 (vmerge 3 1 v 0) 0
+  | 2 => horizontal 1 (vmerge 2 2 v 0) 0
+  | 4 => horizontal 2 (vmerge 1 4 v 0) 0
+  | 8 => horizontal 3 (v 0) 0
+  | _ => Tzero
+  end.
+
+Lemma distance_subtree8_exact {A} w (s : tstate A) start :
+  width_ok w -> distance_subtree8 w s start = tmerge 3 s start.
+Proof.
+  intros W.
+  transitivity (tmerge 3 (fun i => s (start+i)) 0).
+  - destruct W as [W|[W|[W|W]]]; subst w; reflexivity.
+  - assert (Shift : forall k c,
+        tmerge k (fun i => s (start+i)) c=tmerge k s (start+c)).
+    { induction k as [|k IH]; intros c; cbn [tmerge]; [reflexivity|].
+      rewrite !IH.
+      now replace (start+(c+2^Z.of_nat k)) with (start+c+2^Z.of_nat k) by lia. }
+    now rewrite Shift, Z.add_0_r.
+Qed.
+
+Definition distance_short_tree {A} w (s : tstate A) : tree A :=
+  Tadd (Tadd (distance_subtree8 w s 0) (distance_subtree8 w s 8))
+       (Tadd (distance_subtree8 w s 16) (distance_subtree8 w s 24)).
+
+Theorem short_distance_schedule_exact {A} w (xs : list A) :
+  width_ok w -> (length xs<=32)%nat ->
+  distance_short_tree w (direct_initial xs) =
+    tmerge 5 (seed_feed 0 xs tinitial) 0.
+Proof.
+  intros W N. unfold distance_short_tree.
+  rewrite !distance_subtree8_exact by exact W.
+  change (tmerge 5 (direct_initial xs) 0 =
+          tmerge 5 (seed_feed 0 xs tinitial) 0).
+  apply merge_pointwise. intros c.
+  rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
+Qed.
+
+(** Padding an incomplete chunk's two borrowed inputs supplies the same
+    positive-zero leaves as the seeded model. A completely empty chunk
+    supplies the positive-zero root of all its internal edges. *)
+Theorem short_distance_padding :
+  distance_term64 (zero, zero) = zero /\
+  fmul zero zero = zero /\ fadd zero zero = zero.
+Proof. repeat split; reflexivity. Qed.
 
 Print Assumptions vector_scalar_feed.
 Print Assumptions all_lengths_all_widths.

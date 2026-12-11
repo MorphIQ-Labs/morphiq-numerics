@@ -190,6 +190,16 @@ impl<'a> RowBatch<'a> {
         (&self.data[start..end], self.column_stride)
     }
 
+    /// Borrow the first logical row when its components are contiguous.
+    #[inline]
+    pub(crate) fn first_contiguous_row(self) -> Option<&'a [f64]> {
+        if self.rows != 0 && self.column_stride == 1 {
+            self.data.get(..self.columns)
+        } else {
+            None
+        }
+    }
+
     /// A complete pair row, borrowed only from this view's original storage.
     /// Address equality checks the imaginary origin; it never grants access
     /// beyond either borrow. Minimal 2*n-1 real spans deliberately return None.

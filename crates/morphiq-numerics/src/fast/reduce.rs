@@ -46,7 +46,16 @@ fn merge(mut partials: [f64; PARTIALS]) -> f64 {
     partials[0]
 }
 
+#[inline]
 fn distance_core(x: &[f64], y: &[f64]) -> EnergyPair {
+    if x.len() <= PARTIALS {
+        return morphiq_numerics_arch::dispatch(lanes::ShortDistance { x, y });
+    }
+    distance_core_long(x, y)
+}
+
+#[inline(never)]
+fn distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
     let (xb, xt) = x.as_chunks::<PARTIALS>();
     let (yb, yt) = y.as_chunks::<PARTIALS>();
     let (mut distance, mut energy) = if let Some((x, y)) = xb.first().zip(yb.first()) {
@@ -165,10 +174,10 @@ pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionErro
 fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
     let mut pair = fast;
     if fast.squared_distance.is_nan() {
-        pair.squared_distance = crate::reduce::nan_result(x, y);
+        pair.squared_distance = first_dense_pair_nan(x, y);
     }
     if fast.reference_energy.is_nan() {
-        pair.reference_energy = crate::reduce::nan_result(y, &[]);
+        pair.reference_energy = first_dense_nan(y);
     }
     let distance_infinite = fast.squared_distance.is_infinite();
     let energy_infinite = fast.reference_energy.is_infinite();
@@ -388,9 +397,23 @@ pub fn complex_energy_rows_into(
 #[inline(never)]
 fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f64]) {
     if supported_length(real.columns()) {
-        if out.len() == 1 {
+        if let [value] = out {
             if let Some(pairs) = real.native_pair_row(*imaginary, 0) {
-                out[0] = run_single_pair(pairs);
+                *value = run_single_pair(pairs);
+                return;
+            }
+            if let Some((re, im)) = real
+                .first_contiguous_row()
+                .zip(imaginary.first_contiguous_row())
+            {
+                let fast = morphiq_numerics_arch::dispatch(SingleSplit { re, im });
+                *value = if fast.is_finite() {
+                    fast
+                } else if fast.is_nan() {
+                    first_split_nan(re, im)
+                } else {
+                    ordered_complex_row(real, imaginary, 0)
+                };
                 return;
             }
         } else if let Some(pairs) = real.native_pair_rows(*imaginary) {
@@ -406,6 +429,41 @@ fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f6
         }
     }
     run_independent_rows(real, imaginary, out);
+}
+
+// The public shape check and checked row borrows give equal-length slices.
+// The same spans feed the arithmetic and the exceptional payload scan.
+struct SingleSplit<'a> {
+    re: &'a [f64],
+    im: &'a [f64],
+}
+
+impl WithSimd for SingleSplit<'_> {
+    type Output = f64;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> f64 {
+        let columns = self.re.len();
+        if S::LANES == 1 {
+            complex_chunks::<1, 1>(self.re, self.im, columns)
+        } else {
+            lanes::complex::<S, false>(s, self.re, self.im, columns)
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn first_split_nan(re: &[f64], im: &[f64]) -> f64 {
+    for (&re, &im) in re.iter().zip(im) {
+        if re.is_nan() {
+            return re;
+        }
+        if im.is_nan() {
+            return im;
+        }
+    }
+    f64::from_bits(crate::reduce::CANONICAL_NAN)
 }
 
 /// A single result has no batch plan to amortize. The row-local capability
@@ -494,11 +552,57 @@ fn ordered_pair_row(pairs: &[f64]) -> f64 {
 // `interleaved_scan`). Select it with one scan instead of recomputing the
 // ordered sum. An infinite tree value needs the ordered owner.
 
+const NAN_SCAN_BLOCK: usize = 8;
+
+// A block predicate deliberately visits every element without an early exit.
+// It only admits skipping a block. The returned payload always comes from
+// an ordered walk of the first matching block or the final partial block.
+#[inline(always)]
+fn block_has_nan(block: &[f64; NAN_SCAN_BLOCK]) -> bool {
+    let [a, b, c, d, e, f, g, h] = *block;
+    a.is_nan()
+        | b.is_nan()
+        | c.is_nan()
+        | d.is_nan()
+        | e.is_nan()
+        | f.is_nan()
+        | g.is_nan()
+        | h.is_nan()
+}
+
+#[cold]
+#[inline(never)]
+fn first_dense_nan(values: &[f64]) -> f64 {
+    let (blocks, tail) = values.as_chunks::<NAN_SCAN_BLOCK>();
+    let selected = blocks.iter().find(|block| block_has_nan(block));
+    let slice = selected.map_or(tail, |block| &block[..]);
+    slice
+        .iter()
+        .copied()
+        .find(|value| value.is_nan())
+        .unwrap_or(f64::from_bits(crate::reduce::CANONICAL_NAN))
+}
+
+// The public distance entry has already checked the lengths. Matching blocks
+// and tails therefore follow the same x-before-y order as the scalar scan.
+#[cold]
+#[inline(never)]
+fn first_dense_pair_nan(x: &[f64], y: &[f64]) -> f64 {
+    let (xb, xt) = x.as_chunks::<NAN_SCAN_BLOCK>();
+    let (yb, yt) = y.as_chunks::<NAN_SCAN_BLOCK>();
+    for (x, y) in xb.iter().zip(yb) {
+        if block_has_nan(x) | block_has_nan(y) {
+            return first_split_nan(x, y);
+        }
+    }
+    first_split_nan(xt, yt)
+}
+
 /// Uncertified native-pair row: interleaved storage is already in NaN order.
 #[inline]
 fn pair_row_fallback(fast: f64, pairs: &[f64]) -> f64 {
     if fast.is_nan() {
-        crate::reduce::nan_result(pairs, &[])
+        first_dense_nan(pairs)
     } else {
         ordered_pair_row(pairs)
     }

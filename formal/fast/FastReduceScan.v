@@ -223,7 +223,73 @@ Proof.
   destruct (isnan (C64 xs)) eqn:N; [symmetry; now apply complex_owner_scan | reflexivity].
 Qed.
 
+(** The dense predicate may inspect a whole block speculatively. Only its
+    Boolean result is used until the first matching block has been chosen. *)
+Lemma first_nan_one_append xs ys :
+  first_nan (xs ++ ys) [] =
+    match first_nan xs [] with Some v => Some v | None => first_nan ys [] end.
+Proof.
+  induction xs as [|a xs IH]; [reflexivity|].
+  cbn [app first_nan]. destruct (isnan a); [reflexivity|exact IH].
+Qed.
+
+Lemma first_nan_one_empty xs :
+  existsb isnan xs = false -> first_nan xs [] = None.
+Proof.
+  induction xs as [|a xs IH]; [intros _; reflexivity|].
+  cbn [existsb first_nan].
+  destruct (isnan a); [discriminate|exact IH].
+Qed.
+
+Definition dense_block_scan (blocks : list (list f64)) tail : f64 :=
+  match find (existsb isnan) blocks with
+  | Some block => scan_nan block []
+  | None => scan_nan tail []
+  end.
+
+Theorem dense_block_scan_exact blocks tail :
+  dense_block_scan blocks tail = scan_nan (concat blocks ++ tail) [].
+Proof.
+  unfold dense_block_scan, scan_nan.
+  induction blocks as [|block rest IH]; [reflexivity|].
+  cbn [find concat]. rewrite <- app_assoc, first_nan_one_append.
+  destruct (existsb isnan block) eqn:E.
+  - destruct (first_nan_some block [] (or_introl E)) as [v V].
+    now rewrite V.
+  - rewrite (first_nan_one_empty _ E). exact IH.
+Qed.
+
+Lemma interleave_append xs ys :
+  interleave (xs ++ ys) = interleave xs ++ interleave ys.
+Proof. induction xs as [|[a b] rest IH]; cbn; [reflexivity|now rewrite IH]. Qed.
+
+Lemma interleave_block_predicate xs :
+  existsb isnan (interleave xs) =
+    (existsb isnan (map fst xs) || existsb isnan (map snd xs)).
+Proof.
+  induction xs as [|[a b] xs IH]; [reflexivity|].
+  cbn [interleave existsb map fst snd]. rewrite IH.
+  destruct (isnan a), (isnan b),
+    (existsb isnan (map fst xs)), (existsb isnan (map snd xs)); reflexivity.
+Qed.
+
+(** The OR of two component-block predicates is the interleaved block
+    predicate. The first matching block still scans real before imaginary. *)
+Theorem dense_paired_block_scan_exact (blocks : list (list (f64*f64))) tail :
+  dense_block_scan (map interleave blocks) (interleave tail) =
+  scan_nan (map fst (concat blocks ++ tail)) (map snd (concat blocks ++ tail)).
+Proof.
+  rewrite dense_block_scan_exact.
+  assert (Merge : concat (map interleave blocks) = interleave (concat blocks)).
+  { induction blocks as [|block rest IH]; cbn [map concat]; [reflexivity|].
+    now rewrite interleave_append, IH. }
+  rewrite Merge, <- interleave_append.
+  apply interleaved_scan.
+Qed.
+
 Print Assumptions core_nan_term.
 Print Assumptions pair_scan_entry_eq.
 Print Assumptions complex_scan_entry_eq.
 Print Assumptions interleaved_scan.
+Print Assumptions dense_block_scan_exact.
+Print Assumptions dense_paired_block_scan_exact.

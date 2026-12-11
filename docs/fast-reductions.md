@@ -68,13 +68,22 @@ K(n) = 1 + ceil(log2 n)    for n < 32
        ceil(n/32) + 5     otherwise.
 ```
 
-Zero initial additions and merges with empty partials are exact. Their pruning
-in the proof, not a different runtime grouping, explains the short-input depth.
+Zero initial additions and merges with empty partials are exact. Pruning them
+in the proof accounts for the short-input depth.
 
 The common length premise is `(K(n)+2)u < 1`, for `u=2^-53`. It holds exactly
 through `n=2^58-256`. Under that premise, each **finite computed tree root**
 certifies all relevant intermediates and original operands finite. Product
 underflow is included in the bound; there is no magnitude-screening window.
+
+Dense distance inputs and native pairs screen eight stored values at a time
+during NaN payload selection. Each Boolean predicate skips a block only when
+every value is non-NaN. The ordered walk within the first matching block
+retains the original payload, including its sign and signaling bits.
+For distance, matching component blocks are paired by logical index.
+`FastReduceScan.dense_block_scan_exact` and
+`dense_paired_block_scan_exact` prove correspondence including the remaining
+partial block.
 
 Each output selects its own certified tree result. An output failing its
 certificate returns the corresponding existing ordered owner's bits. D and E
@@ -189,6 +198,12 @@ the same scalar graph, finite certificate and original-pair fallback apply.
 Minimal component spans and independent strides remain valid and use their
 borrowed routes, including the existing row-local pair capability where valid.
 Unit-stride components retain separate lane squares and addition.
+A single row with unit column stride in both views borrows each logical prefix
+once. Those same checked slices feed its grouped arithmetic and, for a NaN
+root, its in-order real-before-imaginary scan. The scan excludes padding past
+the logical end. Infinite outputs still go through the ordered owner.
+`FastReduceViews.borrowed_split_scan_entry_equivalent` establishes equivalence
+to the original logical row and output selection.
 
 For canonical column-major components (row stride one, column stride equal
 to row count), each original matrix extent is checked independently. In the
@@ -213,7 +228,16 @@ generic function, not a captured arithmetic callback: it must remain inside
 the selected backend's target-feature envelope. The complete release-library
 test binary is checked by `scripts/check_lane_codegen.sh`, including outlined
 helpers rather than only the selected top-level vector wrappers.
-Distance/reference energy keeps its original seeded scalar implementation.
+Distance/reference energy uses four adjacent eight-leaf subtrees for lengths
+through 32. The distance and reference-energy lanes form their separate rounded
+terms from the same pair of input loads. Each subtree reduces to two scalar
+roots before the last two levels. For a partial row, only its incomplete chunk
+uses two eight-element inputs padded with positive zeros. Wholly absent chunks
+supply positive-zero roots, the exact result of all their zero-leaf additions.
+Longer rows use the seeded residue accumulators. The Coq results
+`short_distance_schedule_exact` and `short_distance_padding` in
+`FastReduceSimd.v` establish the same tree for either projection at all lane
+widths and the exact bits of the padded leaves and zero-only roots.
 Generic component strides use direct checked logical-column lookup, including
 zero strides. The first 32 present terms seed their residues, absent seeds stay
 positive zero, and later columns update `column % 32` in order. No cycling

@@ -184,6 +184,93 @@ fn short<S: Simd, const PAIRS: bool, const FULL: bool>(
     s.horizontal_adjacent(merge4(s, a, b, c, d))
 }
 
+/// Short distance and reference-energy reduction over two equal-length slices.
+pub(super) struct ShortDistance<'a> {
+    pub(super) x: &'a [f64],
+    pub(super) y: &'a [f64],
+}
+
+impl WithSimd for ShortDistance<'_> {
+    type Output = super::EnergyPair;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> Self::Output {
+        let (x, xt) = self.x.as_chunks::<8>();
+        let (y, yt) = self.y.as_chunks::<8>();
+        let (a, b, c, d) = if let ([a, b, c, d], [e, f, g, h]) = (x, y) {
+            (
+                distance_subtree8(s, a, e),
+                distance_subtree8(s, b, f),
+                distance_subtree8(s, c, g),
+                distance_subtree8(s, d, h),
+            )
+        } else {
+            // Only the chunk containing the logical end needs a padded load.
+            // Subsequent chunks are all +0, including all their internal sums.
+            let mut roots = [(0.0, 0.0); 4];
+            for (root, (x, y)) in roots.iter_mut().zip(x.iter().zip(y)) {
+                *root = distance_subtree8(s, x, y);
+            }
+            if !xt.is_empty() {
+                let mut x_tail = [0.0; 8];
+                let mut y_tail = [0.0; 8];
+                x_tail[..xt.len()].copy_from_slice(xt);
+                y_tail[..yt.len()].copy_from_slice(yt);
+                roots[x.len()] = distance_subtree8(s, &x_tail, &y_tail);
+            }
+            let [a, b, c, d] = roots;
+            (a, b, c, d)
+        };
+        super::EnergyPair {
+            squared_distance: (a.0 + b.0) + (c.0 + d.0),
+            reference_energy: (a.1 + b.1) + (c.1 + d.1),
+        }
+    }
+}
+
+#[inline(always)]
+fn distance_terms<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8], start: usize) -> (S::F, S::F) {
+    let x = s.load_partial(&x[start..start + S::LANES]);
+    let y = s.load_partial(&y[start..start + S::LANES]);
+    let d = s.sub(x, y);
+    (s.mul(d, d), s.mul(y, y))
+}
+
+#[inline(always)]
+fn distance_adjacent<S: Simd>(s: S, a: (S::F, S::F), b: (S::F, S::F)) -> (S::F, S::F) {
+    (s.pairwise_add(a.0, b.0), s.pairwise_add(a.1, b.1))
+}
+
+#[inline(always)]
+fn distance_subtree8<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8]) -> (f64, f64) {
+    let a = distance_terms(s, x, y, 0);
+    let root = if S::LANES == 8 {
+        a
+    } else {
+        let b = distance_terms(s, x, y, S::LANES);
+        let ab = distance_adjacent(s, a, b);
+        if S::LANES == 4 {
+            ab
+        } else {
+            let c = distance_terms(s, x, y, 2 * S::LANES);
+            let d = distance_terms(s, x, y, 3 * S::LANES);
+            let abcd = distance_adjacent(s, ab, distance_adjacent(s, c, d));
+            if S::LANES == 2 {
+                abcd
+            } else {
+                let e = distance_terms(s, x, y, 4);
+                let f = distance_terms(s, x, y, 5);
+                let g = distance_terms(s, x, y, 6);
+                let h = distance_terms(s, x, y, 7);
+                let ef = distance_adjacent(s, e, f);
+                let gh = distance_adjacent(s, g, h);
+                distance_adjacent(s, abcd, distance_adjacent(s, ef, gh))
+            }
+        }
+    };
+    (s.horizontal_adjacent(root.0), s.horizontal_adjacent(root.1))
+}
+
 /// Full blocks seed/update named vector registers. There is no partial array
 /// in the loop, nor any merge before the last residue update. The macro only
 /// expresses the same register schedule at the three supported vector widths.

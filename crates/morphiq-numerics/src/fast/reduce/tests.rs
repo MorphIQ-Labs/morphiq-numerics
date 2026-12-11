@@ -2,6 +2,29 @@ use super::*;
 use std::vec;
 
 #[test]
+fn dense_block_boundaries_preserve_the_first_original_nan_per_output() {
+    let real_nan = f64::from_bits(0xfff0_0000_0000_0123);
+    let imaginary_nan = f64::from_bits(0x7ff8_0000_0000_0456);
+    for earlier in [7, 8, 15, 16, 31, 32] {
+        let mut x = [0.0; 34];
+        let mut y = [0.0; 34];
+        // A created NaN comes first, but the payload comes from the first
+        // original NaN, even when it is at a block boundary or in the tail.
+        x[0] = f64::INFINITY;
+        y[0] = f64::INFINITY;
+        x[earlier + 1] = real_nan;
+        y[earlier] = imaginary_nan;
+        let out = distance_energy(&x, &y).unwrap();
+        assert_eq!(out.squared_distance.to_bits(), imaginary_nan.to_bits());
+        assert_eq!(out.reference_energy.to_bits(), imaginary_nan.to_bits());
+        x[earlier] = real_nan;
+        let out = distance_energy(&x, &y).unwrap();
+        assert_eq!(out.squared_distance.to_bits(), real_nan.to_bits());
+        assert_eq!(out.reference_energy.to_bits(), imaginary_nan.to_bits());
+    }
+}
+
+#[test]
 fn borrowed_pairs_keep_exact_targets_and_every_original_nan_position() {
     assert_eq!(complex_energy(&[]).to_bits(), 0);
     assert_eq!(complex_energy(&[[-0.0, -0.0]]).to_bits(), 0);
@@ -25,6 +48,37 @@ fn borrowed_pairs_keep_exact_targets_and_every_original_nan_position() {
             assert_eq!(complex_energy(&pairs), f64::INFINITY);
             pairs[at] = old;
         }
+    }
+}
+
+#[test]
+fn single_contiguous_row_uses_only_its_original_components() {
+    let real_nan = f64::from_bits(0xfff0_0000_0000_0123);
+    let imaginary_nan = f64::from_bits(0x7ff8_0000_0000_0456);
+    for n in [2, 31, 32, 33, 65] {
+        let mut re = [real_nan; 66];
+        let mut im = [imaginary_nan; 66];
+        re[..n].fill(2.0);
+        im[..n].fill(3.0);
+        let evaluate = |re: &[f64], im: &[f64]| {
+            // Independent row strides have no effect on row zero. Padding
+            // beyond the logical columns contains NaNs and must be ignored.
+            let re = RowBatch::strided(re, 1, n, usize::MAX, 1).unwrap();
+            let im = RowBatch::strided(im, 1, n, 0, 1).unwrap();
+            let mut out = [0.0];
+            complex_energy_rows_into(re, im, &mut out).unwrap();
+            out[0].to_bits()
+        };
+        assert_eq!(evaluate(&re, &im), ((13 * n) as f64).to_bits());
+        im[0] = imaginary_nan;
+        re[n - 1] = real_nan;
+        assert_eq!(evaluate(&re, &im), imaginary_nan.to_bits());
+        re[0] = real_nan;
+        assert_eq!(evaluate(&re, &im), real_nan.to_bits());
+        re[0] = f64::MAX;
+        re[n - 1] = 2.0;
+        im[0] = 3.0;
+        assert_eq!(evaluate(&re, &im), f64::INFINITY.to_bits());
     }
 }
 
@@ -540,8 +594,7 @@ fn length_certificate_uses_the_strict_depth_premise() {
 
 #[test]
 fn every_distance_tail_matches_exact_polynomial_targets() {
-    for tail in 0..32 {
-        let n = 64 + tail;
+    for n in (0..=33).chain(64..96) {
         let x: std::vec::Vec<_> = (0..n).map(|i| (2 * i + 1) as f64).collect();
         let y: std::vec::Vec<_> = (0..n).map(|i| i as f64 - 3.0).collect();
         let count = n as i64;
@@ -553,6 +606,51 @@ fn every_distance_tail_matches_exact_polynomial_targets() {
         for result in [distance_core(&x, &y), distance_energy(&x, &y).unwrap()] {
             assert_eq!(result.squared_distance.to_bits(), d.to_bits());
             assert_eq!(result.reference_energy.to_bits(), e.to_bits());
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn every_required_backend_preserves_short_distance_tree_rounding() {
+    struct Probe<'a> {
+        y: &'a [f64],
+        expected: u64,
+    }
+
+    impl WithSimd for Probe<'_> {
+        type Output = ();
+
+        #[inline(always)]
+        fn with<S: Simd>(self, s: S) {
+            let zeros = [0.0; PARTIALS];
+            let pair = lanes::ShortDistance {
+                x: &zeros[..self.y.len()],
+                y: self.y,
+            }
+            .with(s);
+            assert_eq!(pair.squared_distance.to_bits(), self.expected);
+            assert_eq!(pair.reference_energy.to_bits(), self.expected);
+        }
+    }
+
+    let backends = crate::lanes::tests::backends();
+    let mut y = [0.0; PARTIALS];
+    // The left half is 2^54; the small terms in the right half sum exactly
+    // before the root rounds. An ordered fold loses each of those terms.
+    y[0] = f64::from_bits(0x41a0_0000_0000_0000); // 2^27
+    y[16..19].fill(1.0);
+    for n in 0..=PARTIALS {
+        let expected = match n {
+            0 => 0,
+            1..=18 => 0x4350_0000_0000_0000,
+            _ => 0x4350_0000_0000_0001,
+        };
+        for backend in &backends {
+            backend.vectorize(Probe {
+                y: &y[..n],
+                expected,
+            });
         }
     }
 }

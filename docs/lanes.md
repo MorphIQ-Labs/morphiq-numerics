@@ -333,6 +333,21 @@ words scaled by `2^(k+600)` (`ft_scaled_lane`), the normal-grid test as the scal
 `normal_underflow_fast64` (`ft_under_branch`); a lane it does not accept takes the scalar accurate path.
 The cdf, centered and log cdf kernels are not yet covered.
 
+`formal/normal/LaneNormalCdfKernel.v` and `LaneNormalCdfTop.v` do the same for `cdf`, its complement and
+`centered` (`ck_out_ok`, `ct_out_ok`): every lane's word is `normal_entry64` of its argument. The central
+first stage is `center_first_parts` in every lane (`cf_parts_lane`, `LaneNormalFirst.v`), and a lane its
+interval test accepts is the scalar first stage's value (`cf_entry_cdf`, `cf_entry_cent`). The regular
+path's central candidate is the centered series (`nc_center_lane`) and its outer candidate is the tail on
+`|x|` (`nt_lane`, `LaneNormalTail.v`: the Gaussian, the scaled `erfcx` correction and one exact power of two,
+each the scalar fast tail's words) combined by the sign of `x`. The lane's guard interval is not the
+scalar's decision rule, so a lane it accepts is tied to the entry by rounding stability: the scalar entry
+is `rndF Z` for a `Z` within `2^-112` of the target (`norm_cdf_rn`, `centered_regular_rn`), the candidate
+is within `3*2^-66` of the target, and the interval `|h|*2^-64` pins the rounding of every such `Z`
+(`guard_decide`, `outer_core`, `reg_cdf_lane`, `reg_cent_lane`). Beyond `|x| = 37` the finite tail is
+`normal_finite_tail64` (`ft_tail_lane`) and a lane it rejects takes the accurate path as the scalar entry
+does (`entry_cdf_far`); the saturated chunks are the scalar special values (`entry_cdf_one`,
+`entry_cdf_zero`, `entry_cent_sat`, `sat_half`).
+
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
