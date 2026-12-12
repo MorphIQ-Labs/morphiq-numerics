@@ -8,7 +8,7 @@
 use super::{SplitMix64, String, stage_argument, unit};
 use crate::lanes::{Kernel, Kernel2, chunks, chunks2};
 use core::fmt::Write as _;
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, WithSimd};
 use std::vec;
 use std::vec::Vec;
 
@@ -1274,7 +1274,26 @@ impl Kernel for FastLnNormal {
 
 /// `bounded_normal_quad` on four chunks, one line: its lanes are independent,
 /// so the model runs it as one chunk of four times the width.
+struct QuadLines<'a> {
+    out: &'a mut String,
+    pool: &'a [f64],
+}
+
+impl WithSimd for QuadLines<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn with<K: Simd>(self, k: K) {
+        quad_chunks(self.out, k, self.pool);
+    }
+}
+
+/// [`quad_chunks`] compiled with the backend's features.
 fn quad_lines<K: Simd>(out: &mut String, k: K, pool: &[f64]) {
+    k.vectorize(QuadLines { out, pool });
+}
+
+#[inline(always)]
+fn quad_chunks<K: Simd>(out: &mut String, k: K, pool: &[f64]) {
     let fused = k
         .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
         .is_some();
