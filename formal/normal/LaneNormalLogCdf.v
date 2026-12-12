@@ -216,7 +216,7 @@ Proof.
   { pose proof (normal_tail_fast_ieee (b64_abs (x i)) Fa Dom) as TI. rewrite TF in TI. destruct TI as [Fh0 _]. exact Fh0. }
   assert (Fl : finite l).
   { pose proof (normal_tail_fast_ieee (b64_abs (x i)) Fa Dom) as TI. rewrite TF in TI. destruct TI as [_ [Fl0 _]]. exact Fl0. }
-  unfold lr_pos_cand, lr_complement. unfold dw_at. cbn [fst snd]. 
+  unfold lr_pos_cand, lr_complement. unfold dw_at. cbn [fst snd].
   pose proof (vsel_dw_at (lr_tiny (oc_q fma x)) (lr_tiny_val (oc_q fma x)) (lr_reg_val fma (oc_q fma x)) i) as VS.
   unfold dw_at in VS. unfold normal_log_complement64.
   destruct (erfcx_pow2_ok (-54) ltac:(lia)) as [F54 B54].
