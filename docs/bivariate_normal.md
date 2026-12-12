@@ -646,6 +646,18 @@ saturated argument (`x <= -39` or `y >= 39`), and a lane whose vector result is
 NaN. A lane that is masked out of the quadrature carries a harmless argument
 (`0`) and its result is discarded.
 
+**Proved** (`formal/bivariate/BvnLanes.v`, over the lane model of
+docs/lanes.md): `bv_out_ok`, that each lane of a chunk, at any tables and any
+arguments, holds the word of the scalar evaluator
+(`formal/bivariate/BvnKernel.v`'s `cdf`) at that lane's table; and
+`bv_each_ok`, that with a correlation per lane each holds
+`bivariate_norm_cdf` of its own triple, invalid correlations and repeated ones
+included. The lane `exp` and `norm_cdf` enter by their own lane theorems. The
+model is a transcription: it is tied to the Rust by hash and replayed against
+it on the internal cross-check corpus, and the model holds each table's nodes
+as a list whose length is the Rust `nodes`. The slice driver's cut into chunks
+and its cascade over backends are tested, not proved.
+
 **Checked by** (`bivariate_normal/lanes/tests.rs`, with `src/lanes/tests.rs`'
 backends and `MORPHIQ_LANE_CASES`): bit equality of every lane on every
 backend the CPU has, including the one-lane scalar backend, over the

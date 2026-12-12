@@ -232,6 +232,18 @@ let compute op args =
            String.concat " "
              (List.map show_bits (x_lanes_fast_log_cdf (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
        | [] -> failwith "lanes_fast_log_cdf takes a flag and its words")
+  | "lanes_bvn_one" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_bvn_one (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_bvn_one takes a flag and its words")
+  | "lanes_bvn_each" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_bvn_each (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_bvn_each takes a flag and its words")
   | "lanes_asinh" ->
       (match args with
        | fma :: ws ->

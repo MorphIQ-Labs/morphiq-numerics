@@ -1399,6 +1399,142 @@ fn fast_lines(out: &mut String, rng: &mut SplitMix64) {
     backends::<crate::fast::lanes::LogCdf>(out, "lanes_fast_log_cdf", true, &cdf);
 }
 
+/// The bivariate normal's chunks on backend `k`: one line per chunk, the
+/// correlation (one for the chunk, or one per lane), then `x`, `y` and the
+/// words the kernel returns.
+fn bvn_chunks<K: Simd>(out: &mut String, k: K, one: &[BvnRun], each: &[(f64, f64, f64)]) {
+    use crate::bivariate_normal::BivariateNormal;
+    use crate::bivariate_normal::lanes::{Correlations, chunks};
+    let fused = u8::from(
+        k.mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+            .is_some(),
+    );
+    let mut line = |head: &str, rho: &[f64], points: &[(f64, f64)], table: Correlations<'_>| {
+        let x: Vec<f64> = points.iter().map(|p| p.0).collect();
+        let y: Vec<f64> = points.iter().map(|p| p.1).collect();
+        let mut z = vec![0.0; K::LANES];
+        assert_eq!(chunks(k, &x, &y, table, &mut z), K::LANES);
+        write!(out, "{head} {fused}").unwrap();
+        for v in rho.iter().chain(&x).chain(&y) {
+            write!(out, " {:016x}", v.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for v in &z {
+            write!(out, " {:016x}", v.to_bits()).unwrap();
+        }
+        out.push('\n');
+    };
+    for (rho, points) in one {
+        let table = BivariateNormal::new(*rho).unwrap();
+        for chunk in points.chunks_exact(K::LANES) {
+            line("lanes_bvn_one", &[*rho], chunk, Correlations::One(&table));
+        }
+    }
+    for chunk in each.chunks_exact(K::LANES) {
+        let rho: Vec<f64> = chunk.iter().map(|t| t.0).collect();
+        let points: Vec<(f64, f64)> = chunk.iter().map(|t| (t.1, t.2)).collect();
+        line("lanes_bvn_each", &rho, &points, Correlations::Each(&rho));
+    }
+}
+
+/// A correlation and the points of its chunks.
+type BvnRun = (f64, Vec<(f64, f64)>);
+
+/// A threshold: mostly the quadrature's range, with the deep lower tail (where
+/// the product of the two distribution functions crosses the exact product's
+/// floor), the saturation thresholds and the exceptional values.
+fn bvn_threshold(rng: &mut SplitMix64) -> f64 {
+    let edges: [f64; 12] = [
+        0.0,
+        -0.0,
+        39.0,
+        -39.0,
+        39.0_f64.next_down(),
+        (-39.0_f64).next_up(),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        -24.8,
+        -35.0,
+        1e-300,
+    ];
+    match rng.next_u64() % 8 {
+        0 => edges[(rng.next_u64() % edges.len() as u64) as usize],
+        1 => -20.0 - 12.0 * unit(rng),
+        2 => 80.0 * unit(rng) - 40.0,
+        _ => 12.0 * unit(rng) - 6.0,
+    }
+}
+
+fn bvn_point(rng: &mut SplitMix64) -> (f64, f64) {
+    let x = bvn_threshold(rng);
+    let y = if rng.next_u64().is_multiple_of(8) {
+        x
+    } else {
+        bvn_threshold(rng)
+    };
+    (x, y)
+}
+
+fn bvn_lines(out: &mut String, rng: &mut SplitMix64) {
+    // Every low rule with both signs, its limits, the Genz split and the
+    // closed forms.
+    const RHOS: [f64; 22] = [
+        0.1,
+        -0.1,
+        0.2,
+        0.25,
+        -0.29,
+        0.5,
+        -0.66,
+        0.7,
+        0.75,
+        -0.8,
+        0.89,
+        0.9,
+        -0.924_999_999_999_999_9,
+        0.925,
+        -0.925,
+        0.99,
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1e-17,
+        0.999_999_999_999_999_9,
+    ];
+    let one: Vec<BvnRun> = RHOS
+        .iter()
+        .map(|&rho| (rho, (0..24).map(|_| bvn_point(rng)).collect()))
+        .collect();
+    let mut each = Vec::new();
+    let mut rho = 0.5;
+    for _ in 0..640 {
+        rho = match rng.next_u64() % 16 {
+            0..=4 => rho,
+            5 => f64::NAN,
+            6 => 1.5,
+            7 => 2.0 * unit(rng) - 1.0,
+            _ => RHOS[(rng.next_u64() % RHOS.len() as u64) as usize],
+        };
+        let (x, y) = bvn_point(rng);
+        each.push((rho, x, y));
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    bvn_chunks(out, morphiq_numerics_arch::Neon::new(), &one, &each);
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        bvn_chunks(out, Sse2::new(), &one, &each);
+        if let Some(k) = Avx2::try_new() {
+            bvn_chunks(out, k, &one, &each);
+        }
+        if let Some(k) = Avx512::try_new() {
+            bvn_chunks(out, k, &one, &each);
+        }
+    }
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -1476,4 +1612,5 @@ pub(super) fn write(out: &mut String) {
         &normal_log_cdf_pool(&mut rng),
     );
     fast_lines(out, &mut rng);
+    bvn_lines(out, &mut rng);
 }

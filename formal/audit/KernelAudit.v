@@ -1980,3 +1980,6 @@ Print Assumptions LaneFastCdf.lfc_out_ok.
 Require LaneFastLogCdf.
 Print Assumptions LaneFastLogCdf.llc_table_lane.
 Print Assumptions LaneFastLogCdf.llc_out_ok.
+Require BvnLanes.
+Print Assumptions BvnLanes.bv_out_ok.
+Print Assumptions BvnLanes.bv_each_ok.
