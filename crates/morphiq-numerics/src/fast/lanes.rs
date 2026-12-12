@@ -2,7 +2,7 @@
 use crate::lanes::{Cold, Kernel, cold, cold_arrays, lanes_mask};
 use morphiq_numerics_arch::Simd;
 
-pub(super) struct Cdf;
+pub(crate) struct Cdf;
 
 impl Kernel for Cdf {
     fn scalar(x: f64) -> f64 {
@@ -95,7 +95,7 @@ impl Cold for FinishCdf {
     }
 }
 
-pub(super) struct LogCdf;
+pub(crate) struct LogCdf;
 
 impl Kernel for LogCdf {
     fn scalar(x: f64) -> f64 {

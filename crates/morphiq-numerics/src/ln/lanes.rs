@@ -302,7 +302,7 @@ pub(crate) fn bounded_positive<K: Simd>(k: K, x: K::F) -> K::F {
 
 /// A packet whose caller established finite positive normal inputs.
 #[inline(always)]
-pub(super) fn bounded_normal<K: Simd>(k: K, x: K::F) -> K::F {
+pub(crate) fn bounded_normal<K: Simd>(k: K, x: K::F) -> K::F {
     let (s, lo, _) = fast_value::<K, true>(k, reduce_normal(k, x));
     k.add(s, lo)
 }
@@ -321,7 +321,7 @@ pub(super) fn bounded_normal_pair<K: Simd>(k: K, a: K::F, b: K::F) -> (K::F, K::
 /// Four independent positive normal packets. Preparing their table and
 /// exponent terms together exposes independent polynomial dependencies.
 #[inline(always)]
-pub(super) fn bounded_normal_quad<K: Simd>(k: K, values: [K::F; 4]) -> [K::F; 4] {
+pub(crate) fn bounded_normal_quad<K: Simd>(k: K, values: [K::F; 4]) -> [K::F; 4] {
     let [a, b, c, d] = values;
     let a = reduce_normal(k, a);
     let b = reduce_normal(k, b);
