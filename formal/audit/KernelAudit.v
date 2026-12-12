@@ -1866,6 +1866,117 @@ Print Assumptions BvnLibrary.library_high_pos_ok.
 Print Assumptions BvnLibrary.library_high_neg_ok.
 Print Assumptions BvnRefineHigh.half_exp.
 Print Assumptions BvnLift.exb_half_rnd.
+
+Require FastReduceGraph FastReduceDepths FastReduceResidues FastReduceTree.
+Require FastReduceBounds FastReduceBinary FastReduceEntry FastReduceViews.
+Require FastReduceReferences FastReduceReferenceTargets FastReduceReferenceBounds.
+Print Assumptions FastReduceGraph.positive_graph_bound.
+Print Assumptions FastReduceGraph.subtraction_composition.
+Print Assumptions FastReduceDepths.K_all_E.
+Print Assumptions FastReduceDepths.K_all_C.
+Print Assumptions FastReduceDepths.length_certificate.
+Print Assumptions FastReduceResidues.every_index_owned.
+Print Assumptions FastReduceResidues.no_duplicate_ownership.
+Print Assumptions FastReduceTree.reduction_depth.
+Print Assumptions FastReduceTree.reduction_target.
+Print Assumptions FastReduceTree.reduction_products.
+Print Assumptions FastReduceBounds.budget_dominance.
+Print Assumptions FastReduceBounds.distance_budget_dominance.
+Print Assumptions FastReduceBinary.within_residue_order.
+Print Assumptions FastReduceBinary.core_finite_terms.
+Print Assumptions FastReduceBinary.E64_real.
+Print Assumptions FastReduceBinary.D64_real.
+Print Assumptions FastReduceBinary.C64_real.
+Print Assumptions FastReduceEntry.E64_bound.
+Print Assumptions FastReduceEntry.D64_bound.
+Print Assumptions FastReduceEntry.C64_bound.
+Print Assumptions FastReduceEntry.checked_length_bound.
+Print Assumptions FastReduceEntry.E_output_independent.
+Print Assumptions FastReduceEntry.pair_D_selection.
+Print Assumptions FastReduceEntry.pair_E_selection.
+Print Assumptions FastReduceEntry.at_most_one_pair_fallback.
+Print Assumptions FastReduceEntry.at_most_one_complex_fallback.
+Print Assumptions FastReduceEntry.fast_D_original_nan.
+Print Assumptions FastReduceEntry.fast_C_original_nan.
+Print Assumptions FastReduceEntry.empty_fast_outputs.
+Print Assumptions FastReduceEntry.failed_length_uses_owner.
+Require FastReduceScan.
+Print Assumptions FastReduceScan.core_nan_term.
+Print Assumptions FastReduceScan.distance_owner_scan.
+Print Assumptions FastReduceScan.energy_owner_scan.
+Print Assumptions FastReduceScan.complex_owner_scan.
+Print Assumptions FastReduceScan.interleaved_scan.
+Print Assumptions FastReduceScan.dense_block_scan_exact.
+Print Assumptions FastReduceScan.dense_paired_block_scan_exact.
+Print Assumptions FastReduceScan.pair_scan_entry_eq.
+Print Assumptions FastReduceScan.complex_scan_entry_eq.
+Print Assumptions FastReduceViews.invalid_shape_preserves_output.
+Print Assumptions FastReduceViews.row_result_independent.
+Print Assumptions FastReduceViews.paired_row_length.
+Print Assumptions FastReduceViews.accepted_read_bounds.
+Print Assumptions FastReduceViews.combine_pair_projections.
+Print Assumptions FastReduceViews.borrowed_pair_row_entry_equivalent.
+Print Assumptions FastReduceViews.first_contiguous_row_prefix.
+Print Assumptions FastReduceViews.borrowed_split_scan_entry_equivalent.
+Print Assumptions FastReduceReferenceTargets.prefix_index_ownership.
+Print Assumptions FastReduceReferenceTargets.prefix_index_unique.
+Print Assumptions FastReduceReferenceBounds.arm_reference_bound.
+Print Assumptions FastReduceReferenceBounds.haswell_reference_bound.
+Print Assumptions FastReduceReferenceBounds.skylakex_reference_bound.
+Print Assumptions FastReduceReferenceBounds.strided_reference_bound.
+Print Assumptions FastReduceReferenceBounds.arm_conjugate_bound.
+Print Assumptions FastReduceReferenceBounds.x86_conjugate_bound.
+Print Assumptions FastReduceReferenceBounds.scalar_reference_bound.
+Print Assumptions FastReduceReferenceBounds.skylakex_short_bound.
+Print Assumptions FastReduceReferenceBounds.x86_conjugate_scalar_bound.
+
+Require FastReduceAccess.
+Print Assumptions FastReduceAccess.same_entry_from_borrowed_spans.
+Print Assumptions FastReduceAccess.checked_span_end.
+Print Assumptions FastReduceAccess.logical_partition.
+Print Assumptions FastReduceAccess.logical_block_extent.
+Print Assumptions FastReduceAccess.terminal_block_needs_no_partner.
+Print Assumptions FastReduceAccess.empty_tail_forms_no_offset.
+Print Assumptions FastReduceAccess.nonempty_tail_starts_in_span.
+Print Assumptions FastReduceAccess.borrowed_block_original_lookup.
+Print Assumptions FastReduceAccess.logical_chunk_residue.
+Print Assumptions FastReduceAccess.complete_columns.
+
+Require FastReduceFirstTerm.
+Print Assumptions FastReduceFirstTerm.bucket_correspondence.
+Print Assumptions FastReduceFirstTerm.first_term_then_ordered_rest.
+Print Assumptions FastReduceFirstTerm.unpopulated_stays_zero.
+Print Assumptions FastReduceFirstTerm.public_pair_bits_unchanged.
+Print Assumptions FastReduceFirstTerm.singleton_pair_bits_unchanged.
+Print Assumptions FastReduceFirstTerm.public_complex_bits_unchanged.
+Print Assumptions FastReduceFirstTerm.seeded_empty_bits.
+Print Assumptions FastReduceFirstTerm.seeded_E_independent.
+Print Assumptions FastReduceFirstTerm.row_public_bits_unchanged.
+
+Require FastReduceSimd.
+Print Assumptions FastReduceSimd.vector_scalar_feed.
+Print Assumptions FastReduceSimd.all_lengths_all_widths.
+Print Assumptions FastReduceSimd.short_schedule_all_widths.
+Print Assumptions FastReduceSimd.native_pair_reads_within_real_owner.
+Print Assumptions FastReduceSimd.checked_row_start.
+Print Assumptions FastReduceSimd.whole_pair_extent.
+Print Assumptions FastReduceSimd.whole_pair_origin.
+Print Assumptions FastReduceSimd.single_pair_steps_irrelevant.
+Print Assumptions FastReduceSimd.single_pair_complete_extent.
+Print Assumptions FastReduceSimd.single_pair_length.
+Print Assumptions FastReduceSimd.column_packet_access.
+Print Assumptions FastReduceSimd.row_packet_partition.
+Print Assumptions FastReduceSimd.row_packet_unique.
+Print Assumptions FastReduceSimd.row_lane_projection.
+Print Assumptions FastReduceSimd.short_row_packet_exact.
+Print Assumptions FastReduceSimd.short_distance_schedule_exact.
+Print Assumptions FastReduceSimd.short_distance_padding.
+
+Require FastReduceIndexed.
+Print Assumptions FastReduceIndexed.indexed_state_exact.
+Print Assumptions FastReduceIndexed.indexed_evaluation_exact.
+Print Assumptions FastReduceIndexed.direct_lookup_safe.
+
 Require TridiagonalProofs.
 Print Assumptions TridiagonalProofs.dominant_sound.
 Print Assumptions TridiagonalProofs.row_sound.
