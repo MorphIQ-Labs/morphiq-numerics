@@ -331,7 +331,6 @@ the scalar function. Beyond `|x| = 37` and below the zero threshold, `LaneNormal
 words scaled by `2^(k+600)` (`ft_scaled_lane`), the normal-grid test as the scalar `decide_with`
 (`ft_normal_branch`) and the underflow grid's one-unit adjustments and acceptance as the scalar
 `normal_underflow_fast64` (`ft_under_branch`); a lane it does not accept takes the scalar accurate path.
-The cdf, centered and log cdf kernels are not yet covered.
 
 `formal/normal/LaneNormalCdfKernel.v` and `LaneNormalCdfTop.v` do the same for `cdf`, its complement and
 `centered` (`ck_out_ok`, `ct_out_ok`): every lane's word is `normal_entry64` of its argument. The central
@@ -347,6 +346,23 @@ is within `3*2^-66` of the target, and the interval `|h|*2^-64` pins the roundin
 `normal_finite_tail64` (`ft_tail_lane`) and a lane it rejects takes the accurate path as the scalar entry
 does (`entry_cdf_far`); the saturated chunks are the scalar special values (`entry_cdf_one`,
 `entry_cdf_zero`, `entry_cent_sat`, `sat_half`).
+
+`formal/normal/LaneNormalLogCdf.v` does the same for `log_cdf` (`lk_out_ok`): every lane's word is
+`normal_entry64 NormalLogCdf` of its argument. The regular path's three candidates are the scalar fast
+words (`central_log_lane`, `neg_log_lane`, `pos_log_lane`): the central cdf plus the ln fallback's logarithm
+(`lr_ln_lane`, from `ll_fb_ln_ok`), the negative tail's exact half square, scaled `erfcx` logarithm and
+`ln 2` (`nt_e_lane`), and the positive tail's `log_complement`, whose regular branch is stage B of `ln_1p`
+on the lane (`stage_b_value_ok`, `formal/ln/LaneLnStageB.v`: the small branch and the table branch, each the
+scalar `stage_b_parts` words). The log guard `2^-62` is the scalar decision `normal_log_decide64`
+(`rl_decided_scalar`), so a lane its test accepts holds the word the scalar fast dispatch returns
+(`reg_log_lane`, `entry_log_dispatch`). Below `-37` the far tail is `formal/normal/LaneNormalLogTail.v`: the
+first stage's table correction and exact half square (`first_lane`, with the `ln` interval test
+`ll_decide_ok`), the moderate candidate (`direct_lane` for the reciprocal logarithm stage, `moderate_lane`) and
+the huge candidate scaled by `2^-480` (`second_lane`), each accepted by the same relative test as the scalar
+`decide_with` (`lane_relative_eq`); a lane is accepted exactly when the scalar far dispatch decides
+(`decide_lane`), and a lane it rejects takes the accurate path as the entry does (`entry_log_far_neg`).
+The positive finite tail negates `normal_finite_tail64` (`ft_tail_lane`, `entry_log_finite_pos`), and the
+saturated chunks are the scalar special values (`entry_log_zero`, `entry_log_inf`).
 
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns

@@ -547,7 +547,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
       - name: The selections' tests
-        run: python3 -m unittest scripts.test_formal_affected scripts.test_formal_relevant scripts.test_formal_families scripts.test_formal_results
+        run: python3 -m unittest scripts.test_formal_affected scripts.test_formal_relevant scripts.test_formal_families scripts.test_formal_results scripts.test_formal_replay
         if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
       - name: Whether the change can affect the proofs
         # A pull request that touches no proof, no file a proof is bound to, no

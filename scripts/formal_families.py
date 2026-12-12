@@ -148,7 +148,8 @@ def make_plan(root, src, graph):
     if Counter(x for f in families.values() for x in f["kernel_entries"]) != Counter(entries):
         raise ValueError("family audits do not partition the complete kernel audit")
     controls = ["scripts/check_formal.sh", "scripts/formal_families.py", "scripts/formal_affected.py",
-                ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh"]
+                ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh",
+                "scripts/formal_replay.sh"]
     controls += [str(p.relative_to(root)) for p in sorted((root / "formal").glob("axioms*.expected"))]
     for name, family in families.items():
         keys = closure(graph, family["roots"])

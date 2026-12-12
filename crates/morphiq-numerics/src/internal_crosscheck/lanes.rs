@@ -1163,6 +1163,64 @@ fn normal_pdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// Inputs for the log-cdf lane kernel: the cdf family's pool, the thresholds of
+/// its saturations and stages with their neighbours, and runs in the far
+/// negative tail (the first stage below 64, the moderate stage below 2^45, the
+/// huge stage up to the overflow threshold), alone and mixed with the finite
+/// positive tail and the ordinary band.
+fn normal_log_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let tail_zero = f64::from_bits(0x4043_3e21_dc3f_3bd8);
+    let overflow = f64::from_bits(0x5ff6_a09e_667f_3bcd);
+    let mut pool = normal_cdf_pool(rng);
+    for bits in [
+        tail_zero.to_bits(),
+        overflow.to_bits(),
+        64.0_f64.to_bits(),
+        0x42c0_0000_0000_0000,
+    ] {
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    // A magnitude in [2^lo, 2^hi), log-uniform in the exponent.
+    let magnitude = |rng: &mut SplitMix64, lo: u64, hi: u64| {
+        f64::from_bits((1023 + lo + rng.next_u64() % (hi - lo)) << 52) * (1.0 + unit(rng))
+    };
+    for _ in 0..10 {
+        for _ in 0..8 {
+            let m = 37.0 + 27.0 * unit(rng);
+            pool.push(-m);
+        }
+        for _ in 0..8 {
+            let m = magnitude(rng, 6, 44);
+            pool.push(-m);
+        }
+        for _ in 0..8 {
+            let m = magnitude(rng, 45, 511).min(overflow * 0.999);
+            pool.push(-m);
+        }
+    }
+    for _ in 0..20 {
+        for _ in 0..8 {
+            let m = match rng.next_u64() % 6 {
+                0 => 37.0 + 27.0 * unit(rng),
+                1 => magnitude(rng, 6, 44),
+                2 => magnitude(rng, 45, 511).min(overflow * 0.999),
+                3 => 37.0 + (tail_zero - 37.0) * unit(rng),
+                4 => 0.5 + 8.0 * unit(rng),
+                _ => 0.5 * unit(rng),
+            };
+            let negative = !rng.next_u64().is_multiple_of(4);
+            pool.push(if negative && m > 37.0 { -m } else { m });
+        }
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -1232,5 +1290,11 @@ pub(super) fn write(out: &mut String) {
         "lanes_log10",
         true,
         &radix_pool(&mut rng, true),
+    );
+    backends::<crate::normal_distribution::lanes::Normal<4>>(
+        out,
+        "lanes_normal_log_cdf",
+        true,
+        &normal_log_cdf_pool(&mut rng),
     );
 }
