@@ -40,7 +40,8 @@ class FamilyPlanTests(unittest.TestCase):
             files[f"formal/extraction/{module}.v"] = ""
             files[f"formal/extraction/{driver}"] = ""
         for name in ["scripts/check_formal.sh", "scripts/formal_families.py", "scripts/formal_affected.py",
-                     ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh", "formal/axioms.expected"]:
+                     ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh", "scripts/formal_replay.sh",
+                     "formal/axioms.expected"]:
             files[name] = "pinned"
         for name, contents in files.items():
             self.write(self.root / name, contents)
