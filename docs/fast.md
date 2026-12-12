@@ -224,6 +224,12 @@ sequence. Inactive lanes receive benign inputs before their arithmetic;
 screened outputs come from the corresponding strong scalar entry. No feature
 changes the selected contract or the scalar result bits.
 
+That the lane kernels return the scalar models' words is machine-checked for the
+`exp`, `exp_coarse`, `ln`, `norm_cdf` and `log_norm_cdf` slices
+(`formal/fast/LaneFast*.v`; [lanes.md](lanes.md) §4 states the theorems and what
+the lane model assumes). The formal gate replays the Rust lane kernels against
+the extracted models on every backend of the corpus host.
+
 The derivation above is distinct from a sampled error result. Independent
 high/low reference fixtures reuse the elementary/normal oracle input bits and
 evaluate the mathematical definitions at 600 and 1000 bits. Both observations

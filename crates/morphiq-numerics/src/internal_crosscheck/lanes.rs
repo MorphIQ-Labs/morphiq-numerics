@@ -1221,6 +1221,165 @@ fn normal_log_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// The bounded exponentials' chunk: lanes when every lane passes the screen,
+/// otherwise the scalar entry per element.
+struct FastExp<E>(core::marker::PhantomData<E>);
+impl<E: crate::exp::bounded::Kernel> Kernel for FastExp<E> {
+    fn scalar(x: f64) -> f64 {
+        crate::exp::bounded::entry::<E>(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        let mut out = K::Array::default();
+        let x = k.load(input);
+        crate::exp::bounded::evaluate::<K, E>(k, x, input.as_ref(), out.as_mut());
+        out
+    }
+}
+
+/// The bounded logarithm's chunk on the general path.
+struct FastLn;
+impl Kernel for FastLn {
+    fn scalar(x: f64) -> f64 {
+        crate::ln::bounded::ln(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        let mut out = K::Array::default();
+        crate::ln::bounded::evaluate_general(k, input.as_ref(), out.as_mut());
+        out
+    }
+}
+
+fn normal_lane(x: f64) -> bool {
+    (f64::MIN_POSITIVE..f64::INFINITY).contains(&x)
+}
+
+/// The bounded logarithm's normal path: `bounded_normal` when every lane is
+/// positive and normal, otherwise the general path.
+struct FastLnNormal;
+impl Kernel for FastLnNormal {
+    fn scalar(x: f64) -> f64 {
+        crate::ln::bounded::ln(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        if input.as_ref().iter().all(|&x| normal_lane(x)) {
+            k.store(crate::ln::lanes::bounded_normal(k, k.load(input)))
+        } else {
+            FastLn::lanes(k, input)
+        }
+    }
+}
+
+/// `bounded_normal_quad` on four chunks, one line: its lanes are independent,
+/// so the model runs it as one chunk of four times the width.
+fn quad_lines<K: Simd>(out: &mut String, k: K, pool: &[f64]) {
+    let fused = k
+        .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+        .is_some();
+    for xs in pool.chunks_exact(4 * K::LANES).step_by(4) {
+        if !xs.iter().all(|&x| normal_lane(x)) {
+            continue;
+        }
+        let values = core::array::from_fn(|i| {
+            let mut a = K::Array::default();
+            a.as_mut()
+                .copy_from_slice(&xs[i * K::LANES..(i + 1) * K::LANES]);
+            k.load(a)
+        });
+        let results = crate::ln::lanes::bounded_normal_quad(k, values);
+        write!(out, "lanes_fast_ln_normal {}", u8::from(fused)).unwrap();
+        for x in xs {
+            write!(out, " {:016x}", x.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for y in results {
+            for y in k.store(y).as_ref() {
+                write!(out, " {:016x}", y.to_bits()).unwrap();
+            }
+        }
+        out.push('\n');
+    }
+}
+
+/// Every reduction index of the bounded exponentials, at three scales.
+fn fast_exp_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let step = core::f64::consts::LN_2 / 1024.0;
+    let mut pool = exp_pool(rng);
+    for j in 0..1024_i32 {
+        for k in [-900, 0, 900] {
+            pool.push(f64::from(k * 1024 + j) * step);
+        }
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
+/// `normal_cdf_pool` with the bounded cdfs' screen, body, far-tail and
+/// saturation edges, and arguments across their accelerated domains.
+fn fast_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let screen = f64::from_bits((1023 - 33) << 52);
+    let body = 0.468_75 * core::f64::consts::SQRT_2;
+    let mut pool = normal_cdf_pool(rng);
+    for x in [screen, body, 8.0, 22.5, crate::normal_distribution::CDF_ONE] {
+        let bits = x.to_bits();
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    // Whole chunks inside one region, then mixed ones.
+    for (lo, hi) in [(0.0, 0.66), (0.66, 8.0), (8.0, 22.5)] {
+        for i in 0..640 {
+            let m = lo + (hi - lo) * unit(rng);
+            pool.push(if (i / 8) % 2 == 0 { -m } else { m });
+        }
+    }
+    for _ in 0..1600 {
+        let m = 24.0 * unit(rng);
+        pool.push(if rng.next_u64().is_multiple_of(2) {
+            -m
+        } else {
+            m
+        });
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
+fn fast_lines(out: &mut String, rng: &mut SplitMix64) {
+    let exp = fast_exp_pool(rng);
+    backends::<FastExp<crate::exp::bounded::Cubic>>(out, "lanes_fast_exp", false, &exp);
+    backends::<FastExp<crate::exp::bounded::Coarse>>(out, "lanes_fast_exp_coarse", false, &exp);
+    let ln = ln_pool(rng);
+    backends::<FastLn>(out, "lanes_fast_ln", true, &ln);
+    backends::<FastLnNormal>(out, "lanes_fast_ln_normal", true, &ln);
+    // Positive normal arguments only, so whole packets reach the quad form.
+    let normal: Vec<f64> = ln.iter().copied().filter(|&x| normal_lane(x)).collect();
+    quad_lines(out, morphiq_numerics_arch::Scalar::new(), &normal);
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    quad_lines(out, morphiq_numerics_arch::Neon::new(), &normal);
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        quad_lines(out, Sse2::new(), &normal);
+        if let Some(k) = Avx2::try_new() {
+            quad_lines(out, k, &normal);
+        }
+        if let Some(k) = Avx512::try_new() {
+            quad_lines(out, k, &normal);
+        }
+    }
+    let cdf = fast_cdf_pool(rng);
+    backends::<crate::fast::lanes::Cdf>(out, "lanes_fast_cdf", true, &cdf);
+    backends::<crate::fast::lanes::LogCdf>(out, "lanes_fast_log_cdf", true, &cdf);
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -1297,4 +1456,5 @@ pub(super) fn write(out: &mut String) {
         true,
         &normal_log_cdf_pool(&mut rng),
     );
+    fast_lines(out, &mut rng);
 }
