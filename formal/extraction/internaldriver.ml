@@ -196,6 +196,12 @@ let compute op args =
            String.concat " "
              (List.map show_bits (x_lanes_normal_centered (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
        | [] -> failwith "lanes_normal_centered takes a flag and its words")
+  | "lanes_normal_log_cdf" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_normal_log_cdf (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_normal_log_cdf takes a flag and its words")
   | "lanes_asinh" ->
       (match args with
        | fma :: ws ->
