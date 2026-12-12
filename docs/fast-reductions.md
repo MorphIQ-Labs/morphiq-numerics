@@ -29,6 +29,12 @@ zero-initialized graph, including empty inputs and nonfinite owner selection;
 intermediate NaN payload propagation is not substituted for original-input
 payload restoration.
 
+For a one-element distance/reference-energy input, the two square terms
+are evaluated directly. Each non-NaN square is nonnegative, including positive
+zero, so merging it with the padded zero residues preserves its bits. The same
+per-output selector and nonfinite fallback apply. The public-bit equivalence
+is proved by `FastReduceFirstTerm.singleton_pair_bits_unchanged`.
+
 The distance/reference API borrows equal-length slices. Scalar complex energy
 borrows `&[[f64; 2]]`, with each element ordered `[real, imaginary]`. The standard
 pair slice makes incomplete pairs unrepresentable and borrows original storage

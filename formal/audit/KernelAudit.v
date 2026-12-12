@@ -1947,6 +1947,7 @@ Print Assumptions FastReduceFirstTerm.bucket_correspondence.
 Print Assumptions FastReduceFirstTerm.first_term_then_ordered_rest.
 Print Assumptions FastReduceFirstTerm.unpopulated_stays_zero.
 Print Assumptions FastReduceFirstTerm.public_pair_bits_unchanged.
+Print Assumptions FastReduceFirstTerm.singleton_pair_bits_unchanged.
 Print Assumptions FastReduceFirstTerm.public_complex_bits_unchanged.
 Print Assumptions FastReduceFirstTerm.seeded_empty_bits.
 Print Assumptions FastReduceFirstTerm.seeded_E_independent.

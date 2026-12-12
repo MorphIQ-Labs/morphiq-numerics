@@ -212,6 +212,49 @@ Proof.
   rewrite (selector_same _ _ _ _ (seeded_E_same (map snd xs))).
   rewrite <- pair_D_selection, <- pair_E_selection. now destruct (fast_pair xs).
 Qed.
+Lemma add_zero_same a : nonnegative_or_nan a -> same (fadd a zero) a.
+Proof.
+  intros [N|S].
+  - right. split; auto using add_nan_l.
+  - destruct (isnan a) eqn:N; [right; split; auto using add_nan_l|].
+    left. destruct a; cbn [isnan is_nan Bsign] in *; try discriminate;
+      try (subst; reflexivity).
+Qed.
+
+Lemma singleton_seeded_core_same {A} (term : A->f64) a :
+  nonnegative_or_nan (term a) -> same (seeded_core term [a]) (term a).
+Proof.
+  intros P.
+  assert (Step : forall b, same b (term a) -> same (fadd b zero) (term a)).
+  { intros b [E|[N M]].
+    - subst. apply add_zero_same, P.
+    - right. split; auto using add_nan_l. }
+  change (same (fadd (fadd (fadd (fadd (fadd (term a) zero) zero) zero) zero) zero)
+    (term a)).
+  do 5 apply Step. apply same_refl.
+Qed.
+
+Definition singleton_pair x y :=
+  let xs := [(x,y)] in
+  let d := distance_term64 (x,y) in
+  let e := square64 y in
+  let owner := distance_energy64 xs in
+  (if finiteb d then d else fst owner,
+   if finiteb e then e else snd owner).
+
+Theorem singleton_pair_bits_unchanged x y :
+  singleton_pair x y = fast_pair [(x,y)].
+Proof.
+  rewrite <- public_pair_bits_unchanged.
+  unfold singleton_pair, seeded_pair. cbn [map snd].
+  replace (length_ok [(x,y)]) with true by reflexivity.
+  rewrite <- (selector_same true _ _ _ (singleton_seeded_core_same distance_term64 (x,y)
+    (distance_seed (x,y)))).
+  rewrite <- (selector_same true _ _ _ (singleton_seeded_core_same square64 y
+    (square_nonnegative y))).
+  reflexivity.
+Qed.
+
 Theorem public_complex_bits_unchanged xs : seeded_complex xs=fast_complex xs.
 Proof.
   unfold seeded_complex.
@@ -244,6 +287,7 @@ Proof.
 Qed.
 
 Print Assumptions public_pair_bits_unchanged.
+Print Assumptions singleton_pair_bits_unchanged.
 Print Assumptions public_complex_bits_unchanged.
 Print Assumptions first_term_then_ordered_rest.
 Print Assumptions seeded_empty_bits.

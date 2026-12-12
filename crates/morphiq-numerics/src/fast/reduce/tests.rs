@@ -610,6 +610,46 @@ fn every_distance_tail_matches_exact_polynomial_targets() {
     }
 }
 
+#[test]
+fn singleton_distance_preserves_independent_outputs_and_special_bits() {
+    let smallest_square_root = f64::from_bits(0x1e60_0000_0000_0000); // 2^-537
+    let tiny = f64::from_bits(0x1e50_0000_0000_0000); // 2^-538
+    let x_nan = 0xfff0_0000_0000_0123;
+    let y_nan = 0x7ff8_0000_0000_0456;
+    let infinity = f64::INFINITY.to_bits();
+    let cases = [
+        (-0.0, 0.0, 0, 0),
+        (0.0, -0.0, 0, 0),
+        (0.0, smallest_square_root, 1, 1),
+        (0.0, tiny, 0, 0),
+        (f64::from_bits(x_nan), 2.0, x_nan, 4.0_f64.to_bits()),
+        (1.0, f64::from_bits(y_nan), y_nan, y_nan),
+        (f64::from_bits(x_nan), f64::from_bits(y_nan), x_nan, y_nan),
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            0x7ff8_0000_0000_0000,
+            infinity,
+        ),
+        (f64::INFINITY, 2.0, infinity, 4.0_f64.to_bits()),
+        (f64::MAX, f64::MAX, 0, infinity),
+        (f64::MAX, -f64::MAX, infinity, infinity),
+    ];
+    for (x, y, distance, energy) in cases {
+        let pair = distance_energy(&[x], &[y]).unwrap();
+        assert_eq!(
+            (
+                pair.squared_distance.to_bits(),
+                pair.reference_energy.to_bits()
+            ),
+            (distance, energy),
+            "inputs ({:016x}, {:016x})",
+            x.to_bits(),
+            y.to_bits()
+        );
+    }
+}
+
 #[cfg(feature = "simd")]
 #[test]
 fn every_required_backend_preserves_short_distance_tree_rounding() {

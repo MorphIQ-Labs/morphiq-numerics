@@ -149,10 +149,34 @@ pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionErro
             reference_energy: 0.0,
         });
     }
+    if let ([x0], [y0]) = (x, y) {
+        // The two square terms are nonnegative, including +0 after underflow.
+        // Adding their positive-zero siblings cannot change a non-NaN term.
+        let difference = x0 - y0;
+        let fast = EnergyPair {
+            squared_distance: difference * difference,
+            reference_energy: y0 * y0,
+        };
+        return finish_distance_pair(fast, x, y);
+    }
+    distance_energy_general(x, y)
+}
+
+// Keep the SIMD remainder and its stack storage outside the singleton entry.
+#[inline(never)]
+fn distance_energy_general(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
     if !supported_length(x.len()) {
         return ordered_pair(x, y);
     }
-    let fast = distance_core(x, y);
+    finish_distance_pair(distance_core(x, y), x, y)
+}
+
+#[inline(always)]
+fn finish_distance_pair(
+    fast: EnergyPair,
+    x: &[f64],
+    y: &[f64],
+) -> Result<EnergyPair, ReductionError> {
     if fast.squared_distance.is_finite() && fast.reference_energy.is_finite() {
         return Ok(fast);
     }
