@@ -212,16 +212,16 @@ the logical end. Infinite outputs still go through the ordered owner.
 to the original logical row and output selection.
 
 For canonical column-major components (row stride one, column stride equal
-to row count), each original matrix extent is checked independently. In the
-one-block domain `n <= 32`, full packets place independent rows in SIMD lanes.
-Sequential borrowed column spans supply the terms; four eight-column subtrees
-and their balanced combination use pointwise additions, never horizontal row
-mixing. Missing columns remain positive-zero leaves with all tree edges.
+to row count), each original matrix extent is checked independently. Through
+33 columns, full packets place independent rows in SIMD lanes. Borrowed column
+spans supply the terms. Column 33 adds to residue zero before the balanced
+merge. Four eight-column subtrees and their combination use pointwise additions
+within each row. Missing columns remain positive-zero leaves with all tree edges.
 Each row independently applies its finite-root certificate and ordered fallback.
-The final incomplete row packet and longer column-major rows retain the direct
+The final incomplete row packet and rows longer than 33 columns use the direct
 row-local route. No packing, transpose or input-sized scratch is used.
-`FastReduceSimd.v` proves all-row pair extents/origin correspondence, column
-packet access and unique partition, and exact row projection of this schedule.
+`FastReduceSimd.v` proves the packet access, row partition, and exact projection
+of both the one-block and single-tail schedules.
 
 Within a single 32-term block, four eight-term subtrees are scheduled early
 without changing any rounded edge. Missing leaves are positive zero and every

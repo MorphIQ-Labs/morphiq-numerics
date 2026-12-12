@@ -326,6 +326,36 @@ fn column_packets_keep_independent_origins_tails_and_exceptional_peers() {
 }
 
 #[test]
+fn column_packet_tail_updates_residue_zero_before_rounding_the_tree() {
+    const ROWS: usize = 9;
+    const COLS: usize = 33;
+    let mut real = [0.0; ROWS * COLS];
+    let imaginary = [0.0; ROWS * COLS];
+    let large_root = f64::from_bits(0x41a0_0000_0000_0000); // 2^27
+    let nan = 0xfff0_0000_0000_0123;
+    for row in 0..ROWS {
+        real[row] = 1.0;
+        real[ROWS + row] = 1.0;
+        real[2 * ROWS + row] = large_root;
+        real[32 * ROWS + row] = 1.0;
+    }
+    real[32 * ROWS + 1] = f64::from_bits(nan);
+    let mut out = [0.0; ROWS];
+    complex_energy_rows_into(
+        RowBatch::column_major(&real, ROWS, COLS).unwrap(),
+        RowBatch::column_major(&imaginary, ROWS, COLS).unwrap(),
+        &mut out,
+    )
+    .unwrap();
+    // The left subtree adds 1+1+1 to 2^54 and rounds up. Adding the tail
+    // after the merge would round down both times.
+    for (row, result) in out.into_iter().enumerate() {
+        let expected = if row == 1 { nan } else { 0x4350_0000_0000_0001 };
+        assert_eq!(result.to_bits(), expected, "row {row}");
+    }
+}
+
+#[test]
 fn generic_logical_lookup_covers_independent_strides_and_every_tail() {
     let padding = f64::from_bits(0xfff0_0000_0000_0bad);
     for columns in 0..=97 {
@@ -1055,7 +1085,7 @@ fn write_fast_reduction_observations() {
         complex_energy_rows_into(re, im, &mut split).unwrap();
         // Replay the same externally checked input bits through every short
         // column-packet/remainder placement without changing the oracle format.
-        if n <= PARTIALS {
+        if n <= PARTIALS + 1 {
             for rows in [1, 3, 7, 8, 9, 17] {
                 let re: std::vec::Vec<_> = x
                     .iter()

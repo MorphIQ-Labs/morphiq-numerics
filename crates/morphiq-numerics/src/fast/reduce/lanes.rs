@@ -20,18 +20,39 @@ impl ColumnTerms<'_, '_> {
     fn next<S: Simd>(&mut self, s: S) -> S::F {
         if let Some(re) = self.real.next() {
             let im = self.imaginary.next().expect("equal checked column counts");
-            let re = s.load_partial(&re[self.row..self.end]);
-            let im = s.load_partial(&im[self.row..self.end]);
-            s.add(s.mul(re, re), s.mul(im, im))
+            self.term(s, re, im)
         } else {
             s.splat(0.0)
+        }
+    }
+
+    #[inline(always)]
+    fn term<S: Simd>(&self, s: S, re: &[f64], im: &[f64]) -> S::F {
+        let re = s.load_partial(&re[self.row..self.end]);
+        let im = s.load_partial(&im[self.row..self.end]);
+        s.add(s.mul(re, re), s.mul(im, im))
+    }
+
+    #[inline(always)]
+    fn first_residue<S: Simd>(&mut self, s: S) -> S::F {
+        let first = self.next(s);
+        if self.real.len() == super::PARTIALS {
+            // Exactly one term revisits residue zero before the tree merges.
+            let re = self.real.next_back().expect("final checked column");
+            let im = self
+                .imaginary
+                .next_back()
+                .expect("equal checked column counts");
+            s.add(first, self.term(s, re, im))
+        } else {
+            first
         }
     }
 }
 
 #[inline(always)]
-fn column_subtree8<S: Simd>(s: S, terms: &mut ColumnTerms<'_, '_>) -> S::F {
-    let ab = s.add(terms.next(s), terms.next(s));
+fn column_subtree8<S: Simd>(s: S, first: S::F, terms: &mut ColumnTerms<'_, '_>) -> S::F {
+    let ab = s.add(first, terms.next(s));
     let cd = s.add(terms.next(s), terms.next(s));
     let left = s.add(ab, cd);
     let ef = s.add(terms.next(s), terms.next(s));
@@ -58,10 +79,10 @@ pub(super) fn column_rows<S: Simd>(
         row,
         end,
     };
-    let a = column_subtree8(s, &mut terms);
-    let b = column_subtree8(s, &mut terms);
-    let c = column_subtree8(s, &mut terms);
-    let d = column_subtree8(s, &mut terms);
+    let a = column_subtree8(s, terms.first_residue(s), &mut terms);
+    let b = column_subtree8(s, terms.next(s), &mut terms);
+    let c = column_subtree8(s, terms.next(s), &mut terms);
+    let d = column_subtree8(s, terms.next(s), &mut terms);
     s.add(s.add(a, b), s.add(c, d))
 }
 

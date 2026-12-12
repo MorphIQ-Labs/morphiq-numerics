@@ -260,6 +260,24 @@ Proof.
   rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
 Qed.
 
+(** A 33rd column updates residue zero before any merge edge.
+    The pointwise schedule projects the same tree in every row lane. *)
+Theorem one_tail_row_packet_exact {A} (prefix : list A) tail row :
+  (length prefix=32)%nat ->
+  let xs := prefix ++ (tail::nil) in
+  row_packet_tree (fun c _ =>
+    let seed := direct_initial xs c in
+    if c =? 0 then Tadd seed (Tleaf tail) else seed) row =
+  tmerge 5 (seed_feed 0 xs tinitial) 0.
+Proof.
+  intros Length. cbn zeta.
+  rewrite row_lane_projection. apply merge_pointwise. intros c.
+  rewrite <- indexed_state_exact. unfold indexed_state.
+  assert (Tail : skipn 32 (prefix ++ tail::nil) = tail::nil).
+  { rewrite skipn_app, skipn_all2 by lia. now rewrite Length. }
+  rewrite Tail. reflexivity.
+Qed.
+
 (** The short distance kernel reduces each eight-leaf subtree to a
     scalar before the last two levels. This schedule holds for either
     projection, with no assumption about the term's value or rounding. *)
@@ -327,3 +345,4 @@ Print Assumptions row_packet_partition.
 Print Assumptions row_packet_unique.
 Print Assumptions row_lane_projection.
 Print Assumptions short_row_packet_exact.
+Print Assumptions one_tail_row_packet_exact.

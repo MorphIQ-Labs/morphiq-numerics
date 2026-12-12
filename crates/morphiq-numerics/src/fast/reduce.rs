@@ -444,7 +444,7 @@ fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f6
             run_pair_rows(pairs, out);
             return;
         }
-        if real.columns() <= PARTIALS
+        if real.columns() <= PARTIALS + 1
             && let Some((real, imaginary)) =
                 real.column_major_rows().zip(imaginary.column_major_rows())
         {

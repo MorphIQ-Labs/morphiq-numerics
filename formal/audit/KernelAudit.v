@@ -1969,6 +1969,7 @@ Print Assumptions FastReduceSimd.row_packet_partition.
 Print Assumptions FastReduceSimd.row_packet_unique.
 Print Assumptions FastReduceSimd.row_lane_projection.
 Print Assumptions FastReduceSimd.short_row_packet_exact.
+Print Assumptions FastReduceSimd.one_tail_row_packet_exact.
 Print Assumptions FastReduceSimd.short_distance_schedule_exact.
 Print Assumptions FastReduceSimd.short_distance_padding.
 
