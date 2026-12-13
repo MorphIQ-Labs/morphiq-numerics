@@ -523,4 +523,3 @@ Proof. exact (normal_zero_sign NormalCentered x s). Qed.
 Theorem normal_log_cdf_zero_negative x s :
   normal_entry64 NormalLogCdf x = B754_zero 53 1024 s -> s = true.
 Proof. exact (normal_zero_sign NormalLogCdf x s). Qed.
-
