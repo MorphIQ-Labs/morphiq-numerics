@@ -24,7 +24,7 @@ const MAX_LANES: usize = 8;
 
 /// Where a batch's tables come from.
 #[derive(Clone, Copy)]
-pub(super) enum Correlations<'a> {
+pub(crate) enum Correlations<'a> {
     /// Every pair at one table.
     One(&'a BivariateNormal),
     /// Pair `i` at correlation `rho[i]`; an invalid one gives NaN.

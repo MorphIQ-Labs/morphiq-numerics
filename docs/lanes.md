@@ -541,8 +541,9 @@ it is a function of a context and not a `Kernel2`. The low-correlation node
 loop runs in lanes with the scalar operation order, on the library's lane
 `exp` and `norm_cdf`; the high-correlation series, the closed-form
 correlations, NaN and saturated pairs, and any lane whose result is NaN call
-the scalar evaluator. The argument and the checks are in
-[bivariate_normal.md](bivariate_normal.md) section 12.
+the scalar evaluator. That every lane of a chunk holds the scalar word is
+proved in `formal/bivariate/BvnLanes.v`; the argument, what the proof assumes
+and the checks are in [bivariate_normal.md](bivariate_normal.md) section 12.
 
 ## 6. Checked by
 
