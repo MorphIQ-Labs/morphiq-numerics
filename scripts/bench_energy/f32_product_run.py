@@ -26,10 +26,20 @@ from f32_products import (
 from f32_run import PROCESSES, ROOT, ROUNDS, require_pinned_python, upper_ratio
 
 
+# Fresh processes x alternating pairs per x86 screen cell. One process cannot
+# resolve a ~1% margin when cost depends on per-process layout, so the screen
+# samples layouts and decides on the median of the per-process ratios.
+X86_SCREEN = (5, 1)
+
+
 def x86_schedule():
     """Per-product x86 screening: the approved ARM rules applied per product."""
+    processes, rounds = X86_SCREEN
     return dict(
-        id="x86-per-product-screen-v1",
+        id="x86-per-product-screen-v2",
+        screen=dict(processes=processes, rounds_per_process=rounds,
+                    decision="median of per-process candidate/reference ratios <= 1.0"),
+        supersedes="x86-per-product-screen-v1 (one process x five pairs), prospectively",
         initial="original thirty-cell map, the product's build only (default or simd), original order",
         then="remaining required cells of the product, then its measurable diagnostics, generated order",
         nonblocking="the product's mapped original cells 19/20 when unmatched-overflow-diagnostic",
@@ -130,7 +140,8 @@ def validate_summary(summary, cell, stage, products=PRODUCTS[:2]):
     if cell["product"] not in products:
         raise ValueError("runner cannot attest a product outside this stage")
     # Observe-only starts one worker but never enters its configured timed rounds.
-    processes, rounds = {"preflight": (1, ROUNDS), "screen": (1, 5),
+    x86 = cell["product"] in PRODUCTS[2:]
+    processes, rounds = {"preflight": (1, ROUNDS), "screen": X86_SCREEN if x86 else (1, 5),
                          "confidence": (PROCESSES, ROUNDS)}[stage]
     expected = dict(operation=cell["operation"], mode=cell["mode"], against="native",
                     features=PRODUCT_SPECS[cell["product"]]["features"],
@@ -174,7 +185,8 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256,
             or workers != identities
             or prior.get("inventory_sha256") != inventory_sha256
             or (x86 and (product not in prior_products
-                         or (expected_stage == "screen" and prior.get("product") != product)))):
+                         or (expected_stage == "screen" and (prior.get("product") != product
+                             or prior.get("x86_schedule") != x86_schedule()))))):
         raise ValueError("preceding stage is incomplete or belongs to other inputs/workers")
     expected = planned_cells(inventory, expected_stage,
                              product if x86 and expected_stage == "screen" else None,
@@ -309,6 +321,9 @@ def main():
                 command.append("--observe-only")
             elif args.stage == "screen":
                 command.append("--screen")
+                if x86:
+                    command += ["--screen-processes", str(X86_SCREEN[0]),
+                                "--screen-rounds", str(X86_SCREEN[1])]
             with (out/f"{index:04}-driver.log").open("x") as log:
                 code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode
             result = dict(cell=cell, command=command, exit_code=code)

@@ -199,10 +199,16 @@ product's own `-march`.
 
 `f32_product_run.py --product-build PRODUCT=DIR` runs the untimed preflight
 over every supplied x86 product. Each x86 product then has its own screen and
-confidence stages (`x86-per-product-screen-v1`, recorded in every receipt):
+confidence stages (`x86-per-product-screen-v2`, recorded in every receipt):
 
-- **Screen:** first the original thirty-cell map's cells from the product's
-  build, in original order: the 16 `default` cells for a default product, the
+- **Screen:** each cell runs five fresh worker processes with one alternating
+  pair each, and decides on the median of the five per-process ratios. On x86
+  the cost of a kernel can depend on the process's memory layout while rounds
+  within one process agree, so one process cannot resolve a small margin.
+  This supersedes the one-process `v1` shape prospectively; `v1` attempts are
+  final and are not valid prerequisites. The cells run first from the
+  original thirty-cell map's cells of the product's build, in original
+  order: the 16 `default` cells for a default product, the
   14 `simd` cells for a `simd,std` product. Then the product's remaining
   required cells, then its measurable diagnostics, in generated order. The
   mapped original cells 19/20 keep their nonblocking unmatched-overflow role.
@@ -285,7 +291,8 @@ python3.15 scripts/bench_energy/f32_run.py \
   --host-notes target/host.txt --screen
 ```
 
-Screens use one process and five alternating pairs and always report
+ARM screens use one process and five alternating pairs; x86 screens use five
+processes of one pair each (above). Both always report
 `qualified: false`. They support continuation only when the median ratio is
 at most 1.0, under the predeclared stopping rule. No retries-to-pass or outlier
 filtering are permitted. The prospective borrowed-product runner applies

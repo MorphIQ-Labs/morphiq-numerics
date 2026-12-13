@@ -63,7 +63,9 @@ singleton, short and tail diagnostics. Extreme/nonfinite/underflow behavior
 is covered by the independent reference tests and determinism corpus, not
 represented as ordinary timing populations by this worker.
 
-`--screen` retains calibration and five paired rounds in one fresh process.
+`--screen` retains calibration and, by default, five paired rounds in one
+fresh process; `--screen-processes` and `--screen-rounds` set another shape,
+such as the x86 screens' five processes of one pair.
 It always reports `qualified: false`, even for a large measured gain.
 Screening selects candidates and exposes costs; it is not a substitute for
 the ten-process qualification or for absent hardware cells.

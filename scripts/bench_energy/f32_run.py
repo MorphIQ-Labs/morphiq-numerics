@@ -177,9 +177,17 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--host-notes", type=Path, required=True)
     p.add_argument("--screen", action="store_true")
+    p.add_argument("--screen-processes", type=int, default=1,
+                   help="fresh worker processes in a screen (x86 screens use 5)")
+    p.add_argument("--screen-rounds", type=int, default=5,
+                   help="alternating pairs per screen process (x86 screens use 1)")
     p.add_argument("--observe-only", action="store_true")
     p.add_argument("--cpu", type=int, help="pin the native worker to this CPU")
     args = p.parse_args()
+    if not args.screen and (args.screen_processes, args.screen_rounds) != (1, 5):
+        p.error("the screen shape applies only to --screen")
+    if args.screen_processes < 1 or args.screen_rounds < 1:
+        p.error("a screen needs at least one process and one round")
     out = args.out.resolve()
     if not out.is_relative_to(ROOT/"target"):
         p.error("new attempts must remain under target/")
@@ -205,8 +213,9 @@ def main():
         "scripts/bench_fast/protocol.py", "scripts/bench_energy/run.py"]}
     (out/"controller.json").write_text(json.dumps(sources, indent=2)+"\n")
     attempts, process_pairs, states, observations, coverage = [], [], [], [], []
-    processes = 1 if args.screen or args.observe_only else PROCESSES
-    rounds = 5 if args.screen else ROUNDS
+    processes = (args.screen_processes if args.screen
+                 else 1 if args.observe_only else PROCESSES)
+    rounds = args.screen_rounds if args.screen else ROUNDS
     try:
         for process in range(processes):
             worker = Worker(binary, args.operation, data, out/f"worker-{process}.log", args.cpu)

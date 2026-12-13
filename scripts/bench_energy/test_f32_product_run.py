@@ -41,7 +41,9 @@ def inventory():
 
 
 def summary(cell, stage):
-    processes, rounds = {"preflight": (1, 2), "screen": (1, 5), "confidence": (10, 2)}[stage]
+    x86 = cell["product"] in PRODUCTS[2:]
+    processes, rounds = {"preflight": (1, 2), "screen": (5, 1) if x86 else (1, 5),
+                         "confidence": (10, 2)}[stage]
     comparable = cell["classification"] != "unmatched-overflow-diagnostic"
     return dict(operation=cell["operation"], mode=cell["mode"], against="native",
                 features=PRODUCT_SPECS[cell["product"]]["features"],
@@ -341,20 +343,54 @@ class StageEvidenceTests(unittest.TestCase):
             validate_prerequisite(preflight, self.inventory, "screen", {product: "other"},
                                   "inventory-pin", product)
         screen = dict(stage="screen", status="completed", qualified=False, product=product,
-                      products=[product], stopping_policy=stopping_policy(), worker_sha256=mine,
+                      products=[product], x86_schedule=f32_product_run.x86_schedule(),
+                      stopping_policy=stopping_policy(), worker_sha256=mine,
                       inventory_sha256="inventory-pin",
                       results=[dict(cell=c, exit_code=0, summary=summary(c, "screen"))
                                for c, _ in planned_cells(self.inventory, "screen", product, (product,))])
         validate_prerequisite(screen, self.inventory, "confidence", mine, "inventory-pin", product)
         failed = copy.deepcopy(screen)
         required = next(r for r in failed["results"] if r["cell"]["classification"] == "required")
-        required["summary"].update(process_pairs=[[2.0, 1.0]], median_ratio=2.0,
+        required["summary"].update(process_pairs=[[2.0, 1.0]]*5, median_ratio=2.0,
                                    screen_supports_continuation=False)
         with self.assertRaisesRegex(ValueError, "failed cost gate"):
             validate_prerequisite(failed, self.inventory, "confidence", mine, "inventory-pin", product)
         other = dict(screen, product="x86-v3-default-avx2")
         with self.assertRaisesRegex(ValueError, "other inputs/workers"):
             validate_prerequisite(other, self.inventory, "confidence", mine, "inventory-pin", product)
+        superseded = dict(screen, x86_schedule=dict(screen["x86_schedule"],
+                                                    id="x86-per-product-screen-v1"))
+        with self.assertRaisesRegex(ValueError, "other inputs/workers"):
+            validate_prerequisite(superseded, self.inventory, "confidence", mine,
+                                  "inventory-pin", product)
+
+    def test_x86_screen_decides_on_the_median_of_five_fresh_processes(self):
+        product = "x86-v3-default-avx2"
+        cell = next(c for c in self.inventory["cells"] if c["product"] == product
+                    and c["classification"] == "required" and c["mode"] == "throughput")
+        self.assertEqual(f32_product_run.X86_SCREEN, (5, 1))
+        schedule = f32_product_run.x86_schedule()
+        self.assertEqual(schedule["id"], "x86-per-product-screen-v2")
+        self.assertEqual((schedule["screen"]["processes"],
+                          schedule["screen"]["rounds_per_process"]), (5, 1))
+        # Two slow processes do not reject a cell whose median process is faster.
+        pairs = [[102.0, 100.0], [98.0, 100.0], [99.0, 100.0], [101.0, 100.0], [97.0, 100.0]]
+        record = dict(summary(cell, "screen"), process_pairs=pairs, median_ratio=0.99)
+        self.assertTrue(validate_summary(record, cell, "screen", (product,)))
+        slow = [[a + 3.0, b] for a, b in pairs]
+        record = dict(summary(cell, "screen"), process_pairs=slow, median_ratio=1.02,
+                      screen_supports_continuation=False)
+        self.assertFalse(validate_summary(record, cell, "screen", (product,)))
+        # The superseded one-process, five-pair shape is not an x86 screen.
+        legacy = dict(summary(cell, "screen"), processes=1, rounds=5,
+                      process_pairs=[[1.0, 1.0]])
+        with self.assertRaisesRegex(ValueError, "different product or protocol"):
+            validate_summary(legacy, cell, "screen", (product,))
+        # ARM screens keep their approved shape.
+        arm = next(c for c in self.inventory["cells"] if c["product"] == PRODUCTS[0]
+                   and c["classification"] == "required")
+        self.assertEqual(summary(arm, "screen")["processes"], 1)
+        self.assertTrue(validate_summary(summary(arm, "screen"), arm, "screen"))
 
     def test_x86_preflight_summary_uses_the_product_features(self):
         cells = {c["product"]: c for c in self.inventory["cells"]
