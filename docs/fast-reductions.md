@@ -234,8 +234,8 @@ residues in order, preserve absent tail lanes by selection, and only then
 merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
 
-Contiguous eight-column split rows use one fully occupied eight-term subtree
-and the positive-zero roots of the other three. For 33 columns, contiguous
+Contiguous eight-column split and native-pair rows use one fully occupied
+eight-term subtree and the positive-zero roots of the other three. For 33 columns, contiguous
 split and native-pair paths retain the short subtree schedule and update only
 residue zero with the last term. The short distance schedule applies the
 same update to both outputs. The masked vector update preserves every other

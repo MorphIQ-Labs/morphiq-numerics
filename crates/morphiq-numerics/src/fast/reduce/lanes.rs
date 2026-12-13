@@ -494,7 +494,7 @@ pub(super) fn complex<S: Simd, const PAIRS: bool>(
     if columns == 32 {
         // Full occupancy of one graph block, not a tuned size threshold.
         short_entry::<S, PAIRS, 32>(s, re, im, columns)
-    } else if !PAIRS && columns == 8 {
+    } else if columns == 8 {
         short_entry::<S, PAIRS, 8>(s, re, im, columns)
     } else if columns < 32 {
         short_entry::<S, PAIRS, 0>(s, re, im, columns)
