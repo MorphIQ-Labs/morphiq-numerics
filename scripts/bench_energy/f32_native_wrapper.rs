@@ -41,6 +41,12 @@ impl Bank {
         assert!(self.rows <= MAX_ROWS && self.columns <= MAX_COLUMNS && self.layout < 4);
     }
 
+    // Construct the views in the gateway's own frame, as a caller building
+    // them in place would. Out of line, both views returned through memory and
+    // the gateway's copy reloaded them with wider loads: a store-forwarding
+    // stall on every call that no view constructor or library check incurs.
+    // Construction and validation remain inside the timing.
+    #[inline(always)]
     fn views(&self) -> (RowBatch<'_>, RowBatch<'_>) {
         self.validate();
         let n = self.rows * self.columns;

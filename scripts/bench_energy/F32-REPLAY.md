@@ -132,7 +132,12 @@ built release product. No public FFI surface or architecture dependency change
 is introduced.
 
 View constructors, public shape/certificate checks and both D/E outputs are
-inside timings. The reference's difference materialization and both native
+inside timings. The bridge builds both views inline in its gateway frame
+(`Bank::views` is `#[inline(always)]`): returned out of line, the two views
+crossed memory and were reloaded with wider loads, a store-forwarding stall
+that no caller constructing views in place incurs. Workers built before this
+bridge revision carry the earlier `f32_native_wrapper.rs` hash in their
+receipts and are not comparable with workers built after it. The reference's difference materialization and both native
 self-dots are timed; scratch allocation is not. Genuine pair C uses flattened
 self-dot; split/strided/column C uses direct component self-dots, with no free
 packing. NaN restoration work is included in the reference wrapper.
