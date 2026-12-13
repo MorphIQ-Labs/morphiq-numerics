@@ -1,8 +1,8 @@
-"""Admit the x86 SKYLAKEX OpenBLAS self-dot graphs before any x86 timing.
+"""Admit an x86 OpenBLAS core's self-dot graphs before any x86 comparison.
 
 Replays the disassembled operation sequences of the pinned single-threaded
-build (66d8c04a; kernel/ddot_k.o, kernel/zdotc_k.o, clang -O2
--march=skylake-avx512) with IEEE binary64 `+`, `*` and `math.fma` in this
+build (66d8c04a; kernel/ddot_k.o, kernel/zdotc_k.o) for the core the build
+selected natively with IEEE binary64 `+`, `*` and `math.fma` in this
 process, whose MXCSR is checked for round-to-nearest without FTZ/DAZ. Every
 replayed result must equal the loaded library's bits, and every replayed
 rounding-path depth must equal the closed forms used for comparison budgets in
@@ -58,6 +58,18 @@ def fma(a, b, c):
     return V(ieee_fma(a, b, c.v), max(1, c.d+1) if c.paths else 1, True)
 
 
+# The C remainder loops (`acc += x*y`) are fused only where the core's compile
+# flags enable FMA: SKYLAKEX builds with -march=skylake-avx512, ZEN with only
+# -mavx2, so its remainders round the product and the addition separately.
+# The inline-assembly microkernels use FMA on both.
+FUSED_TAIL = {"SKYLAKEX": True, "ZEN": False}
+TAIL = {"fused": True}
+
+
+def tail(a, b, acc):
+    return fma(a, b, acc) if TAIL["fused"] else add(acc, mul(a, b))
+
+
 def ddot_unit(v):
     m = len(v)
     n1 = m & ~15
@@ -77,8 +89,30 @@ def ddot_unit(v):
         half = [add(s[0], s[2]), add(s[1], s[3])]  # vextractf128 + vaddpd
         dot = add(half[0], half[1])  # vhaddpd; overwrites the zero result
     for i in range(n1, m):
-        dot = fma(v[i], v[i], dot)
+        dot = tail(v[i], v[i], dot)
     return dot
+
+
+def ddot_unit_haswell(v):
+    m = len(v)
+    n1 = m & ~15
+    dot = ZERO
+    if n1:
+        acc = [[ZERO]*4 for _ in range(4)]  # ymm4..ymm7
+        for i in range(0, n1, 16):
+            acc = [[fma(v[i+4*k+l], v[i+4*k+l], acc[k][l]) for l in range(4)] for k in range(4)]
+        # vextractf128 + vaddpd per accumulator: [low half + high half]
+        folded = [[add(acc[k][l], acc[k][l+2]) for l in range(2)] for k in range(4)]
+        a = [add(folded[0][l], folded[1][l]) for l in range(2)]
+        b = [add(folded[2][l], folded[3][l]) for l in range(2)]
+        c = [add(a[l], b[l]) for l in range(2)]
+        dot = add(c[0], c[1])  # vhaddpd, stored over the zero result
+    for i in range(n1, m):
+        dot = tail(v[i], v[i], dot)
+    return dot
+
+
+UNIT = {"SKYLAKEX": ddot_unit, "ZEN": ddot_unit_haswell}
 
 
 def ddot_strided(v):
@@ -90,7 +124,7 @@ def ddot_strided(v):
         temp1 = add(temp1, add(m1, m3))
         temp2 = add(temp2, add(m2, m4))
     for i in range(n1, m):
-        temp1 = fma(v[i], v[i], temp1)
+        temp1 = tail(v[i], v[i], temp1)
     return add(temp2, temp1)
 
 
@@ -120,7 +154,7 @@ def zdotc_real(pairs):
         dot[2], dot[3] = merge(cross)
     for i in range(n1, n):
         re, im = pairs[i]
-        dot = [fma(re, re, dot[0]), fma(im, im, dot[1]), fma(re, im, dot[2]), fma(im, re, dot[3])]
+        dot = [tail(re, re, dot[0]), tail(im, im, dot[1]), tail(re, im, dot[2]), tail(im, re, dot[3])]
     real = add(dot[1], dot[0])
     imaginary = dot[2].v-dot[3].v
     return V(0.0*imaginary+real.v, real.d, real.paths)
@@ -130,7 +164,9 @@ class Library:
     def __init__(self, runtime_path, fenv):
         runtime = json.loads(runtime_path.read_text())
         assert runtime["source_pin"] == "66d8c04a4bf3ca06164204c765e59f0339307634"
-        assert runtime["backend"] == "SKYLAKEX"
+        assert runtime["backend"] in UNIT, "no replay graph for this core"
+        self.backend = runtime["backend"]
+        TAIL["fused"] = FUSED_TAIL[self.backend]
         path = Path(runtime["library"])
         assert hashlib.sha256(path.read_bytes()).hexdigest() == runtime["sha256"]
         self.lib = ct.CDLL(str(path))
@@ -141,7 +177,7 @@ class Library:
                                             ct.c_void_p, ct.c_int, ct.c_void_p]
         self.lib.openblas_get_corename.restype = ct.c_char_p
         self.lib.openblas_get_num_threads.restype = ct.c_int
-        assert self.lib.openblas_get_corename() == b"SKYLAKEX"
+        assert self.lib.openblas_get_corename() == self.backend.encode()
         assert self.lib.openblas_get_num_threads() == 1
         env = ct.CDLL(str(fenv.resolve()))
         env.admission_mxcsr.restype = ct.c_uint32
@@ -166,8 +202,8 @@ STRIDES = (2, 3, 7, 8, 9, 32)  # pair/strided components and column-major rows
 
 def check_vector(library, values, record):
     n = len(values)
-    unit = ddot_unit(values)
-    expected = [("unit", unit, library.dot(values, 1), oracle.skylakex_unit(n))]
+    unit = UNIT[library.backend](values)
+    expected = [("unit", unit, library.dot(values, 1), oracle.X86_UNIT[library.backend](n))]
     strided = ddot_strided(values)
     for stride in STRIDES:
         expected.append((f"stride{stride}", strided, library.dot(values, stride),
@@ -185,7 +221,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     if platform.machine() != "x86_64":
-        p.error("the SKYLAKEX graph is admitted on its native x86-64 host only")
+        p.error("x86 reference graphs are admitted on their native x86-64 host only")
     out = args.out.resolve()
     if not out.is_relative_to(ROOT/"target"):
         p.error("new artifacts must remain under target/")
@@ -206,7 +242,8 @@ def main():
     for n in list(range(0, 601))+[4095, 4096, 4097, 8191, 8192]:
         values = [1.0+i/1024 for i in range(n)]
         if n:
-            for name, model, depth in [("unit", ddot_unit(values), oracle.skylakex_unit(n)),
+            for name, model, depth in [("unit", UNIT[library.backend](values),
+                                        oracle.X86_UNIT[library.backend](n)),
                                        ("strided", ddot_strided(values), oracle.skylakex_strided(n)),
                                        ("conjugate", zdotc_real(list(zip(values, values))),
                                         oracle.skylakex_conjugate(n))]:
@@ -222,7 +259,8 @@ def main():
         pairs = list(zip(x, y))
         record("conjugate", len(pairs), zdotc_real(pairs), library.zdotc(pairs),
                oracle.skylakex_conjugate(len(pairs)))
-    summary = dict(schema="f32-x86-reference-admission-v1", backend="SKYLAKEX",
+    summary = dict(schema="f32-x86-reference-admission-v1", backend=library.backend,
+                   fused_remainders=TAIL["fused"],
                    reference_runtime=library.runtime, inputs_manifest=json.loads(
                        (args.inputs/"manifest.json").read_text()),
                    checker_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

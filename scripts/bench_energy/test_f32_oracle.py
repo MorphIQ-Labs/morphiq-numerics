@@ -48,7 +48,7 @@ class BoundPolicyTests(unittest.TestCase):
 class ReferenceGraphTests(unittest.TestCase):
     def test_an_unadmitted_backend_gets_no_borrowed_envelope(self):
         with self.assertRaisesRegex(ValueError, "no admitted reference graph"):
-            oracle.reference_depths("E", 32, "HASWELL")
+            oracle.reference_depths("E", 32, "BULLDOZER")
 
     def test_arm_depths_are_unchanged_by_the_x86_graphs(self):
         self.assertEqual(oracle.reference_depths("E", 4096), (2*128+4, 0, 4096))
@@ -65,6 +65,16 @@ class ReferenceGraphTests(unittest.TestCase):
                          [2, 8, 5, 6, 516])
         self.assertEqual(oracle.reference_depths("split_C", 4096, "SKYLAKEX"), (135, 0, 8192))
         self.assertEqual(oracle.reference_depths("D", 32, "SKYLAKEX"), (7, 2, 32))
+
+    def test_zen_uses_the_haswell_unit_graph(self):
+        self.assertEqual([oracle.haswell_unit(m) for m in (0, 15, 16, 17, 32, 4096)],
+                         [0, 15, 5, 6, 6, 260])
+        with self.assertRaisesRegex(ValueError, "no admitted reference graph"):
+            oracle.reference_depths("E", 32, "HASWELL")
+        for core in ("ZEN",):
+            self.assertEqual(oracle.reference_depths("E", 4096, core), (260, 0, 4096))
+            self.assertEqual(oracle.reference_depths("strided_C", 257, core),
+                             oracle.reference_depths("strided_C", 257, "SKYLAKEX"))
 
 
 if __name__ == "__main__":

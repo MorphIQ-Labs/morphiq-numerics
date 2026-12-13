@@ -162,6 +162,9 @@ runtime manifest's `backend`, `sha256` and `config` fields:
 ```sh
 make -j8 CC=clang HOSTCC=clang NOFORTRAN=1 NO_LAPACK=1 \
   USE_THREAD=0 NO_AFFINITY=1 shared
+clang -O2 -shared -fPIC scripts/bench_energy/admission_fenv.c -o target/REFERENCE/fenv.so
+python3.15 scripts/bench_energy/f32_reference_manifest.py --source OPENBLAS_CHECKOUT \
+  --fenv target/REFERENCE/fenv.so --out target/REFERENCE/recovery-manifest.json
 python3.15 scripts/bench_energy/f32_oracle.py prepare \
   --corpus target/f32-original/corpus.jsonl --out target/f32-input
 python3.15 scripts/bench_energy/f32_x86_reference.py --inputs target/f32-input \
@@ -178,15 +181,20 @@ IEEE `+`, `*` and `fma`, compares every result with the loaded library over
 the whole oracle corpus and the strides the layouts use, and checks each
 rounding-path depth against the closed forms `f32_oracle.py` uses for that
 core's comparison budgets. A core without an admitted graph is refused; the
-ARM VORTEXM4 envelope is never applied to it.
+ARM VORTEXM4 envelope is never applied to it. Two cores are replayed:
+SKYLAKEX, on an AVX-512F host, and ZEN, on an AMD AVX2+FMA host without
+AVX-512F. They share `ddot.c`, `zdot.c` and the HASWELL `zdot` microkernel.
+ZEN uses the HASWELL `ddot` microkernel and builds its C with only `-mavx2`,
+so its remainder loops round each product and sum separately where SKYLAKEX
+fuses them. The replay models that per core; the depths are the same.
 
 The C driver requires the MXCSR control bits `0x1f80`: round-to-nearest, all
 exceptions masked, FTZ and DAZ off. It reports the object that defines
 `cblas_ddot` (`dlsym(RTLD_NEXT)`), not the executable's PLT stub. A
 `bench_lane_backend` gateway reports the backend the library's own
 `dispatch` selects in that process, and the runner requires it to equal the
-product's declared backend. Nothing forces a backend: a runtime-AVX2 product
-needs a host without AVX-512F. The reference wrapper is compiled with the
+product's declared backend. Nothing forces a backend: the runtime-AVX2 product
+needs a native host without AVX-512F, such as an AMD Milan VM. The reference wrapper is compiled with the
 product's own `-march`.
 
 `f32_product_run.py --product-build PRODUCT=DIR` runs x86 products through

@@ -263,6 +263,15 @@ def skylakex_unit(m):
     return blocks+(1 if blocks else 0)+sixteen+5+tail
 
 
+def haswell_unit(m):
+    """OpenBLAS 66d8c04a ZEN ddot, unit stride (ddot_microk_haswell-2.c): 16 FMA
+    lanes over m//16 blocks, a 128-bit fold per accumulator, two pair merges, a
+    final merge and hadd, then the serial tail over m mod 16. ZEN builds its C
+    with -mavx2 only, so its tails round product and sum separately; a
+    product added onto +0 is exact, so the depths equal the fused case."""
+    return m if m < 16 else m//16+4+m % 16
+
+
 def skylakex_strided(m):
     """The same ddot at a nonunit stride: separately rounded products, pair sums
     m1+m3 and m2+m4 into two accumulators per four elements (the first
@@ -278,23 +287,29 @@ def skylakex_conjugate(n):
     return n+1 if n < 8 else n//8+4+n % 8
 
 
-ADMITTED_BACKENDS = ("VORTEXM4", "SKYLAKEX")
+# x86 cores whose graphs f32_x86_reference.py has replayed bit for bit on
+# their native hosts. Both use the same ddot.c/zdot.c code and HASWELL zdot
+# microkernel; the unit-stride ddot microkernel and remainder fusion differ,
+# the latter without changing any depth.
+X86_UNIT = {"SKYLAKEX": skylakex_unit, "ZEN": haswell_unit}
+ADMITTED_BACKENDS = ("VORTEXM4", *X86_UNIT)
 
 
 def reference_depths(name, n, backend="VORTEXM4"):
-    if backend == "SKYLAKEX":
+    if backend in X86_UNIT:
+        unit = X86_UNIT[backend]
         if name == "D":
-            return skylakex_unit(n), 2, n
+            return unit(n), 2, n
         if name == "flat_C":
-            return skylakex_unit(2*n), 0, 2*n
+            return unit(2*n), 0, 2*n
         if name == "split_C":
-            return skylakex_unit(n)+1, 0, 2*n
+            return unit(n)+1, 0, 2*n
         if name == "strided_C":
             return skylakex_strided(n)+1, 0, 2*n
         if name == "conjugate_C":
             return skylakex_conjugate(n), 0, 2*n
         if name in ("E", "strided_E"):
-            return (skylakex_strided(n) if name == "strided_E" else skylakex_unit(n)), 0, n
+            return (skylakex_strided(n) if name == "strided_E" else unit(n)), 0, n
         raise ValueError("unknown reference expression")
     if backend != "VORTEXM4":
         raise ValueError("no admitted reference graph for backend "+backend)
