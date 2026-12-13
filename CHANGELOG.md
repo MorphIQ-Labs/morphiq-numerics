@@ -10,6 +10,21 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.37](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.36...v0.0.37) - 2026-12-13
+
+### Added
+
+- *(linalg)* verified obstacle solve by policy iteration ([#434](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/434))
+- *(formal)* prove the remaining published bounds on the 0.1 surface ([#430](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/430))
+- *(formal)* prove the bivariate normal lane kernel equals the scalar function ([#427](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/427))
+- *(formal)* prove the fast lane kernels equal the scalar functions ([#426](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/426))
+- *(formal)* prove the log cdf lane kernel equals the scalar function ([#424](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/424))
+- *(formal)* prove the cdf, complement and centered lane kernels equal the scalar functions ([#422](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/422))
+- *(formal)* prove the normal density's lane kernel equals the scalar function ([#415](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/415))
+- *(formal)* prove the trig lane kernels equal the scalar functions ([#412](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/412))
+- *(formal)* prove the erfcx lane kernel equals the scalar function ([#409](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/409))
+- *(formal)* prove the asin lane kernel equals the scalar function ([#405](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/405))
+
 ## [0.0.36](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.35...v0.0.36) - 2026-12-06
 
 ### Added
