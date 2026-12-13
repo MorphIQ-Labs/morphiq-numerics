@@ -662,6 +662,50 @@ fn every_distance_tail_matches_exact_polynomial_targets() {
 }
 
 #[test]
+fn long_distance_rows_keep_each_residue_in_index_order() {
+    // The documented graph, written out independently of the kernel's passes:
+    // term i enters partial i mod 32 in index order, then adjacent partials
+    // merge in five levels. Widely separated magnitudes make every rounding
+    // order-sensitive, including full blocks, both residue halves and tails.
+    fn graph(terms: impl Iterator<Item = f64>) -> f64 {
+        let mut partials = [0.0_f64; 32];
+        let mut seeded = [false; 32];
+        for (i, term) in terms.enumerate() {
+            let r = i % 32;
+            partials[r] = if seeded[r] { partials[r] + term } else { term };
+            seeded[r] = true;
+        }
+        let mut width = 32;
+        while width > 1 {
+            width /= 2;
+            for k in 0..width {
+                partials[k] = partials[2 * k] + partials[2 * k + 1];
+            }
+        }
+        partials[0]
+    }
+    let mut state = 0x0378_0034_0016_0002_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(
+            (state & ((1_u64 << 63) | ((1_u64 << 52) - 1))) | ((960 + (state >> 52) % 120) << 52),
+        )
+    };
+    for n in (34..=200).chain([1023, 1024, 1025, 4095, 4096, 4097]) {
+        let x: std::vec::Vec<_> = (0..n).map(|_| next()).collect();
+        let y: std::vec::Vec<_> = (0..n).map(|_| next()).collect();
+        let d = graph(x.iter().zip(&y).map(|(&a, &b)| (a - b) * (a - b)));
+        let e = graph(y.iter().map(|&b| b * b));
+        for result in [distance_core(&x, &y), distance_energy(&x, &y).unwrap()] {
+            assert_eq!(result.squared_distance.to_bits(), d.to_bits(), "length {n}");
+            assert_eq!(result.reference_energy.to_bits(), e.to_bits(), "length {n}");
+        }
+    }
+}
+
+#[test]
 fn singleton_distance_preserves_independent_outputs_and_special_bits() {
     let smallest_square_root = f64::from_bits(0x1e60_0000_0000_0000); // 2^-537
     let tiny = f64::from_bits(0x1e50_0000_0000_0000); // 2^-538

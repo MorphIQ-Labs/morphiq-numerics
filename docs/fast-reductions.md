@@ -54,6 +54,10 @@ storage unchanged.
 The graph is independent of ISA width, features, alignment and representation.
 A row's result does not depend on other rows. The kernels take O(n) work per
 reduction and O(1) stack storage (32 partials per output), with no allocation.
+Distance rows longer than 33 terms accumulate the blocks after the first in
+two passes, residues 0-15 and then 16-31, so 16 partials per output are live
+in each; every residue keeps its index order, so the passes change no bits. The
+split keeps the partials in registers on AVX2's sixteen vector registers.
 
 Complex rows preserve a minimal borrowed storage span after the existing
 checked-view validation. Component strides 1 and 2 use complete logical

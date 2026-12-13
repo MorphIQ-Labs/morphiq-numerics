@@ -54,6 +54,31 @@ fn distance_core(x: &[f64], y: &[f64]) -> EnergyPair {
     distance_core_long(x, y)
 }
 
+const HALF: usize = PARTIALS / 2;
+
+/// Residues `LO..LO + HALF` of the blocks after the first, in block order.
+///
+/// The partials are rebuilt by value each block, not updated in place, so the
+/// compiler keeps them in registers rather than in a stack array.
+#[inline(always)]
+fn accumulate_half<const LO: usize>(
+    xr: &[[f64; PARTIALS]],
+    yr: &[[f64; PARTIALS]],
+    distance: &[f64; PARTIALS],
+    energy: &[f64; PARTIALS],
+) -> ([f64; HALF], [f64; HALF]) {
+    let mut distance: [f64; HALF] = core::array::from_fn(|i| distance[LO + i]);
+    let mut energy: [f64; HALF] = core::array::from_fn(|i| energy[LO + i]);
+    for (x, y) in xr.iter().zip(yr) {
+        distance = core::array::from_fn(|i| {
+            let d = x[LO + i] - y[LO + i];
+            distance[i] + d * d
+        });
+        energy = core::array::from_fn(|i| energy[i] + y[LO + i] * y[LO + i]);
+    }
+    (distance, energy)
+}
+
 #[inline(never)]
 fn distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
     let (xb, xt) = x.as_chunks::<PARTIALS>();
@@ -85,19 +110,37 @@ fn distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
             }),
         )
     };
-    for (x, y) in xb.iter().zip(yb).skip(1) {
-        for lane in 0..PARTIALS {
-            let d = x[lane] - y[lane];
-            distance[lane] += d * d;
-            energy[lane] += y[lane] * y[lane];
+    // Each residue still accumulates its terms in block order. Splitting the
+    // residues into two passes changes no bits; it bounds the live partials
+    // to what the narrowest x86 register file holds.
+    let (xr, yr) = (
+        xb.get(1..).unwrap_or_default(),
+        yb.get(1..).unwrap_or_default(),
+    );
+    let low = accumulate_half::<0>(xr, yr, &distance, &energy);
+    let high = accumulate_half::<HALF>(xr, yr, &distance, &energy);
+    distance = core::array::from_fn(|lane| {
+        if lane < HALF {
+            low.0[lane]
+        } else {
+            high.0[lane - HALF]
         }
-    }
+    });
+    energy = core::array::from_fn(|lane| {
+        if lane < HALF {
+            low.1[lane]
+        } else {
+            high.1[lane - HALF]
+        }
+    });
     // With no full block, the short row was completely seeded above.
     if !xb.is_empty() {
-        for (lane, (&x, &y)) in xt.iter().zip(yt).enumerate() {
-            let d = x - y;
-            distance[lane] += d * d;
-            energy[lane] += y * y;
+        for lane in 0..PARTIALS {
+            if lane < xt.len() {
+                let d = xt[lane] - yt[lane];
+                distance[lane] += d * d;
+                energy[lane] += yt[lane] * yt[lane];
+            }
         }
     }
     EnergyPair {
