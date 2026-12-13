@@ -1372,6 +1372,7 @@ fn adversary(a: &Adversary) -> String {
     // the floor of the exact value.
     let (mut candidates, mut refused, mut max_excess, mut worst) = (0, 0, 0.0_f64, None);
     let (mut repaired, mut repaired_exact) = (0, 0);
+    let mut stuck: Vec<String> = Vec::new();
     for j in 0..n {
         if free.out[j] >= floor[j] {
             continue;
@@ -1383,6 +1384,22 @@ fn adversary(a: &Adversary) -> String {
         if let Err(Error::NotComplementary(row)) = solve.result {
             refused += 1;
             let (attempt, x) = fallback(&system, &rhs, &obstacle, &solve.out);
+            if !attempt.admitted {
+                // Why the last iterate was not accepted.
+                let below = (0..n).filter(|&i| x[i] < obstacle[i]).count();
+                let failed = system.first_refused(&rhs, &obstacle, &x);
+                let detail = failed.map(|i| {
+                    let (residual, bound) = system.check_row(&rhs, &x, i);
+                    (i, x[i] == obstacle[i], residual / bound)
+                });
+                stuck.push(format!(
+                    "[{j},{},{below},{}]",
+                    attempt.iterations,
+                    detail.map_or("null".to_string(), |(i, contact, used)| format!(
+                        "[{i},{contact},{used:e}]"
+                    ))
+                ));
+            }
             if attempt.admitted {
                 repaired += 1;
                 repaired_exact +=
@@ -1425,12 +1442,13 @@ fn adversary(a: &Adversary) -> String {
          \"max_excess\":{max_excess:e},\"worst\":{},\"hugging_refused\":{hugging_refused},\
          \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised},\
          \"fallback_admitted\":{repaired},\"fallback_exact\":{repaired_exact},\
-         \"hugging_fallback\":{hugging_fallback}}}",
+         \"hugging_fallback\":{hugging_fallback},\"fallback_stuck\":[{}]}}",
         a.family,
         a.margin_bits,
         a.seed,
         forward_error * (1u64 << 53) as f64,
         worst_confirmed.map_or("null".to_string(), |r| format!("{{{}}}", r.json())),
+        stuck.join(","),
     )
 }
 
