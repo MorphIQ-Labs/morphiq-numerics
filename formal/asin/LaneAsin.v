@@ -628,3 +628,18 @@ Proof.
     (vselect (as_live (vabs x)) (vabs x) (vsplat asin_half)))) i)) (Z.land (bits_of_b64 (x i)) asin_sign_bit)));
   rewrite Yh; reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem asin_slice_ok fma pad plan xs :
+  LaneDriver.drive (asin_entry) pad
+    (fun _ x => asin_out fma x) plan xs
+  = List.map (asin_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply asin_lanes_ok.
+Qed.

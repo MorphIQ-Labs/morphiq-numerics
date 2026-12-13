@@ -353,11 +353,14 @@ fn degenerate_limit(x: f64, y: f64) -> Option<f64> {
 /// A probability is in `[0, 1]`; a cancelled sum can land a rounding step
 /// outside it, and the clamp is honest because the result is only claimed
 /// to the absolute bound there.
+#[allow(clippy::manual_clamp)] // `f64::clamp` keeps -0.0; the result must be +0
 fn clamp_to_probability(value: f64) -> f64 {
-    if value.is_nan() {
-        value
+    if value <= 0.0 {
+        0.0
+    } else if value > 1.0 {
+        1.0
     } else {
-        value.clamp(0.0, 1.0)
+        value
     }
 }
 
@@ -452,7 +455,7 @@ fn panel_rule(s: f64) -> PanelRule {
 /// thresholds, or NaN where `rho` is NaN or outside `[-1, 1]`.
 ///
 /// For `|rho| < 0.925` it is the proved bound of the quadrature rule that
-/// `|rho|` selects, from `1.9e-16` to `3.72e-16` (`docs/bivariate_normal_budget.md`);
+/// `|rho|` selects, from `2.07e-16` to `3.72e-16` (`docs/bivariate_normal_budget.md`);
 /// the closed-form regimes carry at most `1.7e-16`.
 #[must_use]
 pub fn absolute_error_bound(rho: f64) -> f64 {
@@ -634,7 +637,7 @@ pub fn bivariate_norm_cdf_bounded_slice(
     );
 }
 
-/// Genz's upper-tail high-correlation algorithm (BVND, `|rho| >= 0.925`), with
+/// Genz's upper-tail high-correlation form (`|rho| >= 0.925`), with
 /// the integral `J` of `exp(-bs/(2 x^2) - hk/(1 + rs)) / rs` over `[0, a]`
 /// taken on graded panels above `0.003` (a double-word sum of positive terms,
 /// whose truncation is provably bounded) and in closed form below, where

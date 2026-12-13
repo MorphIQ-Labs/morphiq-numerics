@@ -858,3 +858,18 @@ Proof.
     with (b64_of_bits (Z.lor (bits_of_b64 (fst AN i)) (Z.land (bits_of_b64 (y i)) asin_sign_bit))).
   rewrite AH. reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem atan2_slice_ok fma pad plan xs :
+  LaneDriver.drive (fun p => atan2_entry (fst p) (snd p)) pad
+    (fun _ q => atan2_out fma (fun i => fst (q i)) (fun i => snd (q i))) plan xs
+  = List.map (fun p => atan2_entry (fst p) (snd p)) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w q i _. apply atan2_lanes_ok.
+Qed.

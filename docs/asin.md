@@ -262,3 +262,16 @@ and output, the generated tables, every certificate, `AsinFacts.v` and the sourc
   with / in series`) makes the tests run past their timeout, which also detects it. One is equivalent:
   `decided >> i & 1` against `decided << i & 1` in the lane kernel's fallback loop sends every lane after the
   first through the scalar `asin`, which returns the same bits, so only the speed differs.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| nearest binary64 on `|x| ≤ 1` | proved, cited | `AsinEntry.asin_entry_finite` | `CoreMath`: completeness of CORE-MATH's worst cases |
+| `asin(±0) = ±0` | proved | `AsinZeros.asin_entry_signed_zeros` | — |
+| NaN, `|x| > 1`, infinities | proved | `AsinEntry.asin_entry_nan`, `asin_entry_large`, `asin_entry_inf` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneAsin.asin_slice_ok` | — |
+
+The entry theorem rests on fast bounds of `2^−63` (direct) and `2^−62` (complement) and an accurate bound of `2^−124`. The tighter figures of §4 to §6 are Gappa certificates of the compositions, not theorems about the whole transcription.

@@ -146,3 +146,26 @@ Proof.
 Qed.
 
 End Chunk.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem fast_exp_slice_ok strong pad plan xs :
+  LaneDriver.drive (fun v => fast_exp_public64 v (strong v)) pad
+    (fun w x => lfe_exp_out strong w x) plan xs
+  = List.map (fun v => fast_exp_public64 v (strong v)) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lfe_exp_out_ok, H.
+Qed.
+
+Theorem fast_exp_coarse_slice_ok strong pad plan xs :
+  LaneDriver.drive (fun v => fast_exp_coarse_public64 v (strong v)) pad
+    (fun w x => lfe_coarse_out strong w x) plan xs
+  = List.map (fun v => fast_exp_coarse_public64 v (strong v)) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lfe_coarse_out_ok, H.
+Qed.

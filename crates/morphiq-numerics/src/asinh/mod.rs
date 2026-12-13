@@ -34,6 +34,9 @@ const EPS: f64 = f64::from_bits(0x3c00_0000_0000_0004);
 /// hyperbolic sine of `x`, ties to even, for every binary64 `x` (§5).
 ///
 /// `asinh(±0) = ±0` and `asinh(±∞) = ±∞`; a NaN gives itself.
+///
+/// Correct rounding is proved assuming completeness of CORE-MATH's worst cases for `asinh`,
+/// which is cited, not proved (`docs/asinh.md`, Assurance).
 #[must_use]
 pub fn asinh(x: f64) -> f64 {
     let magnitude = x.abs();

@@ -595,3 +595,18 @@ Proof.
 Qed.
 
 End Regions.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem expm1_slice_ok fma pad plan xs :
+  LaneDriver.drive (Expm1.expm1_entry) pad
+    (fun w x => expm1_lanes w fma x) plan xs
+  = List.map (Expm1.expm1_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply expm1_lanes_ok, H.
+Qed.

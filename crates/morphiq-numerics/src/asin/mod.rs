@@ -35,6 +35,9 @@ const EPS: f64 = f64::from_bits(0x3c10_0000_0000_0004);
 /// of `x`, ties to even, for every binary64 `x` (§6).
 ///
 /// `asin(±0) = ±0` and `asin(±1) = ±π/2`; a NaN and every `|x| > 1` give NaN.
+///
+/// Correct rounding is proved assuming completeness of CORE-MATH's worst cases for `asin`,
+/// which is cited, not proved (`docs/asin.md`, Assurance).
 #[must_use]
 pub fn asin(x: f64) -> f64 {
     if x.is_nan() {

@@ -460,3 +460,18 @@ Proof.
         apply lfc_far_lane. exact M.
       * destruct (lfc_any w (lfc_far_mask x)); unfold ready; cbv beta; rewrite ?A, ?S; reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem fast_cdf_slice_ok fma pad plan xs :
+  LaneDriver.drive (fast_cdf_saturated_split64) pad
+    (fun w x => lfc_out fma w x) plan xs
+  = List.map (fast_cdf_saturated_split64) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lfc_out_ok, H.
+Qed.

@@ -682,3 +682,18 @@ Proof.
       pose proof (filter_length_all (lk_elig kv) _ Cw i In) as E. rewrite E in El. discriminate.
     + rewrite lg_log_ok by assumption. unfold lk_kv. rewrite El. reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem log_norm_cdf_slice_ok fma pad plan xs :
+  LaneDriver.drive (normal_entry64 NormalLogCdf) pad
+    (fun w x => lk_out fma w (Nat.eqb w 2) x) plan xs
+  = List.map (normal_entry64 NormalLogCdf) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lk_out_ok, H.
+Qed.

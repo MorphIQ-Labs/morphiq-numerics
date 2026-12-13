@@ -783,3 +783,17 @@ formal job's manifest (`formal/binding.sha256`) binds the Coq proofs to
 - **The determinism digest's `ln` and `ln_1p` sections** on every target
   ([determinism.md](determinism.md)).
 - Exhaustive checks of chosen sub-intervals against the oracle (scheduled).
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `ln`: nearest binary64 | proved, cited | `LnEntry.ln_entry_regular` | [LM] distance `2^−118` |
+| `ln`: special values | proved | `LnEntry.ln_entry_specials`, `ln_entry_negative`, `ln_entry_nan` | — |
+| `ln_1p`: within `(1/2 + 2^−70)` ulp | proved | `LnPublished.ln1p_entry_ulp` | — |
+| `ln_1p`: correctly rounded where a rounding test decides | proved | `LnPublished.ln1p_entry_decided` | — |
+| `ln_1p`: correctly rounded unless within `2^−122` of a breakpoint | proved | `LnPublished.ln1p_entry_correct_unless_close` | the stated distance, per argument |
+| `ln_1p`: `x` for `|x| < 2^−54`; special values | proved | `LnPublished.ln1p_entry_tiny`, `LnEntry.ln1p_entry_specials`, `ln1p_entry_below_domain`, `ln1p_entry_nan` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneLnTop.ln_slice_ok`, `LaneLn1p.ln1p_slice_ok` | — |

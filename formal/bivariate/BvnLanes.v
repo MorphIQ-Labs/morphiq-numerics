@@ -64,7 +64,7 @@ Definition bv_loop (count : nat) : dwv := fold_left bv_step (seq 0 count) (vspla
 
 (** [clamp_lanes]. *)
 Definition bv_clamp (v : vec) : vec :=
-  vselect (vlt v (vsplat k0)) (vsplat k0) (vselect (vlt (vsplat k1) v) (vsplat k1) v).
+  vselect (vle v (vsplat k0)) (vsplat k0) (vselect (vlt (vsplat k1) v) (vsplat k1) v).
 
 Definition bv_finish (st : dwv) : vec :=
   let px := vshare (bv_ncdf bv_xl) in
@@ -259,9 +259,9 @@ Qed.
 
 Lemma clamp_lane v i : bv_clamp v i = clamp_to_probability (v i).
 Proof.
-  unfold bv_clamp, vselect, vlt, vsplat, clamp_to_probability.
+  unfold bv_clamp, vselect, vle, vlt, vsplat, clamp_to_probability.
   change (fgt (v i) k1) with (LaneModel.flt k1 (v i)).
-  change (BvnKernel.flt (v i) k0) with (LaneModel.flt (v i) k0).
+  change (BvnKernel.fle (v i) k0) with (LaneModel.fle (v i) k0).
   destruct (fisnan (v i)) eqn:N; [ | reflexivity].
   destruct (v i); try discriminate. reflexivity.
 Qed.
@@ -386,3 +386,39 @@ Proof.
 Qed.
 
 End Each.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every pair or triple. *)
+
+From Binary64 Require LaneDriver.
+
+Section Slices.
+Variable L : lib.
+Hypothesis Lexp : forall v, lib_exp L v = ExpEntry.exp_entry v.
+Hypothesis Lncdf : forall v,
+  lib_norm_cdf L v = NormalPublicModel.normal_entry64 NormalFastDispatch.NormalCdf v.
+
+(** [BivariateNormal::cdf_slice]: one table for every pair. *)
+Theorem bv_cdf_slice_ok fma table pad plan xs :
+  LaneDriver.drive (fun p => cdf L table (fst p) (snd p)) pad
+    (fun w q => bv_out fma w (fun _ => table) (fun i => fst (q i)) (fun i => snd (q i)) L) plan xs
+  = List.map (fun p => cdf L table (fst p) (snd p)) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w q i H.
+  exact (bv_out_ok fma w (fun _ => table) (fun j => fst (q j)) (fun j => snd (q j)) L Lexp Lncdf i H).
+Qed.
+
+(** [bivariate_norm_cdf_slice]: a correlation per element. *)
+Theorem bv_norm_cdf_slice_ok fma independent pad plan xs :
+  LaneDriver.drive (fun t => bivariate_norm_cdf L (fst (fst t)) (snd (fst t)) (snd t)) pad
+    (fun w q => bv_each L (fun i => snd (q i)) fma w independent
+                  (fun i => fst (fst (q i))) (fun i => snd (fst (q i)))) plan xs
+  = List.map (fun t => bivariate_norm_cdf L (fst (fst t)) (snd (fst t)) (snd t)) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w q i H.
+  exact (bv_each_ok L (fun j => snd (q j)) Lexp Lncdf fma w independent
+           (fun j => fst (fst (q j))) (fun j => snd (fst (q j))) i H).
+Qed.
+End Slices.

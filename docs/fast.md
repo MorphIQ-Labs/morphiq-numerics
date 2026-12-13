@@ -22,7 +22,8 @@ The word-to-pair API `fast::random::normal_pair` and its matching
 `normal_pair_slice(w1, w2, out)` have a separate
 [Box–Muller contract](fast_random.md): each output differs from the strong
 pair on the same words by at most `2^-38` in absolute value over all word
-pairs. The angular zeros retain their signs. This total word domain needs
+pairs. The angular zeros retain their signs (`FastRandomPair.fr_pair_ok`,
+under the worst-case premises of the strong pair). This total word domain needs
 no strong fallback; its slice implementation calls the scalar function.
 
 Each elementary/normal function has a matching `_slice(x, out)` API. Results in the accelerated
@@ -341,3 +342,17 @@ use magnitude one. This avoids a duplicate exp screen and an unreachable
 strong-exp fallback. Debug assertions check the internal precondition, and
 the public exps retain their own screen. The sibling erfcx composition likewise
 uses its table kernel under the already-proved argument range.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `exp` within `2^−51`, `exp_coarse` within `2^−38`, for `|x| < 704` | proved | `FastExp.fast_exp_entry_ok`, `FastExpQuadratic.fast_exp_quadratic_ok` | — |
+| the strong result elsewhere | proved | `FastExp.fast_exp_public_fallback`, `FastExpQuadratic.fast_exp_coarse_public_fallback` | — |
+| `exp(±0) = 1` exactly | proved | `FastSpecials.fast_exp_zeros`, `fast_exp_coarse_zeros`, `fast_one_value` | — |
+| `erfcx` bound and fallback | proved | `FastErfcx.fast_erfcx_entry_ok`, `fast_erfcx_fallback_contract` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneFastExp.fast_exp_slice_ok`, `fast_exp_coarse_slice_ok`; `erfcx_slice` is a scalar loop | — |
+
+The other functions of the namespace are labelled in [fast_ln.md](fast_ln.md), [fast_cdf.md](fast_cdf.md), [fast_log_cdf.md](fast_log_cdf.md) and [fast_random.md](fast_random.md).

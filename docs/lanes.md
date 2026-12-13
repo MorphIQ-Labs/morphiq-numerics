@@ -394,8 +394,17 @@ same recurrence per column, so the batch succeeds exactly when every column does
 The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,
-chunk by chunk. For the other kernels the equivalence is checked by
-intermediate-word tests and the cross-target digest, and is not machine-checked.
+chunk by chunk.
+
+The slice forms are proved above the chunk theorems: under every segmentation
+of a slice into chunks, padded tails and scalar elements, each output is the
+scalar function of its input (`formal/binary64/LaneDriver.v`, `drive_ok`, and a
+`*_slice_ok` theorem in each kernel's file; `tridiagonal_batch_ok` for the
+solver's batch, which can also refuse). That a Rust driver is such a
+segmentation — that it writes each output from its own input — is not proved:
+the formal job compares the public slice functions with the extracted driver,
+and the tests run every short length at several offsets
+([assurance.md](assurance.md)).
 
 ## 5. `ln` and `ln_1p`
 

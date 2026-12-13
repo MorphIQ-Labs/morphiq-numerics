@@ -643,3 +643,15 @@ MIT-licensed CORE-MATH erfc source consulted for ideas; no implementation or
 coefficients from it were copied. The current adaptation consults that
 research and this repository's kernels, plus the DLMF mathematical pages.
 MPFR is used externally as a test oracle and is not a library dependency.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the per-domain bounds of the table, finiteness | proved | `ErfcxPublicEntry.erfcx_public_contract` | — |
+| for `x ≥ 16` the target is `e^(x²) erfc(x)` | proved | `NormalErfcxIdentity.positive_erfcx_gaussian` | — |
+| positive; overflow to `+∞`; NaN, `±∞`, `±0` | proved | `erfcx_entry_positive`, `erfcx_entry_overflow`, `erfcx_entry_nan`, `erfcx_entry_infinities`, `erfcx_entry_zeros` | — |
+| that the boundary encodings are the extreme ones | tested | the theorems give the one side each boundary needs | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneErfcx.erfcx_slice_ok` | — |

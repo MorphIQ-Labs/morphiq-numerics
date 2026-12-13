@@ -150,3 +150,15 @@ Tests:
     scalar function, whose result the lane equals bit for bit.
 - A negative control was run by hand: tightening `root.g`'s claim makes Gappa
   exit non-zero. It is not a gate.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| nearest binary64 for every finite `x` | proved, cited | `AsinhEntry.asinh_entry_finite` | `CoreMathH`: completeness of CORE-MATH's worst cases |
+| `asinh(±0) = ±0`; NaN, infinities | proved | `AsinhZeros.asinh_entry_signed_zeros`, `AsinhEntry.asinh_entry_nan`, `asinh_entry_inf` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneAsinh.asinh_slice_ok` | — |
+
+The entry theorem rests on an accurate bound of `2^−124`; the `2^−216` of §4 is a Gappa certificate of that composition.

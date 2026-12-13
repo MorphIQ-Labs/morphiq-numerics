@@ -37,6 +37,9 @@ const INV_N: f64 = 0.007_812_5;
 /// for every integer `n` where it is representable.
 ///
 /// `exp2(NaN)` is NaN, `exp2(+∞) = +∞` and `exp2(−∞) = +0`.
+///
+/// Correct rounding is proved assuming the published worst-case distances for `2^x`,
+/// which is cited, not proved (`docs/exp2.md`, Assurance).
 #[must_use]
 pub fn exp2(x: f64) -> f64 {
     if x.is_nan() {

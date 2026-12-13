@@ -18,7 +18,7 @@ abs(Y - Φ(x)) <= 2^-48 * Φ(x) = 32u * Φ(x),
 ```
 
 including every rounding. `Y` is finite and normal, in `[2^-400, 1]` (for
-`abs(x) <= 8`, in `[2^-58, 1]`; for `x < -8`, in `[2^-400, 2^-46]`). Outside
+`abs(x) <= 8`, in `[2^-58, 1]`; for `x < -8`, in `[2^-400, 2^-45]`). Outside
 the domain the strong owner supplies its result and special-value semantics:
 `Φ(±0) = 1/2` correctly rounded, `x > 8` (where `Φ` rounds to 1 from about 8.4 and the strong entry returns it without a tail evaluation, so no accelerated row can beat it), `x < -22.5`, infinities and NaN
 payloads. Correct rounding and faithful rounding are not the fast contract; the
@@ -38,7 +38,7 @@ within it.
 | --- | --- | --- | --- | --- |
 | `y = RN(abs(x)/√2) <= 15/32` (`abs(x) <~ 0.663`) | `16u` absolute; `32u` relative for `x < 0` (proved `3u` absolute) | finite normal in `[29/128, 25/32]`; scalar and slice bit-identical | degree-8 polynomial in `y²`, Estrin, no division, no transcendental | `FastCdf.fast_cdf_body_ok` |
 | `15/32 < y`, `abs(x) <= 8` | `16u` absolute; `32u` relative for `x < 0` | finite normal; bit-identical | one exact exponent split, the bounded cubic `exp`, one 8/9 rational, one division | `FastCdf.fast_cdf_lower_ok`, `fast_cdf_outer_ok` |
-| `-22.5 <= x < -8` (`y < 16`) | `16u` absolute; `32u` relative for `x < 0` (proved `32u`) | finite normal, `[2^-400, 1]`; bit-identical | the same exact split and `(1 + e)` correction, the bounded cubic `exp` on `[-256, -32]`, and one fixed degree-10 polynomial in `1/a²` | `FastCdfFar.fast_cdf_far_lower_ok`, `fast_cdf_far_outer_ok` |
+| `-22.5 <= x < -8` (`y < 16`) | `16u` absolute; `32u` relative for `x < 0` (proved `20u`) | finite normal, `[2^-400, 1]`; bit-identical | the same exact split and `(1 + e)` correction, the bounded cubic `exp` on `[-256, -32]`, and one fixed degree-10 polynomial in `1/a²` | `FastCdfFar.fast_cdf_far_lower_ok`, `fast_cdf_far_outer_ok` |
 | `abs(x) < 2^-33`, `x > 8`, `x < -22.5`, non-finite | strong owner's contract | strong owner's bits | strong dispatch | `FastCdfFar.fast_cdf_far_fallback_contract`, `fast_cdf_far_nonfinite`, `fast_cdf_far_zeros` |
 
 ## Derivation
@@ -385,3 +385,13 @@ cost of the SIMD fallback or its before/after equivalence; those require a
 matched baseline build and explicit SIMD features. This historical observation
 was collected on Apple Silicon only and did not run the declared ARM qualification
 matrix. It establishes neither x86 performance nor scalar/SIMD regression acceptance.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the absolute and relative bounds on both domains | proved | `FastCdfFar.fast_cdf_far_entry_ok` | — |
+| screens, saturation, fallback, non-finite, `Φ(±0)` | proved | `FastCdfFar.fast_cdf_far_split_eq`, `fast_cdf_saturated_split_eq`, `fast_cdf_far_fallback_contract`, `fast_cdf_far_nonfinite`, `fast_cdf_far_zeros` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneFastCdf.fast_cdf_slice_ok` | — |

@@ -272,3 +272,15 @@ stages, including compensated subtraction, run in lanes. Screened and undecided 
 scalar fallback. The operation sequence, FMA domain, backend equivalence
 tests and same-host measurements are documented in [lanes.md](lanes.md).
 The scalar proof coverage and numerical contract above are unchanged.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| within `(1/2 + 2^−65)` ulp of `e^x − 1` below overflow | proved | `ExpPublished.expm1_entry_ulp` | — |
+| correctly rounded where a rounding test decides | proved | `ExpPublished.expm1_entry_decided` | — |
+| correctly rounded unless within `2^−117` of a breakpoint | proved | `ExpPublished.expm1_entry_correct_unless_close` | the stated distance, per argument |
+| `x` for `|x| < 2^−54`; NaN, `±∞`, `±0` | proved | `ExpPublished.expm1_entry_tiny`, `Expm1.expm1_entry_nan`, `expm1_entry_infinities`, `expm1_entry_signed_zeros` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneExpm1.expm1_slice_ok` | — |

@@ -154,3 +154,13 @@ kernel twice. There is no vector path, dynamic precision, allocation or
 claim about an engine's end-to-end performance. Repeated use can widen
 bounds through dependency overestimation; a successful enclosure need not
 be narrow enough for a caller's decision.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| admission and `contains` | proved | `IntervalOps.it_new_ok`, `it_point_ok`, `it_contains_ok` | — |
+| `negated`, `abs`, `max` are exact; the arithmetic encloses or refuses | proved | the `IntervalOps.it_*_ok` theorems | — |
+| `checked_exp`, `checked_ln` enclose | proved, cited | `IntervalOps.it_exp_ok`, `it_ln_ok` | `exp` and `ln` worst cases |
