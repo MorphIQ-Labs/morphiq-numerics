@@ -1,6 +1,6 @@
 //! Compare `linalg::tridiagonal` with Coq (`formal/ln/TridiagonalOps.v`):
 //! the admissions, factorization, solve, the combined pass, the obstacle
-//! sweep and the certificates.
+//! sweep, its policy iteration and the certificates.
 use super::{SplitMix64, String};
 use crate::linalg::tridiagonal::{DominantTridiagonal, Error, UnpivotedTridiagonal};
 use std::fmt::Write as _;
@@ -42,7 +42,9 @@ struct System {
     obstacle: Vec<f64>,
 }
 
-fn emit(out: &mut String, s: &System) {
+// Returns the policy iteration's outcome where the line reached it.
+fn emit(out: &mut String, s: &System) -> Option<Result<usize, Error>> {
+    let mut policy_outcome = None;
     let n = s.diagonal.len();
     write!(out, "tridiagonal {:016x}", n as u64).unwrap();
     for values in [&s.lower, &s.diagonal, &s.upper, &s.rhs, &s.obstacle] {
@@ -93,6 +95,22 @@ fn emit(out: &mut String, s: &System) {
                 floats(out, &swept);
             }
             words(out, &code(&verdict));
+            // The sweep, then policy iteration where the sweep is refused.
+            let mut policy = vec![0.0; n];
+            let (mut wp, mut wc) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+            let solves = factors.solve_obstacle_policy_into(
+                &s.rhs,
+                &s.obstacle,
+                &mut wp,
+                &mut wc,
+                &mut policy,
+            );
+            words(out, &code(&solves));
+            policy_outcome = Some(solves);
+            if let Ok(solves) = solves {
+                words(out, &[solves as u64]);
+                floats(out, &policy);
+            }
         } else {
             x.copy_from_slice(&s.rhs);
         }
@@ -136,6 +154,7 @@ fn emit(out: &mut String, s: &System) {
         floats(out, &y);
     }
     out.push('\n');
+    policy_outcome
 }
 
 /// The residual certificate needs successful factors in the public API; where
@@ -251,8 +270,28 @@ fn system(rng: &mut SplitMix64) -> System {
 
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x7163_726f_7373_0027);
+    // (admitted sweeps, admitted after policy solves, refused, range, most solves)
+    let mut coverage = (0, 0, 0, 0, 0);
     for _ in 0..6000 {
         let s = system(&mut rng);
-        emit(out, &s);
+        match emit(out, &s) {
+            Some(Ok(0)) => coverage.0 += 1,
+            Some(Ok(solves)) => {
+                coverage.1 += 1;
+                coverage.4 = coverage.4.max(solves);
+            }
+            Some(Err(Error::NotComplementary(_))) => coverage.2 += 1,
+            Some(Err(Error::Range)) => coverage.3 += 1,
+            _ => (),
+        }
     }
+    // The comparison covers policy iteration's every outcome.
+    assert!(
+        coverage.0 > 1000
+            && coverage.1 > 500
+            && coverage.2 > 200
+            && coverage.3 > 100
+            && coverage.4 > 2,
+        "{coverage:?}"
+    );
 }

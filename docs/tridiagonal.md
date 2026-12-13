@@ -114,8 +114,8 @@ A solution-error bound for this domain would require separately established
 inverse-norm/conditioning evidence; it is not part of this API.
 
 `formal/ln/TridiagonalOps.v` transcribes the admissions, factorization and
-substitution, the combined pass, the obstacle sweep with its check and the
-certificates over binary64, and the formal gate compares its extraction with the
+substitution, the combined pass, the obstacle sweep with its check, policy
+iteration and the certificates over binary64, and the formal gate compares its extraction with the
 Rust bit for bit on the internal cross-check corpus (6 000 systems of orders
 0–6, including every refusal but `Shape`). On that transcription,
 `TridiagonalProofs.sign_pivots` proves that in this domain every computed pivot
@@ -298,8 +298,8 @@ system swept again in exact rational arithmetic).
   refused, and no row of an admitted solve used more than 0.30 of its bound.
 - *Band exercise.* A put with dividend yield below a negative rate is exercised
   only between two prices, a contact set the sweep does not solve: 66% of its
-  solves were refused, and every refusal confirmed was legitimate. The caller
-  needs another method for such a contract.
+  solves were refused, and every refusal confirmed was legitimate. Policy
+  iteration (below) resolved all 76,649 of them.
 - *Constructed.* With an obstacle just below the exact unconstrained solution
   of an ill-conditioned M-matrix, 86% of the rows the rounded solve computed
   below it were refused. The refused residual is then the solve's relative
@@ -345,6 +345,63 @@ refused in both orientations. A 2,049-row graded system with contact over its
 last rows is admitted, and refused once one continuation row's right-hand side
 moves by 10⁴ε. The numerical mutation catalog's `skipped-complementarity-check`
 fault, which returns the sweep unchecked, must fail the enumeration test.
+
+## Policy iteration
+
+`solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)`, on
+every factor type, serves contact sets the sweep does not solve: an interior
+block of rows, or several. It takes workspace for one more set of factors (`n`
+pivots, `n − 1` normalized upper coefficients) and allocates nothing.
+
+1. Run the sweep. If its result is admitted, return it with a count of 0: the
+   bits are `solve_obstacle_into`'s (`policy_keeps_sweep`).
+2. Otherwise take as policy the rows the sweep left at their obstacle, and
+   repeat, at most 64 times:
+   - **Policy solve.** Solve the system whose policy rows are replaced by
+     `x = obstacle`, that is by the row `(0, 1, 0)` with the obstacle as
+     right-hand side, with the factor and substitution steps of the unmodified
+     kernel in the workspace. A policy row's value is its obstacle.
+   - **Acceptance.** If the iterate is at or above the obstacle on every row
+     and passes the complementarity check above, on the original matrix and
+     its factors, return it with the number of policy solves so far.
+   - **Next policy.** A row at its obstacle stays unless its residual is below
+     `−τ`; any other row enters if it is below its obstacle. If no row changes,
+     stop.
+3. Otherwise return `NotComplementary` at the last iterate's first failing row.
+
+An unrepresentable step or a zero pivot in a policy solve is `Range`. On
+`Range` or `NotComplementary` the output and workspace hold no result.
+
+**Proved** (`formal/ln/TridiagonalPolicy.v`, `policy_sound`). A returned vector
+is finite, at or above the obstacle on every row, and satisfies the
+complementarity conditions on the original matrix within `2τ`: it is the exact
+solution of the problem with each `rhs[i]` moved by at most `2τ[i]`, the
+sweep's guarantee. The proof rests on the check alone (`checked_sound`: any
+finite vector that passes it meets the `2τ` conditions), so it does not depend
+on how the iterate was reached.
+
+**Not proved: that an iterate is accepted.** In exact arithmetic policy
+iteration on an M-matrix reaches the solution in finitely many steps (cited:
+Howard's algorithm for a monotone linear complementarity problem). In binary64
+that is tested and measured only:
+
+- Tests compare it with enumeration of every contact set on 4,000 random
+  M-matrix systems of orders 1–9 whose obstacles meet the solution on interior
+  blocks: every case is solved, in at most 9 policy solves, with the sweep's
+  bits wherever the sweep is admitted.
+- On the refusals of the measurement above: all 76,649 confirmed legitimate
+  refusals of the band-exercise put were resolved, 91% in one policy solve and
+  at most 38, and each accepted vector met the `2τ` statement in exact
+  arithmetic. Of 40,332 constructed near-contact refusals on ill-conditioned
+  matrices, 34,339 were resolved; the rest alternate between a pinned row whose
+  residual is below `−τ` and a released row below its obstacle, and need a more
+  accurate solve than the binary64 recurrence.
+
+**Cost.** One sweep, then per policy solve one factorization and substitution
+and two passes of the check's row arithmetic. On one aarch64 host a refused
+sweep took 11.5 ns per row and the whole route with one policy solve 28 ns per
+row, at orders 100 to 1600 (`obstacle-refusals policy-cost`). A local
+measurement, not a guarantee.
 
 ## SIMD across right-hand sides
 
@@ -626,3 +683,5 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | batched columns return the scalar solutions or refuse as one does | proved (driver segmentation tested) | `LaneTridiagonal.tridiagonal_batch_ok` | — |
 | error indices, one-row and empty admission, `min_abs_pivot`, buffers on failure | tested | unit tests | — |
 | how often the obstacle check refuses a problem the exact sweep solves | tested | the measurement under Obstacle solves; no rate is promised | — |
+| a vector returned by policy iteration is at or above the obstacle and within `2τ` of complementarity; the sweep's bits where the sweep is admitted | proved | `TridiagonalPolicy.policy_sound`, `checked_sound`, `policy_keeps_sweep` | — |
+| policy iteration returns a vector | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |

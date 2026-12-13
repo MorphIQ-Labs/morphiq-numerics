@@ -108,6 +108,18 @@
       "target": "lib",
       "test": "linalg::tridiagonal::tests::obstacle_checks_keep_the_underflow_allowance_at_subnormal_residuals",
       "failure_contains": "assertion `left == right` failed"
+    },
+    {
+      "id": "accepted-policy-iterate-below-obstacle",
+      "category": "unsound-rounding-decision",
+      "source": "crates/morphiq-numerics/src/linalg/tridiagonal.rs",
+      "patch": "patches/accepted-policy-iterate-below-obstacle.patch",
+      "derivation": "docs/tridiagonal.md",
+      "reason": "Accept a policy iterate that passes the check without testing it against the obstacle; a vector below its obstacle must not be returned.",
+      "package": "morphiq-numerics",
+      "target": "lib",
+      "test": "linalg::tridiagonal::tests::policy_iteration_refuses_an_iterate_below_its_obstacle",
+      "failure_contains": "assertion failed: matches!"
     }
   ]
 }

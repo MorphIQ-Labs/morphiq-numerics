@@ -1466,6 +1466,77 @@ fn main() {
         }
         Some("adversarial") => adversarial(out_dir, threads, smoke_run),
         Some("witness") => println!("{{{}}}", witness().json()),
+        Some("policy-cost") => {
+            // Same-host cost of a refused sweep and of the policy route on it:
+            // an obstacle met on the middle third of the rows.
+            for n in [100_usize, 400, 1600] {
+                let system = Factored::new(vec![-1.0; n - 1], vec![2.5; n], vec![-1.0; n - 1])
+                    .expect("dominant");
+                let rhs: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if (n / 3..2 * n / 3).contains(&i) {
+                            -4.0
+                        } else {
+                            1.0
+                        }
+                    })
+                    .collect();
+                let obstacle: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if (n / 3..2 * n / 3).contains(&i) {
+                            0.25
+                        } else {
+                            -9.0
+                        }
+                    })
+                    .collect();
+                let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n - 1]);
+                let factors =
+                    DominantTridiagonal::new(&system.lower, &system.diagonal, &system.upper)
+                        .expect("dominant")
+                        .factor_into(&mut pivots, &mut normalized)
+                        .expect("factors");
+                let (mut wp, mut wc, mut out) = (vec![0.0; n], vec![0.0; n - 1], vec![0.0; n]);
+                let rounds = 2_000_000 / n;
+                let mut samples = [[0.0_f64; 2]; 15];
+                let mut solves = 0;
+                for sample in &mut samples {
+                    let start = std::time::Instant::now();
+                    for _ in 0..rounds {
+                        let refused = factors.solve_obstacle_into(
+                            std::hint::black_box(&rhs),
+                            std::hint::black_box(&obstacle),
+                            &mut out,
+                        );
+                        assert!(refused.is_err());
+                    }
+                    sample[0] = start.elapsed().as_secs_f64() * 1e9 / (rounds * n) as f64;
+                    let start = std::time::Instant::now();
+                    for _ in 0..rounds {
+                        solves = factors
+                            .solve_obstacle_policy_into(
+                                std::hint::black_box(&rhs),
+                                std::hint::black_box(&obstacle),
+                                &mut wp,
+                                &mut wc,
+                                &mut out,
+                            )
+                            .expect("admitted");
+                    }
+                    sample[1] = start.elapsed().as_secs_f64() * 1e9 / (rounds * n) as f64;
+                }
+                let median = |k: usize| {
+                    let mut v: Vec<f64> = samples.iter().map(|s| s[k]).collect();
+                    v.sort_by(f64::total_cmp);
+                    (v[7], v[0], v[14])
+                };
+                println!(
+                    "order {n}: refused sweep {:?} ns/row, policy route ({solves} policy solves) {:?} ns/row (median, min, max of 15)",
+                    median(0),
+                    median(1)
+                );
+            }
+        }
         Some("exact-cost") => {
             // Seconds for one exact classification at this order.
             let n = option("--nodes").map_or(1600, |n| n.parse().expect("nodes"));
@@ -1486,7 +1557,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: obstacle-refusals <put|extension|adversarial|witness|exact-cost> [--out DIR] [--threads N] \
+                "usage: obstacle-refusals <put|extension|adversarial|witness|exact-cost|policy-cost> [--out DIR] [--threads N] \
                  [--confirm-cap N] [--smoke [--nodes N]]"
             );
             std::process::exit(2);

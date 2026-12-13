@@ -1883,6 +1883,10 @@ Print Assumptions TridiagonalObstacle.sign_positive.
 Print Assumptions TridiagonalObstacle.obstacle_sound.
 Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.
+Require TridiagonalPolicy.
+Print Assumptions TridiagonalPolicy.checked_sound.
+Print Assumptions TridiagonalPolicy.policy_sound.
+Print Assumptions TridiagonalPolicy.policy_keeps_sweep.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
 Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLnStageB LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalRn LaneNormalCentral LaneNormalTail LaneNormalGuard LaneNormalOuter LaneNormalOuterLane LaneNormalRegular LaneNormalFiniteTail LaneNormalFirst LaneNormalCdfTop LaneNormalCdfKernel LaneNormalLogTail LaneNormalLogCdf.

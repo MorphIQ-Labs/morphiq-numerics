@@ -1682,3 +1682,87 @@ fn policy_iteration_admits_the_near_contact_row_the_sweep_refuses() {
         Ok(())
     );
 }
+
+/// An ill-conditioned system with one obstacle row just below the exact
+/// solution (`scripts/obstacle_refusals/README.md`, the adversarial family).
+/// Pinned, that row's residual is below its bound; released, the solve lands
+/// below the obstacle while every row passes the check. That vector is not
+/// returned: an iterate below its obstacle is never accepted.
+#[test]
+fn policy_iteration_refuses_an_iterate_below_its_obstacle() {
+    let words = |bits: &[u64]| {
+        bits.iter()
+            .map(|&b| f64::from_bits(b))
+            .collect::<std::vec::Vec<_>>()
+    };
+    let lower = words(&[
+        0xbff15b1d2d685cb1,
+        0xbfe0ce4b687dcb52,
+        0xbffd9e460c11809c,
+        0xbff5fd861289add4,
+        0xbff2dbcd9199f2d3,
+        0xbfebf903b94633c0,
+        0xbff33b1a6f1cda44,
+        0xbfefbf682f3b7082,
+        0xbfe671c416fcbf12,
+        0xbff1ea573b1ccb60,
+    ]);
+    let diagonal = words(&[
+        0x3fe4fb917e47da1f,
+        0x4008329ec3876d5b,
+        0x4003383cf6a43fd7,
+        0x400d446f9104b9a7,
+        0x40095deb990286e5,
+        0x40040335efe9a2e0,
+        0x40058cbc036027c3,
+        0x400188b0572feffe,
+        0x40035eb773f8b360,
+        0x4002b37ef31b6b9c,
+        0x3ff1ec4c25a4fb32,
+    ]);
+    let upper = words(&[
+        0xbfe4f88b6d11121e,
+        0xbfff0977612bd4c1,
+        0xbffe084ff4eef688,
+        0xbffce9765b6f4821,
+        0xbffcbc768c3910ea,
+        0xbff528ad8a0a8614,
+        0xbffd1c58b80a33dc,
+        0xbfefaa53e268f596,
+        0xbff6dbe081572eae,
+        0xbffa2cfc7b78e0b4,
+    ]);
+    let rhs = words(&[
+        0x3fc30c6919f0647d,
+        0x3fdc78ab9142cb94,
+        0x3fd6ad592a72fef0,
+        0x3fe3415450e8b949,
+        0x3fe4acccbbe210f1,
+        0x3fc586937681d2b0,
+        0x3fee2220f10ec495,
+        0x3fd285f00d7d60ae,
+        0x3fd0896ce7f58adc,
+        0x3fe5be5b08291ad4,
+        0x3fedb0eda99d8000,
+    ]);
+    let mut obstacle = [-f64::MAX; 11];
+    obstacle[0] = f64::from_bits(0x409b8b23c93d751f);
+    let matrix = DominantTridiagonal::new(&lower, &diagonal, &upper).unwrap();
+    let (mut pivots, mut normalized) = ([0.0; 11], [0.0; 10]);
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    // Released, the solve passes the check and is below the obstacle.
+    let mut free = [0.0; 11];
+    factors.solve_into(&rhs, &mut free).unwrap();
+    assert!(free[0] < obstacle[0]);
+    assert_eq!(
+        factors
+            .factors
+            .check_complementarity(&rhs, &obstacle, &free),
+        Ok(())
+    );
+    let (mut out, mut p, mut c) = ([0.0; 11], [0.0; 11], [0.0; 10]);
+    assert!(matches!(
+        factors.solve_obstacle_policy_into(&rhs, &obstacle, &mut p, &mut c, &mut out),
+        Err(Error::NotComplementary(_))
+    ));
+}

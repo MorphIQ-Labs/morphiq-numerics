@@ -1,7 +1,7 @@
 (** [linalg::tridiagonal] (crates/morphiq-numerics/src/linalg/tridiagonal.rs),
     transcribed on binary64: the three admissions, the Thomas factorization and
-    solve, the combined single pass, the obstacle sweep with its check, and the
-    certificates. A matrix is the lists [lower], [diagonal] and [upper] of the
+    solve, the combined single pass, the obstacle sweep with its check, policy
+    iteration after a refused sweep, and the certificates. A matrix is the lists [lower], [diagonal] and [upper] of the
     Rust slices, of lengths [n - 1], [n] and [n - 1]. Caller buffers and their
     partial contents on failure are not modeled: an operation returns its output
     or its refusal. Interval arithmetic is [IntervalOps.v]'s. *)
@@ -338,3 +338,92 @@ Definition certify (a : matrix) (margin : f64) (rhs x : list f64) : res (f64 * f
   if Nat.eqb (order a) 0 then inr (rho, zero) else
   let e := it_up (fdiv rho margin) in
   if negb (finb e) then inl TdRange else inr (rho, e).
+
+(** * Policy iteration after a refused sweep *)
+
+(** The most policy solves [solve_obstacle_policy_into] runs. *)
+Definition policy_solves : nat := 64.
+
+(** The system whose flagged rows are [x = obstacle]: the row [(0, 1, 0)] and
+    the obstacle as right-hand side. *)
+Definition pinned (a : matrix) (flags : list bool) (rhs obstacle : list f64) : matrix * list f64 :=
+  let n := order a in
+  let f i := nth i flags false in
+  (Mat (map (fun k => if f (S k) then zero else at_ (m_lower a) k) (seq 0 (n - 1)))
+       (map (fun i => if f i then kone else at_ (m_diag a) i) (seq 0 n))
+       (map (fun i => if f i then zero else at_ (m_upper a) i) (seq 0 (n - 1))),
+   map (fun i => if f i then at_ obstacle i else at_ rhs i) (seq 0 n)).
+
+(** One policy solve: the kernel's factorization and solve of the pinned system.
+    Any failure is [Range]. *)
+Definition policy_solve (a : matrix) (flags : list bool) (rhs obstacle : list f64) : res (list f64) :=
+  let '(a', rhs') := pinned a flags rhs obstacle in
+  match factor a' with
+  | inl _ => inl TdRange
+  | inr (ps, cs) => match solve a' ps cs rhs' with inl _ => inl TdRange | inr x => inr x end
+  end.
+
+(** The rows at their obstacle. *)
+Definition contacts (x obstacle : list f64) (n : nat) : list bool :=
+  map (fun i => lf_eq (at_ x i) (at_ obstacle i)) (seq 0 n).
+
+Definition first_below (x obstacle : list f64) (n : nat) : option nat :=
+  find (fun i => flt (at_ x i) (at_ obstacle i)) (seq 0 n).
+
+(** The next policy at row [i]: a contact row stays unless its residual is below
+    its bound (the check of a row at its obstacle); another row is taken if it
+    is below its obstacle. *)
+Definition next_flag (a : matrix) (pivots cs rhs obstacle x : list f64) (i : nat) : res bool :=
+  if lf_eq (at_ x i) (at_ obstacle i) then
+    match check_row a pivots cs rhs x x i with
+    | inl TdRange => inl TdRange
+    | inl _ => inr false
+    | inr _ => inr true
+    end
+  else inr (flt (at_ x i) (at_ obstacle i)).
+
+Fixpoint collect {A : Type} (f : nat -> res A) (rows : list nat) : res (list A) :=
+  match rows with
+  | [] => inr []
+  | i :: rest => let? v := f i in let? vs := collect f rest in inr (v :: vs)
+  end.
+
+Fixpoint same_flags (p q : list bool) : bool :=
+  match p, q with
+  | [], [] => true
+  | b :: p', c :: q' => Bool.eqb b c && same_flags p' q'
+  | _, _ => false
+  end.
+
+(** [count] is the number of this policy solve, [refused] the row the last
+    iterate (or the sweep) failed at. *)
+Fixpoint policy_loop (fuel count refused : nat) (a : matrix) (pivots cs rhs obstacle : list f64)
+  (flags : list bool) : res (list f64 * nat) :=
+  match fuel with
+  | O => inl (TdNotComplementary refused)
+  | S fuel' =>
+      let n := order a in
+      let? x := policy_solve a flags rhs obstacle in
+      let continue row :=
+        let? next := collect (next_flag a pivots cs rhs obstacle x) (seq 0 n) in
+        if same_flags next (contacts x obstacle n) then inl (TdNotComplementary row)
+        else policy_loop fuel' (S count) row a pivots cs rhs obstacle next in
+      match check_rows (check_row a pivots cs rhs obstacle x) (seq 0 n), first_below x obstacle n with
+      | inr tt, None => inr (x, count)
+      | inr tt, Some row => continue row
+      | inl (TdNotComplementary row), _ => continue row
+      | inl e, _ => inl e
+      end
+  end.
+
+(** [solve_obstacle_policy_into] with workspace of the right lengths: the output
+    and the number of policy solves. *)
+Definition solve_obstacle_policy (a : matrix) (pivots cs rhs obstacle : list f64)
+  : res (list f64 * nat) :=
+  match solve_obstacle a pivots cs rhs obstacle with
+  | inl e => inl e
+  | inr (x, inr tt) => inr (x, O)
+  | inr (x, inl (TdNotComplementary row)) =>
+      policy_loop policy_solves 1 row a pivots cs rhs obstacle (contacts x obstacle (order a))
+  | inr (_, inl e) => inl e
+  end.
