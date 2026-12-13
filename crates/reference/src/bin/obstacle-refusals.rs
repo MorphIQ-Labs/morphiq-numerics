@@ -406,90 +406,43 @@ struct Refusal {
 }
 
 // ---------------------------------------------------------------------------
-// A candidate fallback for a refused solve: policy iteration from the refused
-// sweep's contact set, each iterate one unconstrained solve of the system with
-// the contact rows replaced by `x = obstacle`, accepted only by the library's
-// own check. Built from public operations; nothing here is library code.
+// The library's route for a refused sweep: `solve_obstacle_policy_into`.
 
 #[derive(Clone, Copy, Debug)]
 struct Fallback {
     admitted: bool,
+    // Policy solves after the refused sweep.
     iterations: usize,
 }
 
-const FALLBACK_ITERATIONS: usize = 64;
-
-fn fallback(
-    system: &Factored,
-    rhs: &[f64],
-    obstacle: &[f64],
-    start: &[f64],
-) -> (Fallback, Vec<f64>) {
-    let n = start.len();
-    let mut contact: Vec<bool> = (0..n).map(|i| start[i] == obstacle[i]).collect();
-    let mut x = start.to_vec();
-    for iteration in 1..=FALLBACK_ITERATIONS {
-        let free = |i: usize| !contact[i];
-        let lower = (1..n)
-            .map(|i| if free(i) { system.lower[i - 1] } else { 0.0 })
-            .collect();
-        let upper = (0..n - 1)
-            .map(|i| if free(i) { system.upper[i] } else { 0.0 })
-            .collect();
-        let diagonal = (0..n)
-            .map(|i| if free(i) { system.diagonal[i] } else { 1.0 })
-            .collect();
-        let pinned: Vec<f64> = (0..n)
-            .map(|i| if free(i) { rhs[i] } else { obstacle[i] })
-            .collect();
-        let Ok(modified) = Factored::new(lower, diagonal, upper) else {
-            break;
-        };
-        let solve = solve_once(&modified, &pinned, &vec![-f64::MAX; n]);
-        if solve.result.is_err() {
-            break;
-        }
-        x = solve.out;
-        let above = (0..n).all(|i| x[i] >= obstacle[i]);
-        if above && system.first_refused(rhs, obstacle, &x).is_none() {
-            return (
-                Fallback {
-                    admitted: true,
-                    iterations: iteration,
-                },
-                x,
-            );
-        }
-        // Release a contact row whose residual is below its bound; take a free
-        // row that fell below its obstacle.
-        let next: Vec<bool> = (0..n)
-            .map(|i| {
-                if contact[i] {
-                    let (residual, bound) = system.check_row(rhs, &x, i);
-                    residual >= -bound
-                } else {
-                    x[i] < obstacle[i]
-                }
-            })
-            .collect();
-        if next == contact {
-            return (
-                Fallback {
-                    admitted: false,
-                    iterations: iteration,
-                },
-                x,
-            );
-        }
-        contact = next;
-    }
-    (
-        Fallback {
-            admitted: false,
-            iterations: FALLBACK_ITERATIONS,
+fn fallback(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> (Fallback, Vec<f64>) {
+    let n = rhs.len();
+    let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+    let factors = DominantTridiagonal::new(&system.lower, &system.diagonal, &system.upper)
+        .expect("admitted before")
+        .factor_into(&mut pivots, &mut normalized)
+        .expect("factored before");
+    let (mut work_pivots, mut work_upper) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+    let mut x = vec![0.0; n];
+    let result = factors.solve_obstacle_policy_into(
+        rhs,
+        obstacle,
+        &mut work_pivots,
+        &mut work_upper,
+        &mut x,
+    );
+    let fallback = match result {
+        Ok(iterations) => Fallback {
+            admitted: true,
+            iterations,
         },
-        x,
-    )
+        Err(Error::NotComplementary(_) | Error::Range) => Fallback {
+            admitted: false,
+            iterations: 0,
+        },
+        Err(error) => panic!("{error:?}"),
+    };
+    (fallback, x)
 }
 
 // The soundness statement, tested exactly on a binary64 candidate: at or above
@@ -538,7 +491,7 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         forward_error = forward_error.max(exact.minus(k, out[k]).abs());
         solution_scale = solution_scale.max(exact.value(k).abs());
     }
-    let (fallback, repaired) = fallback(system, rhs, obstacle, out);
+    let (fallback, repaired) = fallback(system, rhs, obstacle);
     let fallback_exact =
         fallback.admitted && exactly_within_twice_bound(system, rhs, obstacle, &repaired);
     let fallback_error = if fallback.admitted && exact.solves() {
@@ -1372,7 +1325,6 @@ fn adversary(a: &Adversary) -> String {
     // the floor of the exact value.
     let (mut candidates, mut refused, mut max_excess, mut worst) = (0, 0, 0.0_f64, None);
     let (mut repaired, mut repaired_exact) = (0, 0);
-    let mut stuck: Vec<String> = Vec::new();
     for j in 0..n {
         if free.out[j] >= floor[j] {
             continue;
@@ -1383,23 +1335,7 @@ fn adversary(a: &Adversary) -> String {
         let solve = solve_once(&system, &rhs, &obstacle);
         if let Err(Error::NotComplementary(row)) = solve.result {
             refused += 1;
-            let (attempt, x) = fallback(&system, &rhs, &obstacle, &solve.out);
-            if !attempt.admitted {
-                // Why the last iterate was not accepted.
-                let below = (0..n).filter(|&i| x[i] < obstacle[i]).count();
-                let failed = system.first_refused(&rhs, &obstacle, &x);
-                let detail = failed.map(|i| {
-                    let (residual, bound) = system.check_row(&rhs, &x, i);
-                    (i, x[i] == obstacle[i], residual / bound)
-                });
-                stuck.push(format!(
-                    "[{j},{},{below},{}]",
-                    attempt.iterations,
-                    detail.map_or("null".to_string(), |(i, contact, used)| format!(
-                        "[{i},{contact},{used:e}]"
-                    ))
-                ));
-            }
+            let (attempt, x) = fallback(&system, &rhs, &obstacle);
             if attempt.admitted {
                 repaired += 1;
                 repaired_exact +=
@@ -1442,13 +1378,12 @@ fn adversary(a: &Adversary) -> String {
          \"max_excess\":{max_excess:e},\"worst\":{},\"hugging_refused\":{hugging_refused},\
          \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised},\
          \"fallback_admitted\":{repaired},\"fallback_exact\":{repaired_exact},\
-         \"hugging_fallback\":{hugging_fallback},\"fallback_stuck\":[{}]}}",
+         \"hugging_fallback\":{hugging_fallback}}}",
         a.family,
         a.margin_bits,
         a.seed,
         forward_error * (1u64 << 53) as f64,
         worst_confirmed.map_or("null".to_string(), |r| format!("{{{}}}", r.json())),
-        stuck.join(","),
     )
 }
 

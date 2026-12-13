@@ -1536,3 +1536,149 @@ fn admission_predecessor_and_refused_row_match_a_sequential_scan() {
         Error::NotDominant(2)
     );
 }
+
+/// Policy iteration returns the enumerated solution for every contact set,
+/// the two-sided ones the sweep refuses included, and the sweep's own bits
+/// where the sweep is admitted.
+#[test]
+fn policy_iteration_solves_every_contact_set_and_keeps_admitted_sweep_bits() {
+    let mut rng = Mix(1990);
+    let (mut after_refusal, mut admitted_sweeps, mut most) = (0, 0, 0);
+    for case in 0..4000 {
+        let n = 1 + case % 9;
+        let (lower, diagonal, upper) = m_matrix(&mut rng, n);
+        let rhs: std::vec::Vec<f64> = (0..n).map(|_| rng.unit() - 0.5).collect();
+        // A wavy obstacle meets the solution on interior blocks of rows.
+        let obstacle: std::vec::Vec<f64> = (0..n)
+            .map(|i| (if (i / 2) % 2 == case % 2 { 0.2 } else { -0.5 }) + 0.3 * rng.unit())
+            .collect();
+        let (expected, _) = brute_force_lcp(&lower, &diagonal, &upper, &rhs, &obstacle);
+        let matrix = DominantTridiagonal::new(&lower, &diagonal, &upper).unwrap();
+        let (mut pivots, mut normalized) = (std::vec![0.0; n], std::vec![0.0; n.saturating_sub(1)]);
+        let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+        let (mut sweep, mut x) = (std::vec![0.0; n], std::vec![0.0; n]);
+        let swept = factors.solve_obstacle_into(&rhs, &obstacle, &mut sweep);
+        let (mut work_pivots, mut work_upper) =
+            (std::vec![0.0; n], std::vec![0.0; n.saturating_sub(1)]);
+        let solves = factors
+            .solve_obstacle_policy_into(&rhs, &obstacle, &mut work_pivots, &mut work_upper, &mut x)
+            .unwrap_or_else(|error| panic!("case {case}: {error:?}"));
+        for (i, (a, b)) in x.iter().zip(&expected).enumerate() {
+            assert!(
+                (a - b).abs() <= 1e-12 * (1.0 + b.abs()) && *a >= obstacle[i],
+                "case {case} row {i}: {x:?} {expected:?}"
+            );
+        }
+        if swept.is_ok() {
+            assert_eq!((solves, bits(&x)), (0, bits(&sweep)), "case {case}");
+            admitted_sweeps += 1;
+        } else {
+            assert!(solves >= 1, "case {case}");
+            after_refusal += 1;
+            most = most.max(solves);
+        }
+    }
+    assert!(
+        after_refusal > 500 && admitted_sweeps > 500 && most <= 9,
+        "{after_refusal} {admitted_sweeps} {most}"
+    );
+}
+
+/// One policy solve is the unmodified kernel on the system whose contact rows
+/// are `x = obstacle`: a block of rows in the middle, which the sweep refuses.
+#[test]
+fn a_policy_solve_is_the_kernel_on_the_pinned_system() {
+    let off = [-1.0; 4];
+    let diagonal = [2.5; 5];
+    let rhs = [1.0, -4.0, -4.0, -4.0, 1.0];
+    let obstacle = [-9.0, 0.25, 0.5, 0.25, -9.0];
+    let matrix = DominantTridiagonal::new(&off, &diagonal, &off).unwrap();
+    let (mut pivots, mut normalized) = ([0.0; 5], [0.0; 4]);
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    let mut x = [0.0; 5];
+    assert!(matches!(
+        factors.solve_obstacle_into(&rhs, &obstacle, &mut x),
+        Err(Error::NotComplementary(_))
+    ));
+    let (mut work_pivots, mut work_upper) = ([0.0; 5], [0.0; 4]);
+    let solves = factors
+        .solve_obstacle_policy_into(&rhs, &obstacle, &mut work_pivots, &mut work_upper, &mut x)
+        .unwrap();
+    assert!(solves >= 1);
+    assert_eq!(x[1..4], obstacle[1..4]);
+    // The same system with rows 1 to 3 pinned, through the public solve.
+    let pinned = DominantTridiagonal::new(
+        &[0.0, 0.0, 0.0, -1.0],
+        &[2.5, 1.0, 1.0, 1.0, 2.5],
+        &[-1.0, 0.0, 0.0, 0.0],
+    )
+    .unwrap();
+    let (mut p, mut c, mut expected) = ([0.0; 5], [0.0; 4], [0.0; 5]);
+    pinned
+        .factor_into(&mut p, &mut c)
+        .unwrap()
+        .solve_into(&[1.0, 0.25, 0.5, 0.25, 1.0], &mut expected)
+        .unwrap();
+    assert_eq!(bits(&x), bits(&expected));
+    assert_eq!(
+        (bits(&work_pivots), bits(&work_upper)),
+        (bits(&p), bits(&c))
+    );
+}
+
+#[test]
+fn policy_arguments_are_checked_before_any_output_is_written() {
+    let matrix = DominantTridiagonal::new(&[1.0], &[2.0, 2.0], &[1.0]).unwrap();
+    let (mut pivots, mut normalized) = ([0.0; 2], [0.0]);
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    let (mut out, mut p, mut c) = ([7.0; 2], [7.0; 2], [7.0]);
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&[1.0; 2], &[0.0; 2], &mut p[..1], &mut c, &mut out),
+        Err(Error::Shape)
+    );
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&[1.0; 2], &[0.0; 2], &mut p, &mut [], &mut out),
+        Err(Error::Shape)
+    );
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&[1.0; 2], &[0.0], &mut p, &mut c, &mut out),
+        Err(Error::Shape)
+    );
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&[1.0, f64::NAN], &[0.0; 2], &mut p, &mut c, &mut out),
+        Err(Error::NonFinite)
+    );
+    assert_eq!((out, p, c), ([7.0; 2], [7.0; 2], [7.0]));
+    // An empty system succeeds with no policy solve.
+    let empty = DominantTridiagonal::new(&[], &[], &[]).unwrap();
+    let factors = empty.factor_into(&mut [], &mut []).unwrap();
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&[], &[], &mut [], &mut [], &mut []),
+        Ok(0)
+    );
+}
+
+/// The documented near-contact refusal: the pinned row's residual is within
+/// its bound, so one policy solve is admitted.
+#[test]
+fn policy_iteration_admits_the_near_contact_row_the_sweep_refuses() {
+    const N: usize = 41;
+    let off = [-1.0; N - 1];
+    let diagonal = [2.0 + f64::from_bits(0x3e10_0000_0000_0000); N];
+    let matrix = DominantTridiagonal::new(&off, &diagonal, &off).unwrap();
+    let (mut pivots, mut normalized) = ([0.0; N], [0.0; N - 1]);
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    let rhs = [0.3; N];
+    let mut obstacle = [-f64::MAX; N];
+    obstacle[39] = f64::from_bits(0x4027_ffff_c658_009e);
+    let (mut out, mut p, mut c) = ([0.0; N], [0.0; N], [0.0; N - 1]);
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&rhs, &obstacle, &mut p, &mut c, &mut out),
+        Ok(1)
+    );
+    assert_eq!(out[39], obstacle[39]);
+    assert_eq!(
+        factors.factors.check_complementarity(&rhs, &obstacle, &out),
+        Ok(())
+    );
+}

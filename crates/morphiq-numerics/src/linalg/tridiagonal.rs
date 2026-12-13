@@ -70,6 +70,10 @@ std::thread_local! {
     static COMPLEMENTARITY_UNDERFLOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// The most policy solves `solve_obstacle_policy_into` runs after a refused
+// sweep (`docs/tridiagonal.md`, Policy iteration).
+const POLICY_SOLVES: usize = 64;
+
 fn complementarity_underflow(matrix_scale: f64, solution_scale: f64) -> f64 {
     #[cfg(test)]
     COMPLEMENTARITY_UNDERFLOW_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -751,6 +755,41 @@ impl UnpivotedThomasFactors<'_, '_> {
         self.factors.solve_obstacle_into(rhs, obstacle, out)
     }
 
+    /// [`Self::solve_obstacle_into`], then policy iteration on the contact
+    /// set if the sweep's result is refused (`docs/tridiagonal.md`, Policy
+    /// iteration). It serves contact sets the sweep doesn't solve, such as an
+    /// interior block of rows.
+    ///
+    /// Each policy solve is one Thomas solve of the system with the contact
+    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
+    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// is below its bound is then released and a row below its obstacle is
+    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// every row and passes the sweep's check on the original matrix, so
+    /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
+    /// number of policy solves: `0` if the sweep was admitted, with its bits.
+    ///
+    /// Success is not promised: convergence is tested, not proved, and at
+    /// most 64 policy solves run.
+    ///
+    /// # Errors
+    /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.
+    /// [`Error::Range`] (an unrepresentable step or a zero pivot in a policy
+    /// solve) and [`Error::NotComplementary`] (no admitted iterate; the row is
+    /// the last iterate's first failing one) leave no result in the output or
+    /// the workspace.
+    pub fn solve_obstacle_policy_into(
+        &self,
+        rhs: &[f64],
+        obstacle: &[f64],
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        out: &mut [f64],
+    ) -> Result<usize, Error> {
+        self.factors
+            .solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)
+    }
+
     /// Shared scalar/SIMD row-interleaved solve, bit-identical per RHS.
     /// Layout and complexity follow [`ThomasFactors::solve_many_into`].
     ///
@@ -866,43 +905,170 @@ impl Factors<'_, '_> {
     // only a row after a clamped one, and an accepted result's exact residual
     // is within twice the bound (`formal/ln/TridiagonalObstacle.v`).
     fn check_complementarity(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Result<(), Error> {
+        for i in 0..self.matrix.len() {
+            let contact = x[i] == obstacle[i];
+            let (below, above) = self.outside_bound(rhs, x, i, contact)?;
+            if below || above {
+                return Err(Error::NotComplementary(i));
+            }
+        }
+        Ok(())
+    }
+
+    // Row `i` of the check: is its residual below `-bound`, and, off the
+    // obstacle, above `bound`? A row at its obstacle is never above.
+    fn outside_bound(
+        &self,
+        rhs: &[f64],
+        x: &[f64],
+        i: usize,
+        contact: bool,
+    ) -> Result<(bool, bool), Error> {
         let a = self.matrix;
         let n = a.len();
+        let (lower, previous, previous_upper) = match i {
+            0 => (0.0, 0.0, 0.0),
+            _ => (a.lower[i - 1], x[i - 1], self.normalized_upper[i - 1]),
+        };
+        let (upper, next, normalized) = if i + 1 < n {
+            (a.upper[i], x[i + 1], self.normalized_upper[i])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let pivot = self.pivots[i];
+        let residual = lower * previous + a.diagonal[i] * x[i] + upper * next - rhs[i];
+        let factored = lower.abs() * (previous.abs() + previous_upper.abs() * x[i].abs())
+            + pivot.abs() * (x[i].abs() + normalized.abs() * next.abs());
+        let roundoff = 5.0 * f64::EPSILON * (factored + rhs[i].abs());
+        let matrix_scale = 1.0 + lower.abs() + pivot.abs();
+        let solution_scale = 1.0 + previous.abs() + x[i].abs() + next.abs();
+        if !residual.is_finite()
+            || !roundoff.is_finite()
+            || !matrix_scale.is_finite()
+            || !solution_scale.is_finite()
+        {
+            return Err(Error::Range);
+        }
+        // The nonnegative allowance can only admit more residuals. With
+        // finite scales, it is at most 2^977; adding it to this finite
+        // roundoff term cannot overflow (docs/tridiagonal.md). Only rows
+        // that need the allowance pay for its subnormal arithmetic.
+        if residual < -roundoff || (!contact && residual > roundoff) {
+            let bound = roundoff + complementarity_underflow(matrix_scale, solution_scale);
+            return Ok((residual < -bound, !contact && residual > bound));
+        }
+        Ok((false, false))
+    }
+
+    // `solve_obstacle_into`, then policy iteration on the contact set where
+    // the sweep's result is refused (`docs/tridiagonal.md`, Policy iteration).
+    // An iterate is returned only if it is at or above the obstacle on every
+    // row and passes the sweep's own check on the original matrix.
+    pub fn solve_obstacle_policy_into(
+        &self,
+        rhs: &[f64],
+        obstacle: &[f64],
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        out: &mut [f64],
+    ) -> Result<usize, Error> {
+        let n = self.matrix.len();
+        if rhs.len() != n
+            || obstacle.len() != n
+            || out.len() != n
+            || pivots.len() != n
+            || normalized_upper.len() != n.saturating_sub(1)
+        {
+            return Err(Error::Shape);
+        }
+        let mut refused = match self.solve_obstacle_into(rhs, obstacle, out) {
+            Err(Error::NotComplementary(row)) => row,
+            other => return other.map(|()| 0),
+        };
+        // The policy lives in the pivot workspace, one flag per row, until
+        // that row's pivot overwrites it. The first is the sweep's contact set.
+        for ((flag, &x), &floor) in pivots.iter_mut().zip(out.iter()).zip(obstacle) {
+            *flag = f64::from(u8::from(x == floor));
+        }
+        for solves in 1..=POLICY_SOLVES {
+            self.policy_solve(rhs, obstacle, pivots, normalized_upper, out)?;
+            let below = out.iter().zip(obstacle).position(|(x, floor)| x < floor);
+            match (self.check_complementarity(rhs, obstacle, out), below) {
+                (Ok(()), None) => return Ok(solves),
+                (Ok(()), Some(row)) | (Err(Error::NotComplementary(row)), _) => refused = row,
+                (Err(error), _) => return Err(error),
+            }
+            // Release a contact row whose residual is below its bound; take a
+            // row that fell below its obstacle.
+            let mut changed = false;
+            for i in 0..n {
+                let contact = out[i] == obstacle[i];
+                let next = if contact {
+                    !self.outside_bound(rhs, out, i, true)?.0
+                } else {
+                    out[i] < obstacle[i]
+                };
+                changed |= next != contact;
+                pivots[i] = f64::from(u8::from(next));
+            }
+            if !changed {
+                break;
+            }
+        }
+        Err(Error::NotComplementary(refused))
+    }
+
+    // One Thomas solve of the system whose flagged rows are `x = obstacle`:
+    // the factor and substitution steps of the unmodified kernel, on a row
+    // `(0, 1, 0 | obstacle)` where the flag is set. Any failure is `Range`.
+    fn policy_solve(
+        &self,
+        rhs: &[f64],
+        obstacle: &[f64],
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        out: &mut [f64],
+    ) -> Result<(), Error> {
+        let a = self.matrix;
+        let n = a.len();
+        let mut previous = 0.0;
         for i in 0..n {
-            let (lower, previous, previous_upper) = match i {
-                0 => (0.0, 0.0, 0.0),
-                _ => (a.lower[i - 1], x[i - 1], self.normalized_upper[i - 1]),
-            };
-            let (upper, next, normalized) = if i + 1 < n {
-                (a.upper[i], x[i + 1], self.normalized_upper[i])
+            let contact = pivots[i] != 0.0;
+            let (diagonal, value) = if contact {
+                (1.0, obstacle[i])
             } else {
-                (0.0, 0.0, 0.0)
+                (a.diagonal[i], rhs[i])
             };
-            let pivot = self.pivots[i];
-            let residual = lower * previous + a.diagonal[i] * x[i] + upper * next - rhs[i];
-            let factored = lower.abs() * (previous.abs() + previous_upper.abs() * x[i].abs())
-                + pivot.abs() * (x[i].abs() + normalized.abs() * next.abs());
-            let roundoff = 5.0 * f64::EPSILON * (factored + rhs[i].abs());
-            let matrix_scale = 1.0 + lower.abs() + pivot.abs();
-            let solution_scale = 1.0 + previous.abs() + x[i].abs() + next.abs();
-            if !residual.is_finite()
-                || !roundoff.is_finite()
-                || !matrix_scale.is_finite()
-                || !solution_scale.is_finite()
-            {
+            let (pivot, forward) = if i == 0 {
+                (diagonal, value / diagonal)
+            } else {
+                let lower = if contact { 0.0 } else { a.lower[i - 1] };
+                let pivot = pivot_step(diagonal, lower, normalized_upper[i - 1]);
+                (pivot, forward_step(value, lower, previous, pivot))
+            };
+            if !pivot.is_finite() || pivot == 0.0 || !forward.is_finite() {
                 return Err(Error::Range);
             }
-            let contact = x[i] == obstacle[i];
-            // The nonnegative allowance can only admit more residuals. With
-            // finite scales, it is at most 2^977; adding it to this finite
-            // roundoff term cannot overflow (docs/tridiagonal.md). Only rows
-            // that need the allowance pay for its subnormal arithmetic.
-            if residual < -roundoff || (!contact && residual > roundoff) {
-                let bound = roundoff + complementarity_underflow(matrix_scale, solution_scale);
-                if residual < -bound || (!contact && residual > bound) {
-                    return Err(Error::NotComplementary(i));
+            if i + 1 < n {
+                let upper = if contact { 0.0 } else { a.upper[i] };
+                normalized_upper[i] = normalized_step(upper, pivot);
+                if !normalized_upper[i].is_finite() {
+                    return Err(Error::Range);
                 }
             }
+            pivots[i] = pivot;
+            out[i] = forward;
+            previous = forward;
+        }
+        let mut next = 0.0;
+        for i in (0..n).rev() {
+            if i + 1 < n {
+                out[i] -= normalized_upper[i] * next;
+                if !out[i].is_finite() {
+                    return Err(Error::Range);
+                }
+            }
+            next = out[i];
         }
         Ok(())
     }
@@ -1109,6 +1275,41 @@ impl ThomasFactors<'_, '_> {
         self.factors.solve_obstacle_into(rhs, obstacle, out)
     }
 
+    /// [`Self::solve_obstacle_into`], then policy iteration on the contact
+    /// set if the sweep's result is refused (`docs/tridiagonal.md`, Policy
+    /// iteration). It serves contact sets the sweep doesn't solve, such as an
+    /// interior block of rows.
+    ///
+    /// Each policy solve is one Thomas solve of the system with the contact
+    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
+    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// is below its bound is then released and a row below its obstacle is
+    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// every row and passes the sweep's check on the original matrix, so
+    /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
+    /// number of policy solves: `0` if the sweep was admitted, with its bits.
+    ///
+    /// Success is not promised: convergence is tested, not proved, and at
+    /// most 64 policy solves run.
+    ///
+    /// # Errors
+    /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.
+    /// [`Error::Range`] (an unrepresentable step or a zero pivot in a policy
+    /// solve) and [`Error::NotComplementary`] (no admitted iterate; the row is
+    /// the last iterate's first failing one) leave no result in the output or
+    /// the workspace.
+    pub fn solve_obstacle_policy_into(
+        &self,
+        rhs: &[f64],
+        obstacle: &[f64],
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        out: &mut [f64],
+    ) -> Result<usize, Error> {
+        self.factors
+            .solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)
+    }
+
     /// Solve `rhs_count` right-hand sides sharing these factors.
     ///
     /// Both slices have exactly `matrix.len() * rhs_count` entries, interleaved
@@ -1253,6 +1454,41 @@ impl SignThomasFactors<'_, '_> {
         out: &mut [f64],
     ) -> Result<(), Error> {
         self.factors.solve_obstacle_into(rhs, obstacle, out)
+    }
+
+    /// [`Self::solve_obstacle_into`], then policy iteration on the contact
+    /// set if the sweep's result is refused (`docs/tridiagonal.md`, Policy
+    /// iteration). It serves contact sets the sweep doesn't solve, such as an
+    /// interior block of rows.
+    ///
+    /// Each policy solve is one Thomas solve of the system with the contact
+    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
+    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// is below its bound is then released and a row below its obstacle is
+    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// every row and passes the sweep's check on the original matrix, so
+    /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
+    /// number of policy solves: `0` if the sweep was admitted, with its bits.
+    ///
+    /// Success is not promised: convergence is tested, not proved, and at
+    /// most 64 policy solves run.
+    ///
+    /// # Errors
+    /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.
+    /// [`Error::Range`] (an unrepresentable step or a zero pivot in a policy
+    /// solve) and [`Error::NotComplementary`] (no admitted iterate; the row is
+    /// the last iterate's first failing one) leave no result in the output or
+    /// the workspace.
+    pub fn solve_obstacle_policy_into(
+        &self,
+        rhs: &[f64],
+        obstacle: &[f64],
+        pivots: &mut [f64],
+        normalized_upper: &mut [f64],
+        out: &mut [f64],
+    ) -> Result<usize, Error> {
+        self.factors
+            .solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)
     }
 
     /// Solve row-interleaved RHS columns using the shared scalar/SIMD kernel.
