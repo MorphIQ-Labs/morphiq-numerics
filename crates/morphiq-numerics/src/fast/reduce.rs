@@ -395,8 +395,10 @@ pub fn complex_energy(pairs: &[[f64; 2]]) -> f64 {
 // it out of the native-pair driver: that driver should not prepare these spans
 // or reconstruct the checked view owners merely to support alternate layouts.
 // This boundary carries no vector ABI; lanes::complex enters vectorize inside
-// its selected row kernel's boundary.
-#[inline(never)]
+// its selected row kernel's boundary. With runtime detection it inlines into
+// `ComplexRows::with` instead, for the reason given at `lanes::short_entry`.
+#[cfg_attr(all(target_arch = "x86_64", feature = "std"), inline(always))]
+#[cfg_attr(not(all(target_arch = "x86_64", feature = "std")), inline(never))]
 fn independent_complex_row<S: Simd>(
     s: S,
     real: &RowBatch<'_>,

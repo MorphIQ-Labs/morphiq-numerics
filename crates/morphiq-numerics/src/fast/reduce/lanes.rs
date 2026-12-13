@@ -456,7 +456,15 @@ impl<const PAIRS: bool> WithSimd for LongRow<'_, PAIRS> {
 // capability token, never vector registers across a baseline-feature ABI.
 // Each invokes vectorize *inside* the boundary, so the inline arithmetic stays
 // within the backend's target-feature envelope on dynamically selected x86.
-#[inline(never)]
+//
+// With runtime detection (x86-64 with `std`) an outlined boundary is compiled
+// for the baseline ISA, so every row would leave the caller's envelope and
+// re-enter it through a spilled-argument thunk: about 1 ns per short row on
+// Cascade Lake. There the boundaries inline into the caller's `with`, which
+// already runs inside the selected backend. Builds whose backend is fixed at
+// compile time keep the outlined boundaries and their codegen.
+#[cfg_attr(all(target_arch = "x86_64", feature = "std"), inline(always))]
+#[cfg_attr(not(all(target_arch = "x86_64", feature = "std")), inline(never))]
 fn short_entry<S: Simd, const PAIRS: bool, const FIXED: usize>(
     s: S,
     real: &[f64],
@@ -470,7 +478,8 @@ fn short_entry<S: Simd, const PAIRS: bool, const FIXED: usize>(
     })
 }
 
-#[inline(never)]
+#[cfg_attr(all(target_arch = "x86_64", feature = "std"), inline(always))]
+#[cfg_attr(not(all(target_arch = "x86_64", feature = "std")), inline(never))]
 fn long_entry<S: Simd, const PAIRS: bool>(
     s: S,
     real: &[f64],

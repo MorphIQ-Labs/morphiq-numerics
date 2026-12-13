@@ -235,9 +235,9 @@ merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
 
 Contiguous eight-column split and native-pair rows use one fully occupied
-eight-term subtree and the positive-zero roots of the other three. For 33 columns, contiguous
-split and native-pair paths retain the short subtree schedule and update only
-residue zero with the last term. The short distance schedule applies the
+eight-term subtree and the positive-zero roots of the other three. For 33
+columns, contiguous split and native-pair paths retain the short subtree
+schedule and update only residue zero with the last term. The short distance schedule applies the
 same update to both outputs. The masked vector update preserves every other
 residue. `FastReduceSimd.v` proves the seeded state and the corresponding
 short schedules agree for each supported width. The generic strided path
@@ -249,6 +249,16 @@ generic function, not a captured arithmetic callback: it must remain inside
 the selected backend's target-feature envelope. The complete release-library
 test binary is checked by `scripts/check_lane_codegen.sh`, including outlined
 helpers rather than only the selected top-level vector wrappers.
+
+The row entries (`lanes::short_entry`, `lanes::long_entry` and the
+independent-component row adapter) pass only slices, scalars and the backend
+token, and each enters `Simd::vectorize` itself. Where the backend is fixed at
+compile time they stay outlined. With runtime detection (x86-64 with `std`)
+an outlined entry is compiled for the baseline ISA, so each row would leave
+the batch's AVX2 or AVX-512F envelope and re-enter it through a thunk. There
+they inline into the caller, which already runs inside the selected backend.
+On the i9-10920X this took 7x32 split rows with mixed fallbacks from 1.06 to
+0.91 of the pinned OpenBLAS time and removed their per-process variation.
 Distance/reference energy uses four adjacent eight-leaf subtrees for lengths
 through 32. The distance and reference-energy lanes form their separate rounded
 terms from the same pair of input loads. Each subtree reduces to two scalar
