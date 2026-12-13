@@ -40,6 +40,11 @@ distance above the obstacle at the row before the refused one, how many rows
 the library holds at the obstacle that the exact solution leaves, and the
 largest difference between the refused output and the exact solution.
 
+Each run also records how many rows end at the obstacle, the value at the node
+nearest the strike, the admitted solves that have a free row directly after a
+row at the obstacle (the pattern a refusal needs), and the largest fraction of
+its bound any row of an admitted solve used.
+
 Exact classification costs about 2 s at 1600 rows and 0.07 s at 400. Each run
 confirms every refusal at 100 rows, its first 32 at 400 and its first 4 at
 1600; the rest are counted and reported unconfirmed.

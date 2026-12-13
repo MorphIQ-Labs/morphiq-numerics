@@ -553,7 +553,7 @@ fn grid(p: &Params) -> Grid {
             // ln(S / K) uniform on about [-5 sigma sqrt(T), 5 sigma sqrt(T)].
             let half_width = 5.0 * p.volatility * sqrt(p.maturity);
             let h = 2.0 * half_width / (m + 1) as f64;
-            let centre = ((m + 1) / 2) as f64 + p.offset;
+            let centre = m.div_ceil(2) as f64 + p.offset;
             for j in 0..m + 2 {
                 price[j] = p.strike * exp((j as f64 - centre) * h);
                 diffusion[j] = 0.5 * variance / (h * h);
@@ -613,6 +613,15 @@ struct RunResult {
     first_refused_step: Option<usize>,
     stopped: Option<String>,
     confirmed: Vec<(usize, Refusal)>,
+    // Rows at the obstacle after the last step, and over all steps.
+    contact_last: usize,
+    contact_total: usize,
+    // Admitted solves with a free row directly after a row at the obstacle.
+    free_after_contact: usize,
+    // The largest fraction of its bound any row of an admitted solve used.
+    max_used: f64,
+    // The value at the node nearest the strike after the last step.
+    value_near_strike: f64,
 }
 
 fn run(p: &Params, confirm_cap: usize) -> RunResult {
@@ -649,7 +658,17 @@ fn run(p: &Params, confirm_cap: usize) -> RunResult {
             rhs[m - 1] -= implicit * g.after[m - 1] * value[m + 1];
             result.solves += 1;
             match solve(&rhs, obstacle, &mut out) {
-                Ok(()) => (),
+                Ok(()) => {
+                    for i in 0..m {
+                        let contact = out[i] == obstacle[i];
+                        let (residual, bound) = system.check_row(&rhs, &out, i);
+                        let used = if contact { -residual } else { residual.abs() } / bound;
+                        result.max_used = result.max_used.max(used);
+                        if !contact && i > 0 && out[i - 1] == obstacle[i - 1] {
+                            result.free_after_contact += 1;
+                        }
+                    }
+                }
                 Err(Error::NotComplementary(row)) => {
                     result.refused += 1;
                     result.first_refused_step.get_or_insert(step);
@@ -667,8 +686,14 @@ fn run(p: &Params, confirm_cap: usize) -> RunResult {
             // A refused sweep is finite and at or above the obstacle; the
             // stepping continues from it, as a caller without a fallback would.
             value[1..=m].copy_from_slice(&out);
+            result.contact_last = (0..m).filter(|&i| out[i] == obstacle[i]).count();
+            result.contact_total += result.contact_last;
         }
     });
+    // The payoff is zero from the strike on, in sweep order before the
+    // exercise region: the last zero-payoff node is the nearest to the strike.
+    let near = (0..m + 2).rfind(|&t| g.payoff[t] == 0.0).unwrap_or(0);
+    result.value_near_strike = value[near];
     result
 }
 
@@ -831,7 +856,8 @@ fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: u
         writeln!(
             runs,
             "{{\"run\":{index},{},\"solves\":{},\"refused\":{},\"first_refused_step\":{},\
-             \"confirmed\":{},\"stopped\":{}}}",
+             \"confirmed\":{},\"stopped\":{},\"contact_last\":{},\"contact_total\":{},\
+             \"free_after_contact\":{},\"max_used\":{:e},\"value_near_strike\":{:e}}}",
             p.json(),
             r.solves,
             r.refused,
@@ -841,6 +867,11 @@ fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: u
             r.stopped
                 .as_ref()
                 .map_or("null".to_string(), |s| format!("\"{s}\"")),
+            r.contact_last,
+            r.contact_total,
+            r.free_after_contact,
+            r.max_used,
+            r.value_near_strike,
         )
         .expect("string");
         for (step, refusal) in &r.confirmed {
