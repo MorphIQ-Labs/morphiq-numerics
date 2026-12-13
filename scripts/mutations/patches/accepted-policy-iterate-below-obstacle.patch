@@ -1,0 +1,9 @@
+--- a/crates/morphiq-numerics/src/linalg/tridiagonal.rs
++++ b/crates/morphiq-numerics/src/linalg/tridiagonal.rs
+@@ -996,4 +996,4 @@ impl Factors<'_, '_> {
+             match (self.check_complementarity(rhs, obstacle, out), below) {
+-                (Ok(()), None) => return Ok(solves),
+-                (Ok(()), Some(row)) | (Err(Error::NotComplementary(row)), _) => refused = row,
++                (Ok(()), _) => return Ok(solves),
++                (Err(Error::NotComplementary(row)), _) => refused = row,
+                 (Err(error), _) => return Err(error),

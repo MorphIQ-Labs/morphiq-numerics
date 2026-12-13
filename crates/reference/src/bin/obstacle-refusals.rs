@@ -406,90 +406,43 @@ struct Refusal {
 }
 
 // ---------------------------------------------------------------------------
-// A candidate fallback for a refused solve: policy iteration from the refused
-// sweep's contact set, each iterate one unconstrained solve of the system with
-// the contact rows replaced by `x = obstacle`, accepted only by the library's
-// own check. Built from public operations; nothing here is library code.
+// The library's route for a refused sweep: `solve_obstacle_policy_into`.
 
 #[derive(Clone, Copy, Debug)]
 struct Fallback {
     admitted: bool,
+    // Policy solves after the refused sweep.
     iterations: usize,
 }
 
-const FALLBACK_ITERATIONS: usize = 64;
-
-fn fallback(
-    system: &Factored,
-    rhs: &[f64],
-    obstacle: &[f64],
-    start: &[f64],
-) -> (Fallback, Vec<f64>) {
-    let n = start.len();
-    let mut contact: Vec<bool> = (0..n).map(|i| start[i] == obstacle[i]).collect();
-    let mut x = start.to_vec();
-    for iteration in 1..=FALLBACK_ITERATIONS {
-        let free = |i: usize| !contact[i];
-        let lower = (1..n)
-            .map(|i| if free(i) { system.lower[i - 1] } else { 0.0 })
-            .collect();
-        let upper = (0..n - 1)
-            .map(|i| if free(i) { system.upper[i] } else { 0.0 })
-            .collect();
-        let diagonal = (0..n)
-            .map(|i| if free(i) { system.diagonal[i] } else { 1.0 })
-            .collect();
-        let pinned: Vec<f64> = (0..n)
-            .map(|i| if free(i) { rhs[i] } else { obstacle[i] })
-            .collect();
-        let Ok(modified) = Factored::new(lower, diagonal, upper) else {
-            break;
-        };
-        let solve = solve_once(&modified, &pinned, &vec![-f64::MAX; n]);
-        if solve.result.is_err() {
-            break;
-        }
-        x = solve.out;
-        let above = (0..n).all(|i| x[i] >= obstacle[i]);
-        if above && system.first_refused(rhs, obstacle, &x).is_none() {
-            return (
-                Fallback {
-                    admitted: true,
-                    iterations: iteration,
-                },
-                x,
-            );
-        }
-        // Release a contact row whose residual is below its bound; take a free
-        // row that fell below its obstacle.
-        let next: Vec<bool> = (0..n)
-            .map(|i| {
-                if contact[i] {
-                    let (residual, bound) = system.check_row(rhs, &x, i);
-                    residual >= -bound
-                } else {
-                    x[i] < obstacle[i]
-                }
-            })
-            .collect();
-        if next == contact {
-            return (
-                Fallback {
-                    admitted: false,
-                    iterations: iteration,
-                },
-                x,
-            );
-        }
-        contact = next;
-    }
-    (
-        Fallback {
-            admitted: false,
-            iterations: FALLBACK_ITERATIONS,
+fn fallback(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> (Fallback, Vec<f64>) {
+    let n = rhs.len();
+    let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+    let factors = DominantTridiagonal::new(&system.lower, &system.diagonal, &system.upper)
+        .expect("admitted before")
+        .factor_into(&mut pivots, &mut normalized)
+        .expect("factored before");
+    let (mut work_pivots, mut work_upper) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+    let mut x = vec![0.0; n];
+    let result = factors.solve_obstacle_policy_into(
+        rhs,
+        obstacle,
+        &mut work_pivots,
+        &mut work_upper,
+        &mut x,
+    );
+    let fallback = match result {
+        Ok(iterations) => Fallback {
+            admitted: true,
+            iterations,
         },
-        x,
-    )
+        Err(Error::NotComplementary(_) | Error::Range) => Fallback {
+            admitted: false,
+            iterations: 0,
+        },
+        Err(error) => panic!("{error:?}"),
+    };
+    (fallback, x)
 }
 
 // The soundness statement, tested exactly on a binary64 candidate: at or above
@@ -538,7 +491,7 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         forward_error = forward_error.max(exact.minus(k, out[k]).abs());
         solution_scale = solution_scale.max(exact.value(k).abs());
     }
-    let (fallback, repaired) = fallback(system, rhs, obstacle, out);
+    let (fallback, repaired) = fallback(system, rhs, obstacle);
     let fallback_exact =
         fallback.admitted && exactly_within_twice_bound(system, rhs, obstacle, &repaired);
     let fallback_error = if fallback.admitted && exact.solves() {
@@ -827,6 +780,64 @@ fn step(g: &Grid, maturity: f64, steps: usize, theta: f64, confirm_cap: usize) -
     let near = (0..m + 2).rfind(|&t| g.payoff[t] == 0.0).unwrap_or(0);
     result.value_near_strike = value[near];
     result
+}
+
+fn price(p: &Params) -> String {
+    let m = p.nodes;
+    let g = grid(p);
+    let dt = p.maturity / p.steps as f64;
+    let (implicit, explicit) = (p.theta * dt, (1.0 - p.theta) * dt);
+    let lower: Vec<f64> = (1..m).map(|i| implicit * g.before[i]).collect();
+    let diagonal: Vec<f64> = (0..m).map(|i| 1.0 + implicit * g.centre[i]).collect();
+    let upper: Vec<f64> = (0..m - 1).map(|i| implicit * g.after[i]).collect();
+    let (mut pivots, mut normalized) = (vec![0.0; m], vec![0.0; m - 1]);
+    let factors = DominantTridiagonal::new(&lower, &diagonal, &upper)
+        .expect("dominant")
+        .factor_into(&mut pivots, &mut normalized)
+        .expect("factors");
+    let obstacle = &g.payoff[1..=m];
+    let mut value = g.payoff.clone();
+    let (mut rhs, mut out) = (vec![0.0; m], vec![0.0; m]);
+    let (mut work_pivots, mut work_upper) = (vec![0.0; m], vec![0.0; m - 1]);
+    let (mut sweeps, mut policy, mut most) = (0, 0, 0);
+    for step in 0..p.steps {
+        for i in 0..m {
+            let t = i + 1;
+            rhs[i] = value[t]
+                - explicit
+                    * (g.before[i] * value[t - 1]
+                        + g.centre[i] * value[t]
+                        + g.after[i] * value[t + 1]);
+        }
+        rhs[0] -= implicit * g.before[0] * value[0];
+        rhs[m - 1] -= implicit * g.after[m - 1] * value[m + 1];
+        let solved = factors.solve_obstacle_policy_into(
+            &rhs,
+            obstacle,
+            &mut work_pivots,
+            &mut work_upper,
+            &mut out,
+        );
+        match solved {
+            Ok(0) => sweeps += 1,
+            Ok(solves) => {
+                policy += 1;
+                most = most.max(solves);
+            }
+            Err(error) => return format!("{{\"error\":\"{error:?} at step {step}\"}}"),
+        }
+        value[1..=m].copy_from_slice(&out);
+    }
+    // The strike is the last node of zero payoff before the exercise side.
+    let at_strike = (0..m + 2)
+        .rfind(|&t| g.payoff[t] == 0.0)
+        .expect("a node at the strike");
+    format!(
+        "{{{},\"value_at_strike\":{:e},\"admitted_sweeps\":{sweeps},\"policy_steps\":{policy},\
+         \"most_policy_solves\":{most}}}",
+        p.json(),
+        value[at_strike]
+    )
 }
 
 fn matrix() -> Vec<Params> {
@@ -1372,7 +1383,6 @@ fn adversary(a: &Adversary) -> String {
     // the floor of the exact value.
     let (mut candidates, mut refused, mut max_excess, mut worst) = (0, 0, 0.0_f64, None);
     let (mut repaired, mut repaired_exact) = (0, 0);
-    let mut stuck: Vec<String> = Vec::new();
     for j in 0..n {
         if free.out[j] >= floor[j] {
             continue;
@@ -1383,23 +1393,7 @@ fn adversary(a: &Adversary) -> String {
         let solve = solve_once(&system, &rhs, &obstacle);
         if let Err(Error::NotComplementary(row)) = solve.result {
             refused += 1;
-            let (attempt, x) = fallback(&system, &rhs, &obstacle, &solve.out);
-            if !attempt.admitted {
-                // Why the last iterate was not accepted.
-                let below = (0..n).filter(|&i| x[i] < obstacle[i]).count();
-                let failed = system.first_refused(&rhs, &obstacle, &x);
-                let detail = failed.map(|i| {
-                    let (residual, bound) = system.check_row(&rhs, &x, i);
-                    (i, x[i] == obstacle[i], residual / bound)
-                });
-                stuck.push(format!(
-                    "[{j},{},{below},{}]",
-                    attempt.iterations,
-                    detail.map_or("null".to_string(), |(i, contact, used)| format!(
-                        "[{i},{contact},{used:e}]"
-                    ))
-                ));
-            }
+            let (attempt, x) = fallback(&system, &rhs, &obstacle);
             if attempt.admitted {
                 repaired += 1;
                 repaired_exact +=
@@ -1442,13 +1436,12 @@ fn adversary(a: &Adversary) -> String {
          \"max_excess\":{max_excess:e},\"worst\":{},\"hugging_refused\":{hugging_refused},\
          \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised},\
          \"fallback_admitted\":{repaired},\"fallback_exact\":{repaired_exact},\
-         \"hugging_fallback\":{hugging_fallback},\"fallback_stuck\":[{}]}}",
+         \"hugging_fallback\":{hugging_fallback}}}",
         a.family,
         a.margin_bits,
         a.seed,
         forward_error * (1u64 << 53) as f64,
         worst_confirmed.map_or("null".to_string(), |r| format!("{{{}}}", r.json())),
-        stuck.join(","),
     )
 }
 
@@ -1531,6 +1524,103 @@ fn main() {
         }
         Some("adversarial") => adversarial(out_dir, threads, smoke_run),
         Some("witness") => println!("{{{}}}", witness().json()),
+        Some("price") => {
+            // One American option stepped with `solve_obstacle_policy_into`,
+            // each step continuing from the returned solution: the value at
+            // the strike, which sits on a node.
+            let number = |name: &str, default: f64| {
+                option(name).map_or(default, |v| v.parse().expect("a number"))
+            };
+            let p = Params {
+                call: args.iter().any(|a| a == "--call"),
+                rate: number("--rate", 0.05),
+                dividend: number("--dividend", 0.0),
+                volatility: number("--volatility", 0.2),
+                maturity: number("--maturity", 1.0),
+                coordinate: if args.iter().any(|a| a == "--price-grid") {
+                    Coordinate::Price
+                } else {
+                    Coordinate::Log
+                },
+                nodes: number("--nodes", 400.0) as usize,
+                steps: number("--steps", 400.0) as usize,
+                theta: number("--theta", 1.0),
+                offset: 0.0,
+                strike: number("--strike", 100.0),
+            };
+            println!("{}", price(&p));
+        }
+        Some("policy-cost") => {
+            // Same-host cost of a refused sweep and of the policy route on it:
+            // an obstacle met on the middle third of the rows.
+            for n in [100_usize, 400, 1600] {
+                let system = Factored::new(vec![-1.0; n - 1], vec![2.5; n], vec![-1.0; n - 1])
+                    .expect("dominant");
+                let rhs: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if (n / 3..2 * n / 3).contains(&i) {
+                            -4.0
+                        } else {
+                            1.0
+                        }
+                    })
+                    .collect();
+                let obstacle: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if (n / 3..2 * n / 3).contains(&i) {
+                            0.25
+                        } else {
+                            -9.0
+                        }
+                    })
+                    .collect();
+                let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n - 1]);
+                let factors =
+                    DominantTridiagonal::new(&system.lower, &system.diagonal, &system.upper)
+                        .expect("dominant")
+                        .factor_into(&mut pivots, &mut normalized)
+                        .expect("factors");
+                let (mut wp, mut wc, mut out) = (vec![0.0; n], vec![0.0; n - 1], vec![0.0; n]);
+                let rounds = 2_000_000 / n;
+                let mut samples = [[0.0_f64; 2]; 15];
+                let mut solves = 0;
+                for sample in &mut samples {
+                    let start = std::time::Instant::now();
+                    for _ in 0..rounds {
+                        let refused = factors.solve_obstacle_into(
+                            std::hint::black_box(&rhs),
+                            std::hint::black_box(&obstacle),
+                            &mut out,
+                        );
+                        assert!(refused.is_err());
+                    }
+                    sample[0] = start.elapsed().as_secs_f64() * 1e9 / (rounds * n) as f64;
+                    let start = std::time::Instant::now();
+                    for _ in 0..rounds {
+                        solves = factors
+                            .solve_obstacle_policy_into(
+                                std::hint::black_box(&rhs),
+                                std::hint::black_box(&obstacle),
+                                &mut wp,
+                                &mut wc,
+                                &mut out,
+                            )
+                            .expect("admitted");
+                    }
+                    sample[1] = start.elapsed().as_secs_f64() * 1e9 / (rounds * n) as f64;
+                }
+                let median = |k: usize| {
+                    let mut v: Vec<f64> = samples.iter().map(|s| s[k]).collect();
+                    v.sort_by(f64::total_cmp);
+                    (v[7], v[0], v[14])
+                };
+                println!(
+                    "order {n}: refused sweep {:?} ns/row, policy route ({solves} policy solves) {:?} ns/row (median, min, max of 15)",
+                    median(0),
+                    median(1)
+                );
+            }
+        }
         Some("exact-cost") => {
             // Seconds for one exact classification at this order.
             let n = option("--nodes").map_or(1600, |n| n.parse().expect("nodes"));
@@ -1551,7 +1641,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: obstacle-refusals <put|extension|adversarial|witness|exact-cost> [--out DIR] [--threads N] \
+                "usage: obstacle-refusals <put|extension|adversarial|witness|price|exact-cost|policy-cost> [--out DIR] [--threads N] \
                  [--confirm-cap N] [--smoke [--nodes N]]"
             );
             std::process::exit(2);

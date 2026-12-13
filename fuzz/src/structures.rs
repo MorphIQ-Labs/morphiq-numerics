@@ -434,7 +434,37 @@ macro_rules! solves {
             ),
         }
         let swept = reference_solve($a, $p, $c, $rhs, Some($obstacle));
-        match $factors.solve_obstacle_into($rhs, $obstacle, &mut out) {
+        let verdict = $factors.solve_obstacle_into($rhs, $obstacle, &mut out);
+        // Policy iteration: the sweep's bits where the sweep is admitted, and
+        // otherwise a vector within `2 tau` or a refusal.
+        let mut policy = vec![0.0; n];
+        let (mut work_pivots, mut work_upper) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+        let iterated = $factors.solve_obstacle_policy_into(
+            $rhs,
+            $obstacle,
+            &mut work_pivots,
+            &mut work_upper,
+            &mut policy,
+        );
+        match (iterated, verdict) {
+            (Ok(0), Ok(())) => {
+                for (got, want) in policy.iter().zip(&out) {
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "policy keeps the sweep's bits"
+                    );
+                }
+            }
+            (Ok(solves), Err(Error::NotComplementary(_))) => {
+                assert!((1..=64).contains(&solves), "policy solves {solves}");
+                check_complementarity($a, $p, $c, $rhs, $obstacle, &policy);
+            }
+            (Err(Error::NotComplementary(_)), Err(Error::NotComplementary(_))) => (),
+            (Err(Error::Range), Err(Error::Range | Error::NotComplementary(_))) => (),
+            (iterated, verdict) => panic!("policy {iterated:?} after sweep {verdict:?}"),
+        }
+        match verdict {
             Ok(()) => {
                 let want = swept.expect("obstacle solve of an overflowing sweep");
                 for (got, want) in out.iter().zip(&want) {

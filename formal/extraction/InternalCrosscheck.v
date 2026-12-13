@@ -810,6 +810,9 @@ Definition x_tridiagonal (n : Z) (ws : list Z) : list Z :=
            | inl _ => []
            end ++ x_td_code verdict
          end
+      ++ (let policy := TridiagonalOps.solve_obstacle_policy a p c rhs obstacle in
+          x_td_code policy
+          ++ match policy with inr (x, k) => Z.of_nat k :: x_td_bits x | inl _ => [] end)
       ++ let r := TridiagonalOps.certify_residual a rhs candidate in
          x_td_code r ++ [match r with inr q => bits_of_b64 q | inl _ => 0%Z end]
     end

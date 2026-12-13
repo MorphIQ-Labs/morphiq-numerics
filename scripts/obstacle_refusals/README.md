@@ -98,19 +98,24 @@ differences with the same central-or-upwind rule.
 between two prices, so its contact set is not one the sweep solves: its
 refusals are expected and legitimate.
 
-## Fallback candidate
+## Policy iteration on refusals
 
 Every confirmed refusal, and every single-row adversarial refusal, is also
-given to a candidate fallback built from the library's public operations:
-policy iteration from the refused sweep's contact set. Each iterate is one
-unconstrained solve of the system with the contact rows replaced by
-`x = obstacle`; a contact row whose residual is below its bound is released and
-a free row below its obstacle is taken. An iterate is accepted only if it is at
-or above the obstacle on every row and passes the library's own check. The
-harness records whether one was accepted, after how many solves, and whether
-the accepted vector meets the soundness statement exactly: residual at least
-`−2τ` on every row and at most `2τ` off the obstacle, in exact arithmetic. This
-measures a design; it is not library code.
+given to `solve_obstacle_policy_into` (`docs/tridiagonal.md`, Policy
+iteration). The harness records whether it returned a vector, after how many
+policy solves, and whether that vector meets the soundness statement exactly:
+at or above the obstacle, residual at least `−2τ` on every row and at most
+`2τ` off the obstacle, in exact arithmetic.
+
+`price` steps one American option with `solve_obstacle_policy_into`, each step
+continuing from the returned solution, and prints the value at the strike and
+how many steps needed policy solves (`--rate`, `--dividend`, `--volatility`,
+`--maturity`, `--nodes`, `--steps`, `--theta`, `--call`, `--price-grid`). It is
+the hook for comparing with another pricer by hand; no comparator runs here.
+
+`policy-cost` times a refused sweep and the policy route on it at orders 100,
+400 and 1600: 15 samples each, reported as median, minimum and maximum
+nanoseconds per row. A local measurement; its output is not committed.
 
 ## Adversarial families (`adversarial`)
 
