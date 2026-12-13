@@ -7,12 +7,13 @@ stays under `target/`.
 
 ```sh
 cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- put
+cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- extension
 cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- adversarial
 cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- witness
 ```
 
-`put` writes `runs.jsonl` and `refusals.jsonl`, `adversarial` writes
-`adversarial.jsonl`, under `target/obstacle-refusals` (`--out DIR`). Both are
+`put` writes `runs.jsonl` and `refusals.jsonl`, `extension` the same with an
+`extension-` prefix, and `adversarial` writes `adversarial.jsonl`, under `target/obstacle-refusals` (`--out DIR`). Both are
 deterministic: no timing, no random seed outside the source.
 
 ## What is measured
@@ -75,6 +76,41 @@ early, so its solution approaches the payoff from above deep in the money. The
 put with `r < 0` and Crank–Nicolson's oscillations at the payoff's kink can
 have contact sets the sweep doesn't solve; exact classification separates those
 from rounding.
+
+## Extension matrix (`extension`)
+
+The same stepping on grids and operators the first matrix leaves out. Strike
+100, price coordinate on `[0, 4K]` or up to a barrier, unequal-spacing
+differences with the same central-or-upwind rule.
+
+| Dimension | Values |
+| --- | --- |
+| Contract | put `r` = 0.05; put `r` = 0; put `r` = −0.01, `q` = −0.03; put `r` = 0.05 knocked out at 0.8K; call `r` = 0.03, `q` = 0.06; that call knocked out at 1.3K |
+| Spacing | uniform; `K + c sinh ξ` with `c` = 0.2K; with `c` = 0.02K |
+| Local volatility | constant `σ`; `σ (S/K)^(−1/2)`; `σ min(1 + 2 ln²(S/K), 3)` |
+| `σ` | 0.1, 0.2, 0.4, 0.8 |
+| Maturity | 0.25, 1, 5 |
+| Interior nodes | 100, 400, 1600 |
+| Time steps | 50, 400 |
+| θ | 1, 0.5 |
+
+7,776 runs and 1,749,600 solves. A put with `q < r < 0` is exercised only
+between two prices, so its contact set is not one the sweep solves: its
+refusals are expected and legitimate.
+
+## Fallback candidate
+
+Every confirmed refusal, and every single-row adversarial refusal, is also
+given to a candidate fallback built from the library's public operations:
+policy iteration from the refused sweep's contact set. Each iterate is one
+unconstrained solve of the system with the contact rows replaced by
+`x = obstacle`; a contact row whose residual is below its bound is released and
+a free row below its obstacle is taken. An iterate is accepted only if it is at
+or above the obstacle on every row and passes the library's own check. The
+harness records whether one was accepted, after how many solves, and whether
+the accepted vector meets the soundness statement exactly: residual at least
+`−2τ` on every row and at most `2τ` off the obstacle, in exact arithmetic. This
+measures a design; it is not library code.
 
 ## Adversarial families (`adversarial`)
 

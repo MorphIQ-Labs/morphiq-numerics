@@ -11,7 +11,7 @@
 //! when the exact Brennan-Schwartz sweep solves the problem, and *legitimate*
 //! when it does not. Procedure and declared matrix:
 //! `scripts/obstacle_refusals/README.md`.
-use morphiq_numerics::elementary::{exp, sqrt};
+use morphiq_numerics::elementary::{asinh, exp, ln, sqrt};
 use morphiq_numerics::linalg::tridiagonal::{DominantTridiagonal, Error};
 use num_bigint::{BigInt, Sign};
 use num_traits::{One, ToPrimitive, Zero};
@@ -398,6 +398,119 @@ struct Refusal {
     // max |library output - exact solution| and max |exact solution|.
     forward_error: f64,
     solution_scale: f64,
+    fallback: Fallback,
+    // Is the fallback's output within twice each row's bound, exactly?
+    fallback_exact: bool,
+    // max |fallback output - exact solution|, where the exact sweep solves.
+    fallback_error: f64,
+}
+
+// ---------------------------------------------------------------------------
+// A candidate fallback for a refused solve: policy iteration from the refused
+// sweep's contact set, each iterate one unconstrained solve of the system with
+// the contact rows replaced by `x = obstacle`, accepted only by the library's
+// own check. Built from public operations; nothing here is library code.
+
+#[derive(Clone, Copy, Debug)]
+struct Fallback {
+    admitted: bool,
+    iterations: usize,
+}
+
+const FALLBACK_ITERATIONS: usize = 64;
+
+fn fallback(
+    system: &Factored,
+    rhs: &[f64],
+    obstacle: &[f64],
+    start: &[f64],
+) -> (Fallback, Vec<f64>) {
+    let n = start.len();
+    let mut contact: Vec<bool> = (0..n).map(|i| start[i] == obstacle[i]).collect();
+    let mut x = start.to_vec();
+    for iteration in 1..=FALLBACK_ITERATIONS {
+        let free = |i: usize| !contact[i];
+        let lower = (1..n)
+            .map(|i| if free(i) { system.lower[i - 1] } else { 0.0 })
+            .collect();
+        let upper = (0..n - 1)
+            .map(|i| if free(i) { system.upper[i] } else { 0.0 })
+            .collect();
+        let diagonal = (0..n)
+            .map(|i| if free(i) { system.diagonal[i] } else { 1.0 })
+            .collect();
+        let pinned: Vec<f64> = (0..n)
+            .map(|i| if free(i) { rhs[i] } else { obstacle[i] })
+            .collect();
+        let Ok(modified) = Factored::new(lower, diagonal, upper) else {
+            break;
+        };
+        let solve = solve_once(&modified, &pinned, &vec![-f64::MAX; n]);
+        if solve.result.is_err() {
+            break;
+        }
+        x = solve.out;
+        let above = (0..n).all(|i| x[i] >= obstacle[i]);
+        if above && system.first_refused(rhs, obstacle, &x).is_none() {
+            return (
+                Fallback {
+                    admitted: true,
+                    iterations: iteration,
+                },
+                x,
+            );
+        }
+        // Release a contact row whose residual is below its bound; take a free
+        // row that fell below its obstacle.
+        let next: Vec<bool> = (0..n)
+            .map(|i| {
+                if contact[i] {
+                    let (residual, bound) = system.check_row(rhs, &x, i);
+                    residual >= -bound
+                } else {
+                    x[i] < obstacle[i]
+                }
+            })
+            .collect();
+        if next == contact {
+            return (
+                Fallback {
+                    admitted: false,
+                    iterations: iteration,
+                },
+                x,
+            );
+        }
+        contact = next;
+    }
+    (
+        Fallback {
+            admitted: false,
+            iterations: FALLBACK_ITERATIONS,
+        },
+        x,
+    )
+}
+
+// The soundness statement, tested exactly on a binary64 candidate: at or above
+// the obstacle, residual at least minus twice the bound, and at most twice the
+// bound off the obstacle.
+fn exactly_within_twice_bound(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> bool {
+    let n = x.len();
+    let f = Dy::from_f64;
+    (0..n).all(|i| {
+        let mut residual = f(system.diagonal[i]).mul(&f(x[i])).sub(&f(rhs[i]));
+        if i > 0 {
+            residual = residual.add(&f(system.lower[i - 1]).mul(&f(x[i - 1])));
+        }
+        if i + 1 < n {
+            residual = residual.add(&f(system.upper[i]).mul(&f(x[i + 1])));
+        }
+        let twice = f(2.0 * system.check_row(rhs, x, i).1);
+        x[i] >= obstacle[i]
+            && residual.add(&twice).sign() >= 0
+            && (x[i] == obstacle[i] || twice.sub(&residual).sign() >= 0)
+    })
 }
 
 fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: usize) -> Refusal {
@@ -425,6 +538,14 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         forward_error = forward_error.max(exact.minus(k, out[k]).abs());
         solution_scale = solution_scale.max(exact.value(k).abs());
     }
+    let (fallback, repaired) = fallback(system, rhs, obstacle, out);
+    let fallback_exact =
+        fallback.admitted && exactly_within_twice_bound(system, rhs, obstacle, &repaired);
+    let fallback_error = if fallback.admitted && exact.solves() {
+        (0..n).fold(0.0_f64, |e, k| e.max(exact.minus(k, repaired[k]).abs()))
+    } else {
+        f64::NAN
+    };
     let before = row.checked_sub(1);
     Refusal {
         row,
@@ -441,6 +562,9 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         obstacle_before: before.map_or(f64::NAN, |k| obstacle[k]),
         forward_error,
         solution_scale,
+        fallback,
+        fallback_exact,
+        fallback_error,
     }
 }
 
@@ -451,7 +575,8 @@ impl Refusal {
              \"predecessor_in_contact\":{},\"exact_solves\":{},\"exact_bad_row\":{},\
              \"exact_contact_rows\":{},\"exact_contact_is_final_interval\":{},\
              \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
-             \"forward_error\":{:e},\"solution_scale\":{:e}",
+             \"forward_error\":{:e},\"solution_scale\":{:e},\"fallback_admitted\":{},\
+             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e}",
             self.row,
             self.order,
             self.excess,
@@ -467,6 +592,10 @@ impl Refusal {
             self.obstacle_before,
             self.forward_error,
             self.solution_scale,
+            self.fallback.admitted,
+            self.fallback.iterations,
+            self.fallback_exact,
+            self.fallback_error,
         )
         .replace("NaN", "null")
     }
@@ -625,10 +754,13 @@ struct RunResult {
 }
 
 fn run(p: &Params, confirm_cap: usize) -> RunResult {
-    let m = p.nodes;
-    let g = grid(p);
-    let dt = p.maturity / p.steps as f64;
-    let (implicit, explicit) = (p.theta * dt, (1.0 - p.theta) * dt);
+    step(&grid(p), p.maturity, p.steps, p.theta, confirm_cap)
+}
+
+fn step(g: &Grid, maturity: f64, steps: usize, theta: f64, confirm_cap: usize) -> RunResult {
+    let m = g.centre.len();
+    let dt = maturity / steps as f64;
+    let (implicit, explicit) = (theta * dt, (1.0 - theta) * dt);
     let lower: Vec<f64> = (1..m).map(|i| implicit * g.before[i]).collect();
     let diagonal: Vec<f64> = (0..m).map(|i| 1.0 + implicit * g.centre[i]).collect();
     let upper: Vec<f64> = (0..m - 1).map(|i| implicit * g.after[i]).collect();
@@ -645,7 +777,7 @@ fn run(p: &Params, confirm_cap: usize) -> RunResult {
     let mut rhs = vec![0.0; m];
     let mut out = vec![0.0; m];
     with_factors(&system, |solve| {
-        for step in 0..p.steps {
+        for step in 0..steps {
             for i in 0..m {
                 let t = i + 1;
                 rhs[i] = value[t]
@@ -801,6 +933,9 @@ struct Tally {
     unconfirmed: usize,
     stopped: usize,
     max_excess: f64,
+    fallback_admitted: usize,
+    fallback_exact: usize,
+    fallback_iterations: usize,
 }
 
 impl Tally {
@@ -812,6 +947,12 @@ impl Tally {
         self.unconfirmed += r.refused - r.confirmed.len();
         self.stopped += usize::from(r.stopped.is_some());
         for (_, refusal) in &r.confirmed {
+            self.fallback_admitted += usize::from(refusal.fallback.admitted);
+            self.fallback_exact += usize::from(refusal.fallback_exact);
+            if refusal.fallback.admitted {
+                self.fallback_iterations =
+                    self.fallback_iterations.max(refusal.fallback.iterations);
+            }
             if refusal.exact_solves {
                 self.spurious += 1;
                 self.max_excess = self.max_excess.max(refusal.excess);
@@ -823,7 +964,7 @@ impl Tally {
 
     fn row(&self, label: &str) -> String {
         format!(
-            "{label:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10.4}",
+            "{label:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10.4} {:>8} {:>8} {:>5}",
             self.runs,
             self.runs_refused,
             self.solves,
@@ -833,32 +974,35 @@ impl Tally {
             self.unconfirmed,
             self.stopped,
             self.max_excess,
+            self.fallback_admitted,
+            self.fallback_exact,
+            self.fallback_iterations,
         )
     }
 }
 
-fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: usize) {
+// Each run confirms its first refusals only: exact classification costs about
+// 2 s at 1600 rows and 0.07 s at 400. The rest are counted unconfirmed.
+fn declared_cap(nodes: usize, confirm_cap: Option<usize>) -> usize {
+    confirm_cap.unwrap_or(match nodes {
+        0..=100 => usize::MAX,
+        101..=400 => 32,
+        _ => 4,
+    })
+}
+
+// Writes `<prefix>runs.jsonl` and `<prefix>refusals.jsonl`, and prints the
+// tallies. A case is its JSON fields and the table groups it belongs to.
+fn report(out_dir: &str, prefix: &str, cases: &[(String, Vec<String>)], results: &[RunResult]) {
     std::fs::create_dir_all(out_dir).expect("output directory");
-    // Exact classification costs about 2 s at 1600 rows and 0.07 s at 400, so
-    // each run confirms its first refusals only; the rest are counted
-    // unconfirmed.
-    let results = parallel(&cases, threads, |p| {
-        let declared = match p.nodes {
-            0..=100 => usize::MAX,
-            101..=400 => 32,
-            _ => 4,
-        };
-        run(p, confirm_cap.unwrap_or(declared))
-    });
     let (mut runs, mut refusals) = (String::new(), String::new());
     let mut tables: BTreeMap<String, Tally> = BTreeMap::new();
-    for (index, (p, r)) in cases.iter().zip(&results).enumerate() {
+    for (index, ((json, keys), r)) in cases.iter().zip(results).enumerate() {
         writeln!(
             runs,
-            "{{\"run\":{index},{},\"solves\":{},\"refused\":{},\"first_refused_step\":{},\
+            "{{\"run\":{index},{json},\"solves\":{},\"refused\":{},\"first_refused_step\":{},\
              \"confirmed\":{},\"stopped\":{},\"contact_last\":{},\"contact_total\":{},\
              \"free_after_contact\":{},\"max_used\":{:e},\"value_near_strike\":{:e}}}",
-            p.json(),
             r.solves,
             r.refused,
             r.first_refused_step
@@ -877,39 +1021,20 @@ fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: u
         for (step, refusal) in &r.confirmed {
             writeln!(
                 refusals,
-                "{{\"run\":{index},\"step\":{step},{},{}}}",
-                p.json(),
+                "{{\"run\":{index},\"step\":{step},{json},{}}}",
                 refusal.json()
             )
             .expect("string");
         }
-        let option = format!(
-            "{} r={} q={}",
-            if p.call { "call" } else { "put" },
-            p.rate,
-            p.dividend
-        );
-        let keys = [
-            "all".to_string(),
-            format!("option      {option}"),
-            format!("volatility  {}", p.volatility),
-            format!("maturity    {}", p.maturity),
-            format!("coordinate  {:?}", p.coordinate),
-            format!("nodes       {}", p.nodes),
-            format!("steps       {}", p.steps),
-            format!("theta       {}", p.theta),
-            format!("offset      {}", p.offset),
-            format!("strike      {}", p.strike),
-            format!("option x theta  {option} theta={}", p.theta),
-        ];
+        tables.entry("all".to_string()).or_default().add(r);
         for key in keys {
-            tables.entry(key).or_default().add(r);
+            tables.entry(key.clone()).or_default().add(r);
         }
     }
-    std::fs::write(format!("{out_dir}/runs.jsonl"), runs).expect("runs");
-    std::fs::write(format!("{out_dir}/refusals.jsonl"), refusals).expect("refusals");
+    std::fs::write(format!("{out_dir}/{prefix}runs.jsonl"), runs).expect("runs");
+    std::fs::write(format!("{out_dir}/{prefix}refusals.jsonl"), refusals).expect("refusals");
     println!(
-        "{:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10}",
+        "{:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10} {:>8} {:>8} {:>5}",
         "group",
         "runs",
         "refusing",
@@ -919,11 +1044,265 @@ fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: u
         "legitimate",
         "unconfirmed",
         "stopped",
-        "max excess"
+        "max excess",
+        "fb admit",
+        "fb exact",
+        "iters"
     );
     for (label, tally) in &tables {
         println!("{}", tally.row(label));
     }
+}
+
+fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: usize) {
+    let results = parallel(&cases, threads, |p| {
+        run(p, declared_cap(p.nodes, confirm_cap))
+    });
+    let described: Vec<(String, Vec<String>)> = cases
+        .iter()
+        .map(|p| {
+            let option = format!(
+                "{} r={} q={}",
+                if p.call { "call" } else { "put" },
+                p.rate,
+                p.dividend
+            );
+            let keys = vec![
+                format!("option      {option}"),
+                format!("volatility  {}", p.volatility),
+                format!("maturity    {}", p.maturity),
+                format!("coordinate  {:?}", p.coordinate),
+                format!("nodes       {}", p.nodes),
+                format!("steps       {}", p.steps),
+                format!("theta       {}", p.theta),
+                format!("offset      {}", p.offset),
+                format!("strike      {}", p.strike),
+                format!("option x theta  {option} theta={}", p.theta),
+            ];
+            (p.json(), keys)
+        })
+        .collect();
+    report(out_dir, "", &described, &results);
+}
+
+// ---------------------------------------------------------------------------
+// The extension: non-uniform grids, local volatility, knock-out barriers and
+// a put whose exercise region is a band (dividend yield below a negative rate).
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Spacing {
+    Uniform,
+    // Nodes K + c sinh(xi), xi uniform: concentrated at the strike. The field
+    // is c / K.
+    Sinh(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Volatility {
+    Constant,
+    // sigma (S / K)^(-1/2): constant elasticity of variance, exponent 1/2.
+    Cev,
+    // sigma min(1 + 2 ln(S / K)^2, 3).
+    Smile,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Extension {
+    name: &'static str,
+    call: bool,
+    rate: f64,
+    dividend: f64,
+    // A knock-out barrier as a multiple of the strike: below it for a put,
+    // above it for a call. The value there is zero.
+    barrier: Option<f64>,
+    volatility: f64,
+    maturity: f64,
+    spacing: Spacing,
+    model: Volatility,
+    nodes: usize,
+    steps: usize,
+    theta: f64,
+}
+
+const EXTENSION_STRIKE: f64 = 100.0;
+
+fn extension_grid(p: &Extension) -> Grid {
+    let (m, k) = (p.nodes, EXTENSION_STRIKE);
+    let (low, high) = match (p.call, p.barrier) {
+        (false, Some(barrier)) => (barrier * k, 4.0 * k),
+        (true, Some(barrier)) => (0.0, barrier * k),
+        (_, None) => (0.0, 4.0 * k),
+    };
+    let mut price = vec![0.0; m + 2];
+    for (j, node) in price.iter_mut().enumerate() {
+        let fraction = j as f64 / (m + 1) as f64;
+        *node = match p.spacing {
+            Spacing::Uniform => low + (high - low) * fraction,
+            Spacing::Sinh(scale) => {
+                let c = scale * k;
+                let (a, b) = (asinh((low - k) / c), asinh((high - k) / c));
+                let xi = a + (b - a) * fraction;
+                k + c * 0.5 * (exp(xi) - exp(-xi))
+            }
+        };
+    }
+    price[0] = low;
+    price[m + 1] = high;
+    assert!(price.windows(2).all(|w| w[0] < w[1]), "nodes increase");
+    let mut payoff: Vec<f64> = price
+        .iter()
+        .map(|&s| {
+            let value = if p.call { s - k } else { k - s };
+            if value > 0.0 { value } else { 0.0 }
+        })
+        .collect();
+    if p.barrier.is_some() {
+        payoff[if p.call { m + 1 } else { 0 }] = 0.0;
+    }
+    let carry = p.rate - p.dividend;
+    let (mut down, mut centre, mut up) = (vec![0.0; m], vec![0.0; m], vec![0.0; m]);
+    for j in 1..=m {
+        let s = price[j];
+        let local = match p.model {
+            Volatility::Constant => p.volatility * p.volatility * s * s,
+            Volatility::Cev => p.volatility * p.volatility * k * s,
+            Volatility::Smile => {
+                let l = ln(s / k);
+                let factor = 1.0 + 2.0 * l * l;
+                let sigma = p.volatility * if factor < 3.0 { factor } else { 3.0 };
+                sigma * sigma * s * s
+            }
+        };
+        let (hm, hp) = (s - price[j - 1], price[j + 1] - s);
+        // Second and first differences on unequal spacings; the drift is
+        // central where that keeps both off-diagonals nonpositive, first-order
+        // upwind elsewhere.
+        let (am, ap) = (local / (hm * (hm + hp)), local / (hp * (hm + hp)));
+        let drift = carry * s;
+        let (cm, cp) = (
+            -drift * hp / (hm * (hm + hp)),
+            drift * hm / (hp * (hm + hp)),
+        );
+        let (lo, hi) = if am + cm >= 0.0 && ap + cp >= 0.0 {
+            (-(am + cm), -(ap + cp))
+        } else if drift > 0.0 {
+            (-am, -(ap + drift / hp))
+        } else {
+            (-(am - drift / hm), -ap)
+        };
+        down[j - 1] = lo;
+        up[j - 1] = hi;
+        centre[j - 1] = -lo - hi + p.rate;
+    }
+    if p.call {
+        Grid {
+            before: down,
+            centre,
+            after: up,
+            payoff,
+        }
+    } else {
+        down.reverse();
+        centre.reverse();
+        up.reverse();
+        payoff.reverse();
+        Grid {
+            before: up,
+            centre,
+            after: down,
+            payoff,
+        }
+    }
+}
+
+fn extension_matrix(smoke: bool) -> Vec<Extension> {
+    // (name, call, rate, dividend, barrier)
+    let contracts = [
+        ("put r=0.05", false, 0.05, 0.0, None),
+        ("put r=0", false, 0.0, 0.0, None),
+        ("put r=-0.01 q=-0.03 (band)", false, -0.01, -0.03, None),
+        ("put r=0.05 down-out 0.8K", false, 0.05, 0.0, Some(0.8)),
+        ("call r=0.03 q=0.06", true, 0.03, 0.06, None),
+        (
+            "call r=0.03 q=0.06 up-out 1.3K",
+            true,
+            0.03,
+            0.06,
+            Some(1.3),
+        ),
+    ];
+    let nodes: &[usize] = if smoke { &[60] } else { &[100, 400, 1600] };
+    let volatilities: &[f64] = if smoke { &[0.3] } else { &[0.1, 0.2, 0.4, 0.8] };
+    let maturities: &[f64] = if smoke { &[0.5] } else { &[0.25, 1.0, 5.0] };
+    let step_counts: &[usize] = if smoke { &[20] } else { &[50, 400] };
+    let mut all = Vec::new();
+    for (name, call, rate, dividend, barrier) in contracts {
+        for spacing in [Spacing::Uniform, Spacing::Sinh(0.2), Spacing::Sinh(0.02)] {
+            for model in [Volatility::Constant, Volatility::Cev, Volatility::Smile] {
+                for &volatility in volatilities {
+                    for &maturity in maturities {
+                        for &nodes in nodes {
+                            for &steps in step_counts {
+                                for theta in [1.0, 0.5] {
+                                    all.push(Extension {
+                                        name,
+                                        call,
+                                        rate,
+                                        dividend,
+                                        barrier,
+                                        volatility,
+                                        maturity,
+                                        spacing,
+                                        model,
+                                        nodes,
+                                        steps,
+                                        theta,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+fn extension(out_dir: &str, confirm_cap: Option<usize>, threads: usize, smoke: bool) {
+    let cases = extension_matrix(smoke);
+    let results = parallel(&cases, threads, |p| {
+        step(
+            &extension_grid(p),
+            p.maturity,
+            p.steps,
+            p.theta,
+            declared_cap(p.nodes, confirm_cap),
+        )
+    });
+    let described: Vec<(String, Vec<String>)> = cases
+        .iter()
+        .map(|p| {
+            let json = format!(
+                "\"contract\":\"{}\",\"volatility\":{},\"maturity\":{},\"spacing\":\"{:?}\",\
+                 \"model\":\"{:?}\",\"nodes\":{},\"steps\":{},\"theta\":{}",
+                p.name, p.volatility, p.maturity, p.spacing, p.model, p.nodes, p.steps, p.theta
+            );
+            let keys = vec![
+                format!("contract    {}", p.name),
+                format!("spacing     {:?}", p.spacing),
+                format!("model       {:?}", p.model),
+                format!("volatility  {}", p.volatility),
+                format!("maturity    {}", p.maturity),
+                format!("nodes       {}", p.nodes),
+                format!("steps       {}", p.steps),
+                format!("theta       {}", p.theta),
+                format!("contract x theta  {} theta={}", p.name, p.theta),
+            ];
+            (json, keys)
+        })
+        .collect();
+    report(out_dir, "extension-", &described, &results);
 }
 
 // ---------------------------------------------------------------------------
@@ -992,6 +1371,7 @@ fn adversary(a: &Adversary) -> String {
     // One obstacle row at a time: every row the rounded solve computed below
     // the floor of the exact value.
     let (mut candidates, mut refused, mut max_excess, mut worst) = (0, 0, 0.0_f64, None);
+    let (mut repaired, mut repaired_exact) = (0, 0);
     for j in 0..n {
         if free.out[j] >= floor[j] {
             continue;
@@ -1002,6 +1382,12 @@ fn adversary(a: &Adversary) -> String {
         let solve = solve_once(&system, &rhs, &obstacle);
         if let Err(Error::NotComplementary(row)) = solve.result {
             refused += 1;
+            let (attempt, x) = fallback(&system, &rhs, &obstacle, &solve.out);
+            if attempt.admitted {
+                repaired += 1;
+                repaired_exact +=
+                    usize::from(exactly_within_twice_bound(&system, &rhs, &obstacle, &x));
+            }
             let (residual, bound) = system.check_row(&rhs, &solve.out, row);
             if residual.abs() / bound > max_excess {
                 max_excess = residual.abs() / bound;
@@ -1019,11 +1405,16 @@ fn adversary(a: &Adversary) -> String {
     });
     // The obstacle at the floor of every row.
     let hugging = solve_once(&system, &rhs, &floor);
+    let mut hugging_fallback = "null".to_string();
     let (hugging_refused, hugging_excess, hugging_raised) = match hugging.result {
         Ok(()) => (false, 0.0, 0),
         Err(Error::NotComplementary(row)) => {
             let refusal = classify(&system, &rhs, &floor, &hugging.out, row);
             assert!(refusal.exact_solves, "spurious by construction");
+            hugging_fallback = format!(
+                "{{\"admitted\":{},\"exact\":{},\"iterations\":{}}}",
+                refusal.fallback.admitted, refusal.fallback_exact, refusal.fallback.iterations
+            );
             (true, refusal.excess, refusal.falsely_raised)
         }
         Err(error) => panic!("{error:?}"),
@@ -1032,7 +1423,9 @@ fn adversary(a: &Adversary) -> String {
         "{{\"family\":\"{}\",\"order\":{n},\"margin_bits\":{},\"seed\":{},\
          \"forward_error_in_u\":{:e},\"candidates\":{candidates},\"refused\":{refused},\
          \"max_excess\":{max_excess:e},\"worst\":{},\"hugging_refused\":{hugging_refused},\
-         \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised}}}",
+         \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised},\
+         \"fallback_admitted\":{repaired},\"fallback_exact\":{repaired_exact},\
+         \"hugging_fallback\":{hugging_fallback}}}",
         a.family,
         a.margin_bits,
         a.seed,
@@ -1114,6 +1507,10 @@ fn main() {
             let cap = option("--confirm-cap").map(|c| c.parse().expect("cap"));
             put(out_dir, cases, cap, threads);
         }
+        Some("extension") => {
+            let cap = option("--confirm-cap").map(|c| c.parse().expect("cap"));
+            extension(out_dir, cap, threads, smoke_run);
+        }
         Some("adversarial") => adversarial(out_dir, threads, smoke_run),
         Some("witness") => println!("{{{}}}", witness().json()),
         Some("exact-cost") => {
@@ -1136,7 +1533,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: obstacle-refusals <put|adversarial|witness|exact-cost> [--out DIR] [--threads N] \
+                "usage: obstacle-refusals <put|extension|adversarial|witness|exact-cost> [--out DIR] [--threads N] \
                  [--confirm-cap N] [--smoke [--nodes N]]"
             );
             std::process::exit(2);
