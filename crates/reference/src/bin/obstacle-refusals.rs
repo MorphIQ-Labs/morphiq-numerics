@@ -1,0 +1,1162 @@
+//! Refusal measurements for `solve_obstacle_into` (issue #393).
+//!
+//! `put` time-steps American options on a declared grid matrix and counts the
+//! solves the complementarity check refuses. `adversarial` places obstacles
+//! just below the exact unconstrained solution of ill-conditioned M-matrices.
+//! `witness` replays the documented 41-row refusal.
+//!
+//! Every refused system is solved again in exact dyadic-rational arithmetic
+//! (integers, fraction-free continuants), and the exact candidate is checked
+//! against the complementarity conditions themselves. A refusal is *spurious*
+//! when the exact Brennan-Schwartz sweep solves the problem, and *legitimate*
+//! when it does not. Procedure and declared matrix:
+//! `scripts/obstacle_refusals/README.md`.
+use morphiq_numerics::elementary::{exp, sqrt};
+use morphiq_numerics::linalg::tridiagonal::{DominantTridiagonal, Error};
+use num_bigint::{BigInt, Sign};
+use num_traits::{One, ToPrimitive, Zero};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// ---------------------------------------------------------------------------
+// Exact dyadic rationals: m * 2^e.
+
+#[derive(Clone, Debug)]
+struct Dy {
+    m: BigInt,
+    e: i64,
+}
+
+impl Dy {
+    fn one() -> Self {
+        Dy {
+            m: BigInt::one(),
+            e: 0,
+        }
+    }
+
+    fn from_f64(x: f64) -> Self {
+        assert!(x.is_finite());
+        let bits = x.to_bits();
+        let field = ((bits >> 52) & 0x7ff) as i64;
+        let fraction = bits & ((1 << 52) - 1);
+        let (mantissa, e) = if field == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1 << 52), field - 1075)
+        };
+        let m = BigInt::from(mantissa);
+        Dy {
+            m: if bits >> 63 == 1 { -m } else { m },
+            e,
+        }
+        .norm()
+    }
+
+    // An odd mantissa, so an exact quotient divides mantissas exactly.
+    fn norm(mut self) -> Self {
+        match self.m.trailing_zeros() {
+            None => self.e = 0,
+            Some(0) => (),
+            Some(zeros) => {
+                self.m >>= zeros;
+                self.e += zeros as i64;
+            }
+        }
+        self
+    }
+
+    fn mul(&self, other: &Dy) -> Dy {
+        Dy {
+            m: &self.m * &other.m,
+            e: self.e + other.e,
+        }
+    }
+
+    fn sub(&self, other: &Dy) -> Dy {
+        let e = self.e.min(other.e);
+        Dy {
+            m: (&self.m << (self.e - e) as u64) - (&other.m << (other.e - e) as u64),
+            e,
+        }
+    }
+
+    fn add(&self, other: &Dy) -> Dy {
+        let e = self.e.min(other.e);
+        Dy {
+            m: (&self.m << (self.e - e) as u64) + (&other.m << (other.e - e) as u64),
+            e,
+        }
+    }
+
+    fn sign(&self) -> i32 {
+        match self.m.sign() {
+            Sign::Minus => -1,
+            Sign::NoSign => 0,
+            Sign::Plus => 1,
+        }
+    }
+
+    // `self / divisor`, known to be a dyadic rational.
+    fn div_exact(&self, divisor: &Dy) -> Dy {
+        let quotient = &self.m / &divisor.m;
+        assert!(
+            (&quotient * &divisor.m) == self.m,
+            "quotient is not a dyadic rational"
+        );
+        Dy {
+            m: quotient,
+            e: self.e - divisor.e,
+        }
+    }
+}
+
+fn scale2(mut x: f64, mut k: i64) -> f64 {
+    let big = f64::from_bits((1023 + 1000) << 52);
+    let small = f64::from_bits((1023 - 1000) << 52);
+    while k > 1000 {
+        x *= big;
+        k -= 1000;
+    }
+    while k < -1000 {
+        x *= small;
+        k += 1000;
+    }
+    x * f64::from_bits(((1023 + k) as u64) << 52)
+}
+
+// `n / d` to 53 bits, truncated toward zero: the floor of a positive value.
+fn ratio_trunc(n: &Dy, d: &Dy) -> f64 {
+    if n.m.is_zero() {
+        return 0.0;
+    }
+    let negative = (n.m.sign() == Sign::Minus) != (d.m.sign() == Sign::Minus);
+    let (a, b) = (n.m.magnitude(), d.m.magnitude());
+    let shift = (64 + b.bits()).saturating_sub(a.bits());
+    let quotient = (a << shift) / b;
+    let drop = quotient.bits() - 53;
+    let top = (&quotient >> drop).to_u64().expect("53 bits");
+    let value = scale2(top as f64, n.e - d.e - shift as i64 + drop as i64);
+    if negative { -value } else { value }
+}
+
+// ---------------------------------------------------------------------------
+// The exact sweep and the exact complementarity conditions.
+
+struct Exact {
+    // Leading principal minors: `d[k]` is the determinant of the first k rows.
+    d: Vec<Dy>,
+    // `x[k] = numerator / d[index]`; a raised row has index 0 (`d[0] = 1`).
+    x: Vec<(Dy, usize)>,
+    contact: Vec<bool>,
+    // The first row at which the exact sweep's result is not a solution.
+    bad_row: Option<usize>,
+}
+
+impl Exact {
+    fn solves(&self) -> bool {
+        self.bad_row.is_none()
+    }
+
+    fn value(&self, k: usize) -> f64 {
+        ratio_trunc(&self.x[k].0, &self.d[self.x[k].1])
+    }
+
+    // `x[k] - reference`, to 53 bits.
+    fn minus(&self, k: usize, reference: f64) -> f64 {
+        let (numerator, index) = &self.x[k];
+        let d = &self.d[*index];
+        ratio_trunc(&numerator.sub(&Dy::from_f64(reference).mul(d)), d)
+    }
+}
+
+/// Brennan-Schwartz in exact arithmetic, for a matrix with positive leading
+/// minors. With `obstacle` absent no row is raised.
+fn exact_sweep(
+    lower: &[f64],
+    diagonal: &[f64],
+    upper: &[f64],
+    rhs: &[f64],
+    obstacle: Option<&[f64]>,
+) -> Exact {
+    let n = diagonal.len();
+    let f = Dy::from_f64;
+    // d[k+1] = diagonal[k] d[k] - lower[k-1] upper[k-1] d[k-1].
+    let mut d = vec![Dy::one()];
+    // y[k] = (forward value k) * d[k+1], a dyadic rational.
+    let mut y: Vec<Dy> = Vec::with_capacity(n);
+    for k in 0..n {
+        let mut next = f(diagonal[k]).mul(&d[k]);
+        let mut forward = f(rhs[k]).mul(&d[k]);
+        if k > 0 {
+            next = next.sub(&f(lower[k - 1]).mul(&f(upper[k - 1])).mul(&d[k - 1]));
+            forward = forward.sub(&f(lower[k - 1]).mul(&y[k - 1]));
+        }
+        let next = next.norm();
+        assert!(next.sign() > 0, "leading minor {k} is not positive");
+        d.push(next);
+        y.push(forward);
+    }
+    let mut x: Vec<(Dy, usize)> = vec![(Dy::one(), 0); n];
+    let mut contact = vec![false; n];
+    for k in (0..n).rev() {
+        let candidate = if k + 1 == n {
+            (y[k].clone(), n)
+        } else {
+            let (next, index) = &x[k + 1];
+            let coupling = f(upper[k]).mul(&d[k]).mul(next);
+            if *index == 0 {
+                (y[k].sub(&coupling), k + 1)
+            } else {
+                // Rows below a raised row solve a leading block, so they share
+                // its determinant as denominator (Cramer's rule).
+                (
+                    y[k].mul(&d[*index]).sub(&coupling).div_exact(&d[k + 1]),
+                    *index,
+                )
+            }
+        };
+        x[k] = candidate;
+        if let Some(obstacle) = obstacle {
+            let floor = f(obstacle[k]);
+            let order = x[k].0.sub(&floor.mul(&d[x[k].1])).sign();
+            if order < 0 {
+                x[k] = (floor, 0);
+            }
+            contact[k] = order <= 0;
+        }
+    }
+    let mut exact = Exact {
+        d,
+        x,
+        contact,
+        bad_row: None,
+    };
+    exact.bad_row = (0..n).find(|&k| {
+        let sign = exact.residual_sign(k, lower, diagonal, upper, rhs);
+        sign < 0 || (sign > 0 && !exact.contact[k])
+    });
+    exact
+}
+
+impl Exact {
+    // The sign of `(A x - rhs)[k]`.
+    fn residual_sign(
+        &self,
+        k: usize,
+        lower: &[f64],
+        diagonal: &[f64],
+        upper: &[f64],
+        rhs: &[f64],
+    ) -> i32 {
+        let n = diagonal.len();
+        let mut groups: Vec<(usize, Dy)> = vec![(0, Dy::from_f64(-rhs[k]))];
+        let mut term = |coefficient: f64, row: usize| {
+            let (numerator, index) = &self.x[row];
+            let value = Dy::from_f64(coefficient).mul(numerator);
+            match groups.iter_mut().find(|(i, _)| i == index) {
+                Some((_, sum)) => *sum = sum.add(&value),
+                None => groups.push((*index, value)),
+            }
+        };
+        if k > 0 {
+            term(lower[k - 1], k - 1);
+        }
+        term(diagonal[k], k);
+        if k + 1 < n {
+            term(upper[k], k + 1);
+        }
+        // Positive denominators: the sign is that of the cross-multiplied sum.
+        let mut total = Dy {
+            m: BigInt::zero(),
+            e: 0,
+        };
+        for (i, (_, numerator)) in groups.iter().enumerate() {
+            let mut product = numerator.clone();
+            for (j, (index, _)) in groups.iter().enumerate() {
+                if i != j && *index != 0 {
+                    product = product.mul(&self.d[*index]);
+                }
+            }
+            total = total.add(&product);
+        }
+        total.sign()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One library solve, with the check's quantities at the refused row.
+
+struct Solve {
+    out: Vec<f64>,
+    result: Result<(), Error>,
+}
+
+struct Factored {
+    lower: Vec<f64>,
+    diagonal: Vec<f64>,
+    upper: Vec<f64>,
+    pivots: Vec<f64>,
+    normalized: Vec<f64>,
+}
+
+impl Factored {
+    fn new(lower: Vec<f64>, diagonal: Vec<f64>, upper: Vec<f64>) -> Result<Self, Error> {
+        let n = diagonal.len();
+        let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+        DominantTridiagonal::new(&lower, &diagonal, &upper)?
+            .factor_into(&mut pivots, &mut normalized)?;
+        Ok(Factored {
+            lower,
+            diagonal,
+            upper,
+            pivots,
+            normalized,
+        })
+    }
+
+    // `(residual, bound)` of the complementarity check at row `i`, in the
+    // library's operation order (`check_complementarity`).
+    fn check_row(&self, rhs: &[f64], x: &[f64], i: usize) -> (f64, f64) {
+        let n = self.diagonal.len();
+        let (lower, previous, previous_upper) = match i {
+            0 => (0.0, 0.0, 0.0),
+            _ => (self.lower[i - 1], x[i - 1], self.normalized[i - 1]),
+        };
+        let (upper, next, normalized) = if i + 1 < n {
+            (self.upper[i], x[i + 1], self.normalized[i])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let pivot = self.pivots[i];
+        let residual = lower * previous + self.diagonal[i] * x[i] + upper * next - rhs[i];
+        let factored = lower.abs() * (previous.abs() + previous_upper.abs() * x[i].abs())
+            + pivot.abs() * (x[i].abs() + normalized.abs() * next.abs());
+        let roundoff = 5.0 * f64::EPSILON * (factored + rhs[i].abs());
+        let matrix_scale = 1.0 + lower.abs() + pivot.abs();
+        let solution_scale = 1.0 + previous.abs() + x[i].abs() + next.abs();
+        (
+            residual,
+            roundoff + 8.0 * f64::from_bits(1) * matrix_scale * solution_scale,
+        )
+    }
+
+    // The first row the check refuses, recomputed here: it must be the row
+    // the library reports.
+    fn first_refused(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Option<usize> {
+        (0..x.len()).find(|&i| {
+            let (residual, bound) = self.check_row(rhs, x, i);
+            residual < -bound || (x[i] != obstacle[i] && residual > bound)
+        })
+    }
+}
+
+/// Runs `f` with the library's factors of `system`, which borrow separate
+/// factor storage of their own.
+fn with_factors<T>(
+    system: &Factored,
+    f: impl FnOnce(&dyn Fn(&[f64], &[f64], &mut [f64]) -> Result<(), Error>) -> T,
+) -> T {
+    let n = system.diagonal.len();
+    let (mut pivots, mut normalized) = (vec![0.0; n], vec![0.0; n.saturating_sub(1)]);
+    let factors = DominantTridiagonal::new(&system.lower, &system.diagonal, &system.upper)
+        .expect("admitted before")
+        .factor_into(&mut pivots, &mut normalized)
+        .expect("factored before");
+    f(&|rhs, obstacle, out| factors.solve_obstacle_into(rhs, obstacle, out))
+}
+
+fn solve_once(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> Solve {
+    let mut out = vec![0.0; rhs.len()];
+    let result = with_factors(system, |solve| solve(rhs, obstacle, &mut out));
+    Solve { out, result }
+}
+
+// ---------------------------------------------------------------------------
+// Exact classification of one refusal.
+
+#[derive(Clone, Debug)]
+struct Refusal {
+    row: usize,
+    order: usize,
+    // |residual| / bound at the refused row: above 1 by how much it missed.
+    excess: f64,
+    refused_in_contact: bool,
+    predecessor_in_contact: bool,
+    // Does the exact sweep solve the problem? Then the refusal is spurious.
+    exact_solves: bool,
+    exact_bad_row: Option<usize>,
+    exact_contact_rows: usize,
+    exact_contact_is_final_interval: bool,
+    // Rows the library holds at the obstacle that the exact solution leaves.
+    falsely_raised: usize,
+    // Exact solution minus obstacle at the row before the refused one.
+    gap_before: f64,
+    obstacle_before: f64,
+    // max |library output - exact solution| and max |exact solution|.
+    forward_error: f64,
+    solution_scale: f64,
+}
+
+fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: usize) -> Refusal {
+    assert_eq!(
+        system.first_refused(rhs, obstacle, out),
+        Some(row),
+        "the harness's check disagrees with the library's"
+    );
+    let n = out.len();
+    let (residual, bound) = system.check_row(rhs, out, row);
+    let exact = exact_sweep(
+        &system.lower,
+        &system.diagonal,
+        &system.upper,
+        rhs,
+        Some(obstacle),
+    );
+    let contact_rows = exact.contact.iter().filter(|&&c| c).count();
+    let first_contact = exact.contact.iter().position(|&c| c).unwrap_or(n);
+    let (mut falsely_raised, mut forward_error, mut solution_scale) = (0, 0.0_f64, 0.0_f64);
+    for k in 0..n {
+        if out[k] == obstacle[k] && !exact.contact[k] {
+            falsely_raised += 1;
+        }
+        forward_error = forward_error.max(exact.minus(k, out[k]).abs());
+        solution_scale = solution_scale.max(exact.value(k).abs());
+    }
+    let before = row.checked_sub(1);
+    Refusal {
+        row,
+        order: n,
+        excess: residual.abs() / bound,
+        refused_in_contact: out[row] == obstacle[row],
+        predecessor_in_contact: before.is_some_and(|k| out[k] == obstacle[k]),
+        exact_solves: exact.solves(),
+        exact_bad_row: exact.bad_row,
+        exact_contact_rows: contact_rows,
+        exact_contact_is_final_interval: exact.contact[first_contact..].iter().all(|&c| c),
+        falsely_raised,
+        gap_before: before.map_or(f64::NAN, |k| exact.minus(k, obstacle[k])),
+        obstacle_before: before.map_or(f64::NAN, |k| obstacle[k]),
+        forward_error,
+        solution_scale,
+    }
+}
+
+impl Refusal {
+    fn json(&self) -> String {
+        format!(
+            "\"row\":{},\"order\":{},\"excess\":{:e},\"refused_in_contact\":{},\
+             \"predecessor_in_contact\":{},\"exact_solves\":{},\"exact_bad_row\":{},\
+             \"exact_contact_rows\":{},\"exact_contact_is_final_interval\":{},\
+             \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
+             \"forward_error\":{:e},\"solution_scale\":{:e}",
+            self.row,
+            self.order,
+            self.excess,
+            self.refused_in_contact,
+            self.predecessor_in_contact,
+            self.exact_solves,
+            self.exact_bad_row
+                .map_or("null".to_string(), |r| r.to_string()),
+            self.exact_contact_rows,
+            self.exact_contact_is_final_interval,
+            self.falsely_raised,
+            self.gap_before,
+            self.obstacle_before,
+            self.forward_error,
+            self.solution_scale,
+        )
+        .replace("NaN", "null")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// American options on a theta scheme.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Coordinate {
+    Price,
+    Log,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Params {
+    call: bool,
+    rate: f64,
+    dividend: f64,
+    volatility: f64,
+    maturity: f64,
+    coordinate: Coordinate,
+    nodes: usize,
+    steps: usize,
+    theta: f64,
+    // The strike sits this fraction of a cell above a node.
+    offset: f64,
+    strike: f64,
+}
+
+impl Params {
+    fn json(&self) -> String {
+        format!(
+            "\"option\":\"{}\",\"rate\":{},\"dividend\":{},\"volatility\":{},\"maturity\":{},\
+             \"coordinate\":\"{}\",\"nodes\":{},\"steps\":{},\"theta\":{},\"offset\":{},\"strike\":{}",
+            if self.call { "call" } else { "put" },
+            self.rate,
+            self.dividend,
+            self.volatility,
+            self.maturity,
+            if self.coordinate == Coordinate::Price {
+                "price"
+            } else {
+                "log"
+            },
+            self.nodes,
+            self.steps,
+            self.theta,
+            self.offset,
+            self.strike,
+        )
+    }
+}
+
+// The spatial operator `L V = -(diffusion + drift - rate V)` on the interior
+// rows, in sweep order, and the payoff on every node, boundaries included.
+// Sweep order puts the exercise region last: descending price for a put.
+struct Grid {
+    before: Vec<f64>,
+    centre: Vec<f64>,
+    after: Vec<f64>,
+    payoff: Vec<f64>,
+}
+
+fn grid(p: &Params) -> Grid {
+    let m = p.nodes;
+    let variance = p.volatility * p.volatility;
+    let carry = p.rate - p.dividend;
+    let mut price = vec![0.0; m + 2];
+    // Per node: half the diffusion coefficient over h^2, and drift over h.
+    let mut diffusion = vec![0.0; m + 2];
+    let mut drift = vec![0.0; m + 2];
+    match p.coordinate {
+        Coordinate::Price => {
+            // Nodes j h on [0, about 4 K].
+            let h = p.strike / (((m + 1) / 4) as f64 + p.offset);
+            for j in 0..m + 2 {
+                price[j] = j as f64 * h;
+                diffusion[j] = 0.5 * variance * price[j] * price[j] / (h * h);
+                drift[j] = carry * price[j] / h;
+            }
+        }
+        Coordinate::Log => {
+            // ln(S / K) uniform on about [-5 sigma sqrt(T), 5 sigma sqrt(T)].
+            let half_width = 5.0 * p.volatility * sqrt(p.maturity);
+            let h = 2.0 * half_width / (m + 1) as f64;
+            let centre = ((m + 1) / 2) as f64 + p.offset;
+            for j in 0..m + 2 {
+                price[j] = p.strike * exp((j as f64 - centre) * h);
+                diffusion[j] = 0.5 * variance / (h * h);
+                drift[j] = (carry - 0.5 * variance) / h;
+            }
+        }
+    }
+    let payoff: Vec<f64> = price
+        .iter()
+        .map(|&s| {
+            let value = if p.call { s - p.strike } else { p.strike - s };
+            if value > 0.0 { value } else { 0.0 }
+        })
+        .collect();
+    // Central differences where they keep nonpositive off-diagonals, first-order
+    // upwind drift elsewhere.
+    let (mut down, mut centre, mut up) = (vec![0.0; m], vec![0.0; m], vec![0.0; m]);
+    for j in 1..=m {
+        let (a, b) = (diffusion[j], drift[j]);
+        let (lo, mid, hi) = if a >= 0.5 * b.abs() {
+            (-(a - 0.5 * b), 2.0 * a + p.rate, -(a + 0.5 * b))
+        } else if b > 0.0 {
+            (-a, 2.0 * a + b + p.rate, -(a + b))
+        } else {
+            (-(a - b), 2.0 * a - b + p.rate, -a)
+        };
+        down[j - 1] = lo;
+        centre[j - 1] = mid;
+        up[j - 1] = hi;
+    }
+    if p.call {
+        Grid {
+            before: down,
+            centre,
+            after: up,
+            payoff,
+        }
+    } else {
+        down.reverse();
+        centre.reverse();
+        up.reverse();
+        let mut payoff = payoff;
+        payoff.reverse();
+        Grid {
+            before: up,
+            centre,
+            after: down,
+            payoff,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RunResult {
+    solves: usize,
+    refused: usize,
+    first_refused_step: Option<usize>,
+    stopped: Option<String>,
+    confirmed: Vec<(usize, Refusal)>,
+}
+
+fn run(p: &Params, confirm_cap: usize) -> RunResult {
+    let m = p.nodes;
+    let g = grid(p);
+    let dt = p.maturity / p.steps as f64;
+    let (implicit, explicit) = (p.theta * dt, (1.0 - p.theta) * dt);
+    let lower: Vec<f64> = (1..m).map(|i| implicit * g.before[i]).collect();
+    let diagonal: Vec<f64> = (0..m).map(|i| 1.0 + implicit * g.centre[i]).collect();
+    let upper: Vec<f64> = (0..m - 1).map(|i| implicit * g.after[i]).collect();
+    let mut result = RunResult::default();
+    let system = match Factored::new(lower, diagonal, upper) {
+        Ok(system) => system,
+        Err(error) => {
+            result.stopped = Some(format!("{error:?}"));
+            return result;
+        }
+    };
+    let obstacle = &g.payoff[1..=m];
+    let mut value = g.payoff.clone();
+    let mut rhs = vec![0.0; m];
+    let mut out = vec![0.0; m];
+    with_factors(&system, |solve| {
+        for step in 0..p.steps {
+            for i in 0..m {
+                let t = i + 1;
+                rhs[i] = value[t]
+                    - explicit
+                        * (g.before[i] * value[t - 1]
+                            + g.centre[i] * value[t]
+                            + g.after[i] * value[t + 1]);
+            }
+            rhs[0] -= implicit * g.before[0] * value[0];
+            rhs[m - 1] -= implicit * g.after[m - 1] * value[m + 1];
+            result.solves += 1;
+            match solve(&rhs, obstacle, &mut out) {
+                Ok(()) => (),
+                Err(Error::NotComplementary(row)) => {
+                    result.refused += 1;
+                    result.first_refused_step.get_or_insert(step);
+                    if result.confirmed.len() < confirm_cap {
+                        result
+                            .confirmed
+                            .push((step, classify(&system, &rhs, obstacle, &out, row)));
+                    }
+                }
+                Err(error) => {
+                    result.stopped = Some(format!("{error:?} at step {step}"));
+                    return;
+                }
+            }
+            // A refused sweep is finite and at or above the obstacle; the
+            // stepping continues from it, as a caller without a fallback would.
+            value[1..=m].copy_from_slice(&out);
+        }
+    });
+    result
+}
+
+fn matrix() -> Vec<Params> {
+    // (call, rate, dividend)
+    let contracts = [
+        (false, 0.05, 0.0),
+        (false, 0.01, 0.0),
+        (false, 0.002, 0.0),
+        (false, 0.0, 0.0),
+        (false, 0.05, 0.03),
+        (false, -0.005, 0.0),
+        (true, 0.03, 0.06),
+    ];
+    let mut all = Vec::new();
+    for (call, rate, dividend) in contracts {
+        for volatility in [0.1, 0.2, 0.4, 0.8] {
+            for maturity in [0.25, 1.0, 5.0] {
+                for coordinate in [Coordinate::Price, Coordinate::Log] {
+                    for nodes in [100, 400, 1600] {
+                        for steps in [50, 400] {
+                            for theta in [1.0, 0.5] {
+                                for offset in [0.0, 0.5, 0.37] {
+                                    for strike in [1.0, 100.0, 12345.678] {
+                                        all.push(Params {
+                                            call,
+                                            rate,
+                                            dividend,
+                                            volatility,
+                                            maturity,
+                                            coordinate,
+                                            nodes,
+                                            steps,
+                                            theta,
+                                            offset,
+                                            strike,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+// A small problem outside the declared matrix, to exercise the pipeline.
+fn smoke(nodes: usize) -> Vec<Params> {
+    let mut all = Vec::new();
+    for (rate, theta) in [(0.04, 1.0), (0.0, 1.0), (0.04, 0.5), (0.0, 0.5)] {
+        for coordinate in [Coordinate::Price, Coordinate::Log] {
+            all.push(Params {
+                call: false,
+                rate,
+                dividend: 0.0,
+                volatility: 0.3,
+                maturity: 0.5,
+                coordinate,
+                nodes,
+                steps: 20,
+                theta,
+                offset: 0.25,
+                strike: 10.0,
+            });
+        }
+    }
+    all
+}
+
+fn parallel<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads.max(1) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else { break };
+                    let result = work(item);
+                    done.lock().expect("no panic").push((index, result));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("no panic");
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+#[derive(Default, Clone)]
+struct Tally {
+    runs: usize,
+    runs_refused: usize,
+    solves: usize,
+    refused: usize,
+    spurious: usize,
+    legitimate: usize,
+    unconfirmed: usize,
+    stopped: usize,
+    max_excess: f64,
+}
+
+impl Tally {
+    fn add(&mut self, r: &RunResult) {
+        self.runs += 1;
+        self.runs_refused += usize::from(r.refused > 0);
+        self.solves += r.solves;
+        self.refused += r.refused;
+        self.unconfirmed += r.refused - r.confirmed.len();
+        self.stopped += usize::from(r.stopped.is_some());
+        for (_, refusal) in &r.confirmed {
+            if refusal.exact_solves {
+                self.spurious += 1;
+                self.max_excess = self.max_excess.max(refusal.excess);
+            } else {
+                self.legitimate += 1;
+            }
+        }
+    }
+
+    fn row(&self, label: &str) -> String {
+        format!(
+            "{label:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10.4}",
+            self.runs,
+            self.runs_refused,
+            self.solves,
+            self.refused,
+            self.spurious,
+            self.legitimate,
+            self.unconfirmed,
+            self.stopped,
+            self.max_excess,
+        )
+    }
+}
+
+fn put(out_dir: &str, cases: Vec<Params>, confirm_cap: Option<usize>, threads: usize) {
+    std::fs::create_dir_all(out_dir).expect("output directory");
+    // Exact classification costs about 2 s at 1600 rows and 0.07 s at 400, so
+    // each run confirms its first refusals only; the rest are counted
+    // unconfirmed.
+    let results = parallel(&cases, threads, |p| {
+        let declared = match p.nodes {
+            0..=100 => usize::MAX,
+            101..=400 => 32,
+            _ => 4,
+        };
+        run(p, confirm_cap.unwrap_or(declared))
+    });
+    let (mut runs, mut refusals) = (String::new(), String::new());
+    let mut tables: BTreeMap<String, Tally> = BTreeMap::new();
+    for (index, (p, r)) in cases.iter().zip(&results).enumerate() {
+        writeln!(
+            runs,
+            "{{\"run\":{index},{},\"solves\":{},\"refused\":{},\"first_refused_step\":{},\
+             \"confirmed\":{},\"stopped\":{}}}",
+            p.json(),
+            r.solves,
+            r.refused,
+            r.first_refused_step
+                .map_or("null".to_string(), |s| s.to_string()),
+            r.confirmed.len(),
+            r.stopped
+                .as_ref()
+                .map_or("null".to_string(), |s| format!("\"{s}\"")),
+        )
+        .expect("string");
+        for (step, refusal) in &r.confirmed {
+            writeln!(
+                refusals,
+                "{{\"run\":{index},\"step\":{step},{},{}}}",
+                p.json(),
+                refusal.json()
+            )
+            .expect("string");
+        }
+        let option = format!(
+            "{} r={} q={}",
+            if p.call { "call" } else { "put" },
+            p.rate,
+            p.dividend
+        );
+        let keys = [
+            "all".to_string(),
+            format!("option      {option}"),
+            format!("volatility  {}", p.volatility),
+            format!("maturity    {}", p.maturity),
+            format!("coordinate  {:?}", p.coordinate),
+            format!("nodes       {}", p.nodes),
+            format!("steps       {}", p.steps),
+            format!("theta       {}", p.theta),
+            format!("offset      {}", p.offset),
+            format!("strike      {}", p.strike),
+            format!("option x theta  {option} theta={}", p.theta),
+        ];
+        for key in keys {
+            tables.entry(key).or_default().add(r);
+        }
+    }
+    std::fs::write(format!("{out_dir}/runs.jsonl"), runs).expect("runs");
+    std::fs::write(format!("{out_dir}/refusals.jsonl"), refusals).expect("refusals");
+    println!(
+        "{:<28} {:>6} {:>8} {:>9} {:>8} {:>9} {:>10} {:>11} {:>7} {:>10}",
+        "group",
+        "runs",
+        "refusing",
+        "solves",
+        "refused",
+        "spurious",
+        "legitimate",
+        "unconfirmed",
+        "stopped",
+        "max excess"
+    );
+    for (label, tally) in &tables {
+        println!("{}", tally.row(label));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Adversarial families: an obstacle at the floor of the exact unconstrained
+// solution, so the exact contact set is empty or a touching point and every
+// refusal is spurious by construction.
+
+struct Adversary {
+    family: &'static str,
+    order: usize,
+    // The dominance margin is about 2^-margin_bits.
+    margin_bits: u32,
+    seed: u64,
+}
+
+fn random_unit(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn adversary_system(a: &Adversary) -> (Factored, Vec<f64>) {
+    let n = a.order;
+    let margin = f64::from_bits(u64::from(1023 - a.margin_bits) << 52);
+    if a.family == "constant" {
+        let system = Factored::new(vec![-1.0; n - 1], vec![2.0 + margin; n], vec![-1.0; n - 1]);
+        return (system.expect("dominant"), vec![0.3; n]);
+    }
+    let mut state = a.seed;
+    let lower: Vec<f64> = (0..n - 1)
+        .map(|_| -(0.5 + 1.5 * random_unit(&mut state)))
+        .collect();
+    let upper: Vec<f64> = (0..n - 1)
+        .map(|_| -(0.5 + 1.5 * random_unit(&mut state)))
+        .collect();
+    let diagonal: Vec<f64> = (0..n)
+        .map(|i| {
+            let below = if i > 0 { -lower[i - 1] } else { 0.0 };
+            let above = if i + 1 < n { -upper[i] } else { 0.0 };
+            below + above + margin * (0.5 + 1.5 * random_unit(&mut state))
+        })
+        .collect();
+    let rhs = (0..n)
+        .map(|_| 0.1 + 0.9 * random_unit(&mut state))
+        .collect();
+    (
+        Factored::new(lower, diagonal, upper).expect("dominant"),
+        rhs,
+    )
+}
+
+fn adversary(a: &Adversary) -> String {
+    let n = a.order;
+    let (system, rhs) = adversary_system(a);
+    let exact = exact_sweep(&system.lower, &system.diagonal, &system.upper, &rhs, None);
+    let floor: Vec<f64> = (0..n).map(|k| exact.value(k)).collect();
+    let free = solve_once(&system, &rhs, &vec![-f64::MAX; n]);
+    free.result.expect("unconstrained solve");
+    let mut forward_error = 0.0_f64;
+    for k in 0..n {
+        assert!(floor[k] > 0.0 && exact.minus(k, floor[k]) >= 0.0);
+        forward_error = forward_error.max((exact.minus(k, free.out[k]) / floor[k]).abs());
+    }
+    // One obstacle row at a time: every row the rounded solve computed below
+    // the floor of the exact value.
+    let (mut candidates, mut refused, mut max_excess, mut worst) = (0, 0, 0.0_f64, None);
+    for j in 0..n {
+        if free.out[j] >= floor[j] {
+            continue;
+        }
+        candidates += 1;
+        let mut obstacle = vec![-f64::MAX; n];
+        obstacle[j] = floor[j];
+        let solve = solve_once(&system, &rhs, &obstacle);
+        if let Err(Error::NotComplementary(row)) = solve.result {
+            refused += 1;
+            let (residual, bound) = system.check_row(&rhs, &solve.out, row);
+            if residual.abs() / bound > max_excess {
+                max_excess = residual.abs() / bound;
+                worst = Some((obstacle, solve.out, row));
+            }
+        } else {
+            solve.result.expect("only a complementarity refusal");
+        }
+    }
+    // The worst single-row refusal, confirmed exactly.
+    let worst_confirmed = worst.map(|(obstacle, out, row)| {
+        let refusal = classify(&system, &rhs, &obstacle, &out, row);
+        assert!(refusal.exact_solves, "spurious by construction");
+        refusal
+    });
+    // The obstacle at the floor of every row.
+    let hugging = solve_once(&system, &rhs, &floor);
+    let (hugging_refused, hugging_excess, hugging_raised) = match hugging.result {
+        Ok(()) => (false, 0.0, 0),
+        Err(Error::NotComplementary(row)) => {
+            let refusal = classify(&system, &rhs, &floor, &hugging.out, row);
+            assert!(refusal.exact_solves, "spurious by construction");
+            (true, refusal.excess, refusal.falsely_raised)
+        }
+        Err(error) => panic!("{error:?}"),
+    };
+    format!(
+        "{{\"family\":\"{}\",\"order\":{n},\"margin_bits\":{},\"seed\":{},\
+         \"forward_error_in_u\":{:e},\"candidates\":{candidates},\"refused\":{refused},\
+         \"max_excess\":{max_excess:e},\"worst\":{},\"hugging_refused\":{hugging_refused},\
+         \"hugging_excess\":{hugging_excess:e},\"hugging_falsely_raised\":{hugging_raised}}}",
+        a.family,
+        a.margin_bits,
+        a.seed,
+        forward_error * (1u64 << 53) as f64,
+        worst_confirmed.map_or("null".to_string(), |r| format!("{{{}}}", r.json())),
+    )
+}
+
+fn adversarial(out_dir: &str, threads: usize, smoke: bool) {
+    std::fs::create_dir_all(out_dir).expect("output directory");
+    let mut cases = Vec::new();
+    let orders: &[usize] = if smoke {
+        &[11, 41]
+    } else {
+        &[11, 41, 161, 641]
+    };
+    for &order in orders {
+        for margin_bits in (4..=48).step_by(if smoke { 22 } else { 4 }) {
+            cases.push(Adversary {
+                family: "constant",
+                order,
+                margin_bits,
+                seed: 0,
+            });
+            for seed in 1..=if smoke { 1 } else { 8 } {
+                cases.push(Adversary {
+                    family: "random",
+                    order,
+                    margin_bits,
+                    seed,
+                });
+            }
+        }
+    }
+    let lines = parallel(&cases, threads, adversary);
+    std::fs::write(
+        format!("{out_dir}/adversarial.jsonl"),
+        lines.join("\n") + "\n",
+    )
+    .expect("adversarial");
+    for line in &lines {
+        println!("{line}");
+    }
+}
+
+// The 41-row refusal of docs/tridiagonal.md.
+fn witness() -> Refusal {
+    const N: usize = 41;
+    let diagonal = vec![2.0 + f64::from_bits(0x3e10_0000_0000_0000); N];
+    let system = Factored::new(vec![-1.0; N - 1], diagonal, vec![-1.0; N - 1]).expect("dominant");
+    let rhs = vec![0.3; N];
+    let mut obstacle = vec![-f64::MAX; N];
+    obstacle[39] = f64::from_bits(0x4027_ffff_c658_009e);
+    let solve = solve_once(&system, &rhs, &obstacle);
+    assert_eq!(solve.result, Err(Error::NotComplementary(40)));
+    classify(&system, &rhs, &obstacle, &solve.out, 40)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let option = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+    };
+    let threads = option("--threads").map_or_else(
+        || std::thread::available_parallelism().map_or(1, usize::from),
+        |t| t.parse().expect("thread count"),
+    );
+    let out_dir = option("--out").map_or("target/obstacle-refusals", String::as_str);
+    let smoke_run = args.iter().any(|a| a == "--smoke");
+    match args.first().map(String::as_str) {
+        Some("put") => {
+            let cases = if smoke_run {
+                smoke(option("--nodes").map_or(60, |n| n.parse().expect("nodes")))
+            } else {
+                matrix()
+            };
+            let cap = option("--confirm-cap").map(|c| c.parse().expect("cap"));
+            put(out_dir, cases, cap, threads);
+        }
+        Some("adversarial") => adversarial(out_dir, threads, smoke_run),
+        Some("witness") => println!("{{{}}}", witness().json()),
+        Some("exact-cost") => {
+            // Seconds for one exact classification at this order.
+            let n = option("--nodes").map_or(1600, |n| n.parse().expect("nodes"));
+            let a = Adversary {
+                family: "random",
+                order: n,
+                margin_bits: 10,
+                seed: 1,
+            };
+            let (system, rhs) = adversary_system(&a);
+            let start = std::time::Instant::now();
+            let exact = exact_sweep(&system.lower, &system.diagonal, &system.upper, &rhs, None);
+            println!(
+                "order {n}: {:.2} s, {} bits in the determinant",
+                start.elapsed().as_secs_f64(),
+                exact.d[n].m.bits()
+            );
+        }
+        _ => {
+            eprintln!(
+                "usage: obstacle-refusals <put|adversarial|witness|exact-cost> [--out DIR] [--threads N] \
+                 [--confirm-cap N] [--smoke [--nodes N]]"
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_exact_sweep_solves_a_two_row_problem_by_hand() {
+        // 2x + y = 3, x + 2y = 3 gives (1, 1); an obstacle of 1.5 on the last
+        // row raises it and the first row follows: (3 - 1.5) / 2.
+        let exact = exact_sweep(&[1.0], &[2.0, 2.0], &[1.0], &[3.0, 3.0], Some(&[0.0, 1.5]));
+        assert!(exact.solves());
+        assert_eq!((exact.value(0), exact.value(1)), (0.75, 1.5));
+        assert_eq!(exact.contact, [false, true]);
+        let free = exact_sweep(&[1.0], &[2.0, 2.0], &[1.0], &[3.0, 3.0], None);
+        assert_eq!((free.value(0), free.value(1)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn the_exact_sweep_reports_a_contact_set_it_cannot_solve() {
+        // An obstacle met only at the first row: the backward sweep computes
+        // the last row before it knows the first is raised.
+        let exact = exact_sweep(
+            &[-1.0],
+            &[2.0, 2.0],
+            &[-1.0],
+            &[1.0, 1.0],
+            Some(&[5.0, 0.0]),
+        );
+        assert_eq!(exact.bad_row, Some(1));
+    }
+
+    #[test]
+    fn the_documented_witness_is_a_spurious_refusal() {
+        let refusal = witness();
+        assert!(refusal.exact_solves && refusal.exact_contact_rows == 0);
+        assert!(refusal.predecessor_in_contact && refusal.falsely_raised == 1);
+        assert!(refusal.gap_before > 0.0 && refusal.excess > 1.0 && refusal.excess < 1.1);
+    }
+
+    #[test]
+    fn dyadic_conversion_truncates_toward_zero() {
+        let third = ratio_trunc(&Dy::from_f64(1.0), &Dy::from_f64(3.0));
+        assert_eq!(third, f64::from_bits(0x3fd5_5555_5555_5555));
+        assert_eq!(ratio_trunc(&Dy::from_f64(-7.5), &Dy::from_f64(2.5)), -3.0);
+        let tiny = f64::from_bits(3);
+        assert_eq!(ratio_trunc(&Dy::from_f64(tiny), &Dy::one()), tiny);
+    }
+}
