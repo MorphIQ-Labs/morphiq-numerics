@@ -286,8 +286,22 @@ only at row 39 just below the exact solution there, the exact contact set is
 empty and the call returns `NotComplementary(40)`. This is a refusal, never an
 unverified result, and the caller's fallback applies. A problem whose exact
 contact set is a final interval is expected to be admitted away from such
-near-contact rows; the library does not promise it. How often realistic
-problems meet such rows has not been measured.
+near-contact rows; the library does not promise it.
+
+**Measured, not proved** (`scripts/obstacle_refusals/README.md`; each refused
+system swept again in exact rational arithmetic). On American puts and a call
+under Black–Scholes, with uniform price and log-price grids of 100 to 1600
+nodes, implicit Euler and Crank–Nicolson steps and rates from −0.5% to 5%,
+none of 4,082,400 solves was refused, and no row of an admitted solve used more
+than 0.30 of its bound; 2.2 million of them had a free row directly after a
+row at the obstacle. With an obstacle placed just below the exact unconstrained
+solution of an ill-conditioned M-matrix, 86% of the rows the rounded solve
+computed below it were refused. The refused residual is then the solve's
+relative error in units of `u`, over about 20, times `τ`: up to `3.3·10¹² τ` at
+a dominance margin of `2⁻⁴⁸`, and never refused while that error stayed within
+`12u`. So no fixed multiple of `τ` admits these problems, and the check is kept
+as it is. Non-uniform grids, variable coefficients and other operators were
+not measured; an ill-conditioned step matrix moves toward the constructed case.
 
 A nonfinite residual or relative bound is `Range`. The check costs one O(n)
 pass over the original coefficients and allocates nothing.
@@ -603,3 +617,4 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | the sweep solves the problem when the contact set is a final interval | cited | Brennan–Schwartz; Jaillet, Lamberton and Lapeyre | — |
 | batched columns return the scalar solutions or refuse as one does | proved (driver segmentation tested) | `LaneTridiagonal.tridiagonal_batch_ok` | — |
 | error indices, one-row and empty admission, `min_abs_pivot`, buffers on failure | tested | unit tests | — |
+| how often the obstacle check refuses a problem the exact sweep solves | tested | the measurement under Obstacle solves; no rate is promised | — |
