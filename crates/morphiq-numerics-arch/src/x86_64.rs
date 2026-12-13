@@ -177,6 +177,19 @@ impl Simd for Avx2 {
         Some(unsafe { avx2::mul_add(a, b, c) })
     }
 
+    #[inline(always)]
+    fn load_partial(self, values: &[f64]) -> __m256d {
+        // SAFETY: this token establishes AVX2; the helper checks the length
+        // and enables memory accesses only for the supplied slice elements.
+        unsafe { avx2::load_partial(values) }
+    }
+    #[inline(always)]
+    fn store_partial(self, value: __m256d, out: &mut [f64]) {
+        // SAFETY: this token establishes AVX2; the helper checks the length
+        // and stores only to the supplied slice elements.
+        unsafe { avx2::store_partial(value, out) }
+    }
+
     forward! { avx2;
         fn splat(x: f64) -> __m256d;
         fn splat_bits(x: u64) -> __m256i;
@@ -547,6 +560,9 @@ mod helpers {
             _mm256_hadd_pd, _mm256_permute4x64_pd,
         };
         use core::arch::x86_64::{_mm256_add_epi64, _mm256_sll_epi64};
+        use core::arch::x86_64::{
+            _mm256_cmpgt_epi64, _mm256_maskload_pd, _mm256_maskstore_pd, _mm256_setr_epi64x,
+        };
 
         use super::super::Avx2Mask;
 
@@ -559,6 +575,39 @@ mod helpers {
         #[inline]
         pub(in super::super) fn splat_bits(x: u64) -> __m256i {
             _mm256_set1_epi64x(x.cast_signed())
+        }
+        /// Lanes `0..len` all ones, the rest zero: the `vmaskmovpd` lane enables.
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        fn lane_enables(len: usize) -> __m256i {
+            #[allow(clippy::cast_possible_wrap)] // len <= 4
+            let len = len as i64;
+            _mm256_cmpgt_epi64(_mm256_set1_epi64x(len), _mm256_setr_epi64x(0, 1, 2, 3))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn load_partial(values: &[f64]) -> __m256d {
+            assert!(values.len() <= 4, "partial load exceeds lane width");
+            if let Ok(full) = <&[f64; 4]>::try_from(values) {
+                return load(*full);
+            }
+            let enables = lane_enables(values.len());
+            // SAFETY: only the first values.len() lanes are enabled, each in
+            // the live slice; disabled lanes read nothing, fault-free, and are zero.
+            unsafe { _mm256_maskload_pd(values.as_ptr(), enables) }
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn store_partial(value: __m256d, out: &mut [f64]) {
+            assert!(out.len() <= 4, "partial store exceeds lane width");
+            if let Ok(full) = <&mut [f64; 4]>::try_from(&mut *out) {
+                *full = store(value);
+                return;
+            }
+            let enables = lane_enables(out.len());
+            // SAFETY: enabled lanes are exactly the elements of the exclusive
+            // output slice; disabled lanes write nothing and cannot fault.
+            unsafe { _mm256_maskstore_pd(out.as_mut_ptr(), enables, value) }
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
