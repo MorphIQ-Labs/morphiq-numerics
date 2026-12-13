@@ -142,24 +142,27 @@ impl ColumnPacket<'_, '_> {
         s.add(s.mul(re, re), s.mul(im, im))
     }
 
-    /// The eight-leaf subtree root of residues `lo..lo + 8`.
+    /// The eight-leaf subtree root of residues `lo..lo + 8`. Plain loops, not
+    /// array-builder closures: a closure can be outlined into baseline code.
     #[inline(always)]
     fn quarter<S: Simd>(self, s: S, lo: usize, columns: usize) -> S::F {
         const P: usize = super::PARTIALS;
-        let mut p: [S::F; 8] = core::array::from_fn(|i| self.term(s, lo + i));
+        let mut p = [s.splat(0.0); 8];
+        for (i, partial) in p.iter_mut().enumerate() {
+            *partial = self.term(s, lo + i);
+        }
         for block in 1..columns / P {
-            let start = block * P + lo;
-            p = core::array::from_fn(|i| s.add(p[i], self.term(s, start + i)));
+            for (i, partial) in p.iter_mut().enumerate() {
+                *partial = s.add(*partial, self.term(s, block * P + lo + i));
+            }
         }
         // Absent tail residues retain their partials' bits, not RN(old + zero).
         let (start, tail) = (columns / P * P + lo, columns % P);
-        let p: [S::F; 8] = core::array::from_fn(|i| {
+        for (i, partial) in p.iter_mut().enumerate() {
             if lo + i < tail {
-                s.add(p[i], self.term(s, start + i))
-            } else {
-                p[i]
+                *partial = s.add(*partial, self.term(s, start + i));
             }
-        });
+        }
         let left = s.add(s.add(p[0], p[1]), s.add(p[2], p[3]));
         s.add(left, s.add(s.add(p[4], p[5]), s.add(p[6], p[7])))
     }

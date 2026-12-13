@@ -179,12 +179,21 @@ impl Simd for Avx2 {
 
     #[inline(always)]
     fn load_partial(self, values: &[f64]) -> __m256d {
+        // A full slice is a plain vector load; keeping that case here keeps
+        // the masked helper small enough to inline into every kernel.
+        if let Ok(full) = <&[f64; 4]>::try_from(values) {
+            return self.load(*full);
+        }
         // SAFETY: this token establishes AVX2; the helper checks the length
         // and enables memory accesses only for the supplied slice elements.
         unsafe { avx2::load_partial(values) }
     }
     #[inline(always)]
     fn store_partial(self, value: __m256d, out: &mut [f64]) {
+        if let Ok(full) = <&mut [f64; 4]>::try_from(&mut *out) {
+            *full = self.store(value);
+            return;
+        }
         // SAFETY: this token establishes AVX2; the helper checks the length
         // and stores only to the supplied slice elements.
         unsafe { avx2::store_partial(value, out) }
@@ -588,9 +597,6 @@ mod helpers {
         #[inline]
         pub(in super::super) fn load_partial(values: &[f64]) -> __m256d {
             assert!(values.len() <= 4, "partial load exceeds lane width");
-            if let Ok(full) = <&[f64; 4]>::try_from(values) {
-                return load(*full);
-            }
             let enables = lane_enables(values.len());
             // SAFETY: only the first values.len() lanes are enabled, each in
             // the live slice; disabled lanes read nothing, fault-free, and are zero.
@@ -600,10 +606,6 @@ mod helpers {
         #[inline]
         pub(in super::super) fn store_partial(value: __m256d, out: &mut [f64]) {
             assert!(out.len() <= 4, "partial store exceeds lane width");
-            if let Ok(full) = <&mut [f64; 4]>::try_from(&mut *out) {
-                *full = store(value);
-                return;
-            }
             let enables = lane_enables(out.len());
             // SAFETY: enabled lanes are exactly the elements of the exclusive
             // output slice; disabled lanes write nothing and cannot fault.
