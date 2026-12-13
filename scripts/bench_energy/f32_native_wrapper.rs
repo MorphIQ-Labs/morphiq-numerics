@@ -85,6 +85,32 @@ pub extern "C" fn bench_f32_layout() -> Layout {
     }
 }
 
+/// The lane backend's name, as reported by the same `dispatch` the measured
+/// entries use, so an untimed state check records the backend this process
+/// actually selects (compile-time without `std`, run-time with it).
+#[repr(C)]
+pub struct BackendName {
+    pub bytes: [u8; 16],
+    pub len: usize,
+}
+
+struct Name;
+
+impl morphiq_numerics_arch::WithSimd for Name {
+    type Output = &'static str;
+    fn with<S: morphiq_numerics_arch::Simd>(self, _: S) -> &'static str {
+        S::NAME
+    }
+}
+
+#[inline(never)]
+pub extern "C" fn bench_lane_backend(out: &mut BackendName) {
+    let name = morphiq_numerics_arch::dispatch(Name).as_bytes();
+    out.bytes = [0; 16];
+    out.bytes[..name.len()].copy_from_slice(name);
+    out.len = name.len();
+}
+
 #[inline(never)]
 pub extern "C" fn bench_f32_pair(bank: &Bank, out: &mut Output) {
     bank.validate();

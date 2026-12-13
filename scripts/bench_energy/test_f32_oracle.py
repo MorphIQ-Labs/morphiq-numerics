@@ -45,5 +45,27 @@ class BoundPolicyTests(unittest.TestCase):
             oracle.gamma(2**53)
 
 
+class ReferenceGraphTests(unittest.TestCase):
+    def test_an_unadmitted_backend_gets_no_borrowed_envelope(self):
+        with self.assertRaisesRegex(ValueError, "no admitted reference graph"):
+            oracle.reference_depths("E", 32, "HASWELL")
+
+    def test_arm_depths_are_unchanged_by_the_x86_graphs(self):
+        self.assertEqual(oracle.reference_depths("E", 4096), (2*128+4, 0, 4096))
+        self.assertEqual(oracle.reference_depths("strided_C", 33, "VORTEXM4"), (34, 0, 66))
+
+    def test_skylakex_depths_follow_the_disassembled_graph(self):
+        # Below sixteen only the serial FMA tail; 16..31 one ymm step and the merge.
+        self.assertEqual([oracle.skylakex_unit(m) for m in (0, 1, 15, 16, 31, 32, 33, 48, 4096)],
+                         [0, 1, 15, 6, 21, 7, 8, 8, 134])
+        # The first block's addition onto +0 is exact; below four only the tail.
+        self.assertEqual([oracle.skylakex_strided(m) for m in (1, 3, 4, 5, 8, 257)],
+                         [1, 3, 3, 4, 4, 67])
+        self.assertEqual([oracle.skylakex_conjugate(n) for n in (1, 7, 8, 9, 4096)],
+                         [2, 8, 5, 6, 516])
+        self.assertEqual(oracle.reference_depths("split_C", 4096, "SKYLAKEX"), (135, 0, 8192))
+        self.assertEqual(oracle.reference_depths("D", 32, "SKYLAKEX"), (7, 2, 32))
+
+
 if __name__ == "__main__":
     unittest.main()

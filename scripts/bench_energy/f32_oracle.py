@@ -193,12 +193,19 @@ def prepare(corpus, out):
         json.dump(manifest, f, indent=2)
 
 
+MXCSR_CONTROL_MASK = 0xffc0
+MXCSR_REQUIRED = 0x1f80  # round-to-nearest, all exceptions masked, FTZ/DAZ off
+
+
 class NativeReferences:
     def __init__(self, runtime_path, fenv):
         runtime = json.loads(runtime_path.read_text())
         assert runtime["source_pin"] == "66d8c04a4bf3ca06164204c765e59f0339307634"
         library = Path(runtime["library"])
         assert hashlib.sha256(library.read_bytes()).hexdigest() == runtime["sha256"]
+        self.backend = runtime.get("backend", "VORTEXM4")
+        if self.backend not in ADMITTED_BACKENDS:
+            raise ValueError("no admitted reference graph for backend "+self.backend)
         self.lib = ct.CDLL(str(library))
         p = ct.POINTER(ct.c_double)
         self.lib.cblas_ddot.argtypes = [ct.c_int, p, ct.c_int, p, ct.c_int]
@@ -208,11 +215,15 @@ class NativeReferences:
         self.lib.cblas_zdotc_sub.restype = None
         self.lib.openblas_get_corename.restype = ct.c_char_p
         self.lib.openblas_get_num_threads.restype = ct.c_int
-        assert self.lib.openblas_get_corename() == b"VORTEXM4"
+        assert self.lib.openblas_get_corename() == self.backend.encode()
         assert self.lib.openblas_get_num_threads() == 1
         self.env = ct.CDLL(str(fenv.resolve()))
-        self.env.admission_fpcr.restype = ct.c_uint64
-        assert self.env.admission_fpcr() == 0
+        if platform.machine() == "x86_64":
+            self.env.admission_mxcsr.restype = ct.c_uint32
+            assert self.env.admission_mxcsr() & MXCSR_CONTROL_MASK == MXCSR_REQUIRED
+        else:
+            self.env.admission_fpcr.restype = ct.c_uint64
+            assert self.env.admission_fpcr() == 0
         self.runtime = runtime
 
     @staticmethod
@@ -241,7 +252,53 @@ COMPARISONS = {"flat_C": "C", "split_C": "C", "strided_C": "C",
                "conjugate_C": "C", "D": "D", "E": "E", "strided_E": "E"}
 
 
-def reference_depths(name, n):
+def skylakex_unit(m):
+    """OpenBLAS 66d8c04a SKYLAKEX ddot, unit stride (kernel/ddot_k.o, clang -O2
+    -march=skylake-avx512): 32 FMA lanes over m//32 blocks, a 512->256 fold, an
+    optional 16-wide FMA step, ((a0+a1)+a2)+a3, a 128-bit fold, hadd, then a
+    serial FMA tail over m mod 16. Below 16 only the serial FMA tail runs."""
+    if m < 16:
+        return m
+    blocks, sixteen, tail = m//32, int(m % 32 >= 16), m % 16
+    return blocks+(1 if blocks else 0)+sixteen+5+tail
+
+
+def skylakex_strided(m):
+    """The same ddot at a nonunit stride: separately rounded products, pair sums
+    m1+m3 and m2+m4 into two accumulators per four elements (the first
+    block's addition onto +0 is exact), a serial FMA tail into the first, then
+    one final addition (exact when the second is still +0, below four)."""
+    return m if m < 4 else m//4+m % 4+2
+
+
+def skylakex_conjugate(n):
+    """Real part of zdotc (HASWELL microkernel, shared by SKYLAKEX): 16 FMA lanes
+    per 8-complex block, two merge levels, a 128-bit fold, a serial FMA tail
+    per output component, then re+im; real+0*imag is exact when imag is finite."""
+    return n+1 if n < 8 else n//8+4+n % 8
+
+
+ADMITTED_BACKENDS = ("VORTEXM4", "SKYLAKEX")
+
+
+def reference_depths(name, n, backend="VORTEXM4"):
+    if backend == "SKYLAKEX":
+        if name == "D":
+            return skylakex_unit(n), 2, n
+        if name == "flat_C":
+            return skylakex_unit(2*n), 0, 2*n
+        if name == "split_C":
+            return skylakex_unit(n)+1, 0, 2*n
+        if name == "strided_C":
+            return skylakex_strided(n)+1, 0, 2*n
+        if name == "conjugate_C":
+            return skylakex_conjugate(n), 0, 2*n
+        if name in ("E", "strided_E"):
+            return (skylakex_strided(n) if name == "strided_E" else skylakex_unit(n)), 0, n
+        raise ValueError("unknown reference expression")
+    if backend != "VORTEXM4":
+        raise ValueError("no admitted reference graph for backend "+backend)
+
     def hd(m):
         return m if m < 32 else 2*(m//32)+4+m % 32
     if name == "D":
@@ -259,8 +316,8 @@ def reference_depths(name, n):
     return h, extra, m
 
 
-def reference_budget(name, n, target):
-    h, extra, m = reference_depths(name, n)
+def reference_budget(name, n, target, backend="VORTEXM4"):
+    h, extra, m = reference_depths(name, n, backend)
     return gamma(h+extra)*target+m*LAMBDA*(1+gamma(max(0, h-1)))
 
 
@@ -318,7 +375,7 @@ def check(inputs, observations, out, native, implementation_revision=REVISION):
                 if t is None or not math.isfinite(av) or not math.isfinite(rv):
                     ref_records[name] = dict(status="outside-common-finite-hypotheses")
                     continue
-                rb = reference_budget(name, n, t)
+                rb = reference_budget(name, n, t, native.backend)
                 re = abs(Q(rv)-t)
                 if re > rb:
                     bad.append(name+"-reference-bound")

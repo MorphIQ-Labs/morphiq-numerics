@@ -1,4 +1,9 @@
-"""Run one frozen ARM product stage; retain failures, never resume/retry it."""
+"""Run one frozen product stage; retain failures, never resume/retry it.
+
+ARM products run every stage. x86 products run only the untimed preflight:
+their screening order is not yet approved, and the original thirty-cell
+screen map is defined for the two ARM products alone.
+"""
 import argparse
 import hashlib
 import json
@@ -13,6 +18,7 @@ import time
 
 from f32_banks import LAYOUTS
 from f32_matrix import MATRIX_SHA256, PRODUCTS, manifest_bytes, per_product
+from f32_native_build import PRODUCT_SPECS
 from f32_oracle import FROZEN_SHA
 from f32_products import (
     OPERATIONS, cell_key, initial_cost_gate, schedule, screen_mapping, stopping_policy,
@@ -92,15 +98,15 @@ def validate_banks(cell):
                 raise ValueError("supplemental bank provenance differs from the matrix")
 
 
-def validate_summary(summary, cell, stage):
+def validate_summary(summary, cell, stage, products=PRODUCTS[:2]):
     """Recompute the existing decision; do not accept a stored qualified flag."""
-    if cell["product"] not in PRODUCTS[:2]:
-        raise ValueError("ARM runner cannot attest an x86 product")
+    if cell["product"] not in products:
+        raise ValueError("runner cannot attest a product outside this stage")
     # Observe-only starts one worker but never enters its configured timed rounds.
     processes, rounds = {"preflight": (1, ROUNDS), "screen": (1, 5),
                          "confidence": (PROCESSES, ROUNDS)}[stage]
     expected = dict(operation=cell["operation"], mode=cell["mode"], against="native",
-                    features="default" if cell["product"] == PRODUCTS[0] else "simd,std",
+                    features=PRODUCT_SPECS[cell["product"]]["features"],
                     processes=processes, rounds=rounds,
                     screen=stage == "screen", observe_only=stage == "preflight")
     if any(summary.get(name) != value for name, value in expected.items()):
@@ -152,8 +158,10 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256)
             raise ValueError("preceding screen contains a failed cost gate")
 
 
-def planned_cells(inventory, stage, product=None):
+def planned_cells(inventory, stage, product=None, products=PRODUCTS[:2]):
     cells, initial = inventory["cells"], inventory["initial_screens"]
+    if stage != "preflight" and set(products) != set(PRODUCTS[:2]):
+        raise ValueError("only the untimed preflight is approved for x86 products")
     if stage == "screen":
         return ([(c, initial_cost_gate(c)) for c in initial]
                 + [(c, True) for c in schedule(cells, initial, "additional")]
@@ -163,7 +171,7 @@ def planned_cells(inventory, stage, product=None):
     # Both modes read identical inputs/outputs: one untimed observation per key.
     unique = {}
     for cell in cells:
-        if cell["product"] in PRODUCTS[:2] and cell["classification"] != "not-applicable-outputless-chain":
+        if cell["product"] in products and cell["classification"] != "not-applicable-outputless-chain":
             unique.setdefault(cell_key(cell)[:-1], cell)
     return [(c, False) for c in unique.values()]
 
@@ -172,8 +180,10 @@ def main():
     require_pinned_python()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, required=True)
-    parser.add_argument("--build-default", type=Path, required=True)
-    parser.add_argument("--build-simd", type=Path, required=True)
+    parser.add_argument("--build-default", type=Path)
+    parser.add_argument("--build-simd", type=Path)
+    parser.add_argument("--product-build", action="append", default=[], metavar="PRODUCT=DIR",
+                        help="an x86 product's build directory; repeat per admitted product")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--host-notes", type=Path, required=True)
     parser.add_argument("--stage", choices=("preflight", "screen", "confidence"), required=True)
@@ -191,22 +201,40 @@ def main():
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
     inventory = json.loads(args.inventory.read_text())
     validate_inventory(inventory)
-    builds = dict(zip(PRODUCTS[:2], (args.build_default.resolve(), args.build_simd.resolve())))
+    if args.product_build:
+        if args.build_default or args.build_simd:
+            parser.error("give either the two ARM builds or --product-build entries")
+        builds = {}
+        for item in args.product_build:
+            product, _, directory = item.partition("=")
+            if product not in PRODUCTS[2:] or product in builds or not directory:
+                parser.error("--product-build needs a distinct x86 product and directory")
+            builds[product] = Path(directory).resolve()
+            if json.loads((builds[product]/"build.json").read_text()).get("product") != product:
+                parser.error(f"{directory} was not built for {product}")
+        if args.stage != "preflight":
+            parser.error("only the untimed preflight is approved for x86 products")
+    elif args.build_default and args.build_simd:
+        builds = dict(zip(PRODUCTS[:2], (args.build_default.resolve(), args.build_simd.resolve())))
+    else:
+        parser.error("supply both ARM builds or --product-build entries")
+    products = tuple(p for p in PRODUCTS if p in builds)
     identities = {p: sha(b/"worker") for p, b in builds.items()}
     if args.stage != "preflight":
         if args.prerequisite is None:
             parser.error("supply the completed preceding-stage receipt")
         prior = json.loads(args.prerequisite.read_text())
         validate_prerequisite(prior, inventory, args.stage, identities, sha(args.inventory))
-    planned = planned_cells(inventory, args.stage, args.product)
+    planned = planned_cells(inventory, args.stage, args.product, products)
     if not planned:
         raise ValueError("cannot complete or qualify an empty stage")
     cap = 14400 if args.stage == "confidence" else 7200
-    receipt = dict(stage=args.stage, product=args.product, status="running", qualified=False,
+    receipt = dict(stage=args.stage, product=args.product, products=list(products),
+        status="running", qualified=False,
         stopping_policy=stopping_policy(),
         inventory_sha256=sha(args.inventory), worker_sha256=identities,
         runner_sha256=sha(Path(__file__)), cap_seconds=cap, results=[],
-        not_applicable=[c for c in inventory["cells"] if c["product"] in PRODUCTS[:2]
+        not_applicable=[c for c in inventory["cells"] if c["product"] in products
                         and c["classification"] == "not-applicable-outputless-chain"])
     started = time.monotonic()
     try:
@@ -233,7 +261,7 @@ def main():
                 break
             summary = json.loads((attempt/"summary.json").read_text())
             result["summary"] = summary
-            passes = validate_summary(summary, cell, args.stage)
+            passes = validate_summary(summary, cell, args.stage, products)
             if cell["classification"] == "required" and not summary["comparable_domain"]:
                 receipt.update(status="blocked-required-domain", unmeasured=len(planned)-index-1)
                 break

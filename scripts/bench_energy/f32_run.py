@@ -82,7 +82,7 @@ class Worker:
             self.log.close()
 
 
-def preflight(manifest, operation, observations, against):
+def preflight(manifest, operation, observations, against, backend="VORTEXM4"):
     coverage = []
     for b, rows in enumerate(manifest["banks"]):
         expected, reference_fields = [], []
@@ -123,12 +123,12 @@ def preflight(manifest, operation, observations, against):
                     or (manifest["layout"] == "column-major" and manifest["rows"] > 1) else "split_C")
             else:
                 ref = field
-            bound = oracle.reference_budget(ref, manifest["n"], target)
+            bound = oracle.reference_budget(ref, manifest["n"], target, backend)
             if abs(oracle.Q(result)-target) > bound:
                 raise ValueError("native reference violated its admitted bound")
             if result == 0.0 and word != "0000000000000000":
                 raise ValueError("native reference did not preserve positive-zero energy")
-            h, extra, _ = oracle.reference_depths(ref, manifest["n"])
+            h, extra, _ = oracle.reference_depths(ref, manifest["n"], backend)
             own = oracle.height(manifest["n"]) if certified else manifest["n"]
             own_extra = {"D": 2, "E": 0, "C": 1}[field]
             own_amplification = own if field == "C" else max(0, own-1)
@@ -210,9 +210,13 @@ def main():
                 assert Path(state["library"]).resolve(strict=True) == Path(
                     build["reference_runtime"]["library"]).resolve(strict=True), "unexpected loaded reference path"
                 assert hashlib.sha256(Path(state["library"]).read_bytes()).hexdigest() == build["reference_runtime"]["sha256"]
+                backend = build.get("reference_core", "VORTEXM4")
+                assert state["backend"] == backend, "loaded reference backend differs from the admitted one"
+                if "expected_lanes" in build:
+                    assert state["lanes"] == build["expected_lanes"], "dispatcher selected a different lane backend"
                 states.append(state)
                 obs = {m: worker.observe(m) for m in ["candidate", args.against]}
-                cov = preflight(manifest, args.operation, obs, args.against)
+                cov = preflight(manifest, args.operation, obs, args.against, backend)
                 observations.append(obs)
                 coverage.append(cov)
                 if args.observe_only:

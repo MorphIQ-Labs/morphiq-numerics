@@ -150,6 +150,50 @@ Capture `llvm-objdump --disassemble --demangle` output for the linked worker,
 not just generic library assembly. Verify the public calls and dependent
 address chain. There is no profiling or allocation instrumentation in timings.
 
+## Native x86 boundary
+
+Each x86 product is a separate native build of the same bridge. Its declared
+features, Rust target CPU and required lane backend come from
+`f32_native_build.py --product`. The admitted reference is the pinned OpenBLAS
+built from source with the same recorded configuration and **no target
+override**. Its core name, library hash and build configuration go into the
+runtime manifest's `backend`, `sha256` and `config` fields:
+
+```sh
+make -j8 CC=clang HOSTCC=clang NOFORTRAN=1 NO_LAPACK=1 \
+  USE_THREAD=0 NO_AFFINITY=1 shared
+python3.15 scripts/bench_energy/f32_oracle.py prepare \
+  --corpus target/f32-original/corpus.jsonl --out target/f32-input
+python3.15 scripts/bench_energy/f32_x86_reference.py --inputs target/f32-input \
+  --reference-runtime target/REFERENCE/recovery-manifest.json \
+  --fenv target/REFERENCE/fenv.so --out target/x86-reference-admission
+python3.15 scripts/bench_energy/f32_native_build.py \
+  --product x86-v4-default-avx512 --out target/x86-build-v4 \
+  --reference-runtime target/REFERENCE/recovery-manifest.json
+```
+
+`f32_x86_reference.py` admits a reference core only when the reference
+replays bit for bit. It replays the disassembled self-dot sequences with
+IEEE `+`, `*` and `fma`, compares every result with the loaded library over
+the whole oracle corpus and the strides the layouts use, and checks each
+rounding-path depth against the closed forms `f32_oracle.py` uses for that
+core's comparison budgets. A core without an admitted graph is refused; the
+ARM VORTEXM4 envelope is never applied to it.
+
+The C driver requires the MXCSR control bits `0x1f80`: round-to-nearest, all
+exceptions masked, FTZ and DAZ off. It reports the object that defines
+`cblas_ddot` (`dlsym(RTLD_NEXT)`), not the executable's PLT stub. A
+`bench_lane_backend` gateway reports the backend the library's own
+`dispatch` selects in that process, and the runner requires it to equal the
+product's declared backend. Nothing forces a backend: a runtime-AVX2 product
+needs a host without AVX-512F. The reference wrapper is compiled with the
+product's own `-march`.
+
+`f32_product_run.py --product-build PRODUCT=DIR` runs x86 products through
+the **untimed preflight only**. The screen and confidence stages refuse them
+until an x86 screening schedule is approved; the original thirty-cell map is
+defined for the two ARM products.
+
 ## Timing protocol and interpretation
 
 ### Borrowed scalar product and prospective matrix

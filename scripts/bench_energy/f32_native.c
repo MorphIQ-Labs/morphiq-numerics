@@ -3,6 +3,7 @@
  * Constructors, public calls, all outputs, and reference scratch passes are timed.
  */
 #define _DARWIN_C_SOURCE
+#define _GNU_SOURCE
 #include <stdint.h>
 #include <inttypes.h>
 #include <stddef.h>
@@ -24,6 +25,15 @@ typedef struct { double values[MAX_ROWS]; size_t count; } output_t;
 typedef struct {
     size_t bank_size, output_size, x_offset, y_offset, rows_offset, output_count_offset;
 } layout_t;
+typedef struct { unsigned char bytes[16]; size_t len; } backend_t;
+/* The admitted reference backend; the ARM default is unchanged. */
+#ifndef REFERENCE_CORE
+#define REFERENCE_CORE "VORTEXM4"
+#endif
+/* x86: round-to-nearest, every exception masked, FTZ and DAZ off (MXCSR
+ * control bits; the low six bits are sticky status flags). */
+#define MXCSR_CONTROL_MASK UINT32_C(0xffc0)
+#define MXCSR_REQUIRED UINT32_C(0x1f80)
 #include "f32_symbols.h"
 
 extern double cblas_ddot(int, const double *, int, const double *, int);
@@ -209,11 +219,13 @@ int main(int argc,char **argv) {
        || abi.x_offset!=offsetof(bank_t,x) || abi.y_offset!=offsetof(bank_t,y)
        || abi.rows_offset!=offsetof(bank_t,rows) || abi.output_count_offset!=offsetof(output_t,count))
         fail("Rust/C ABI layout mismatch");
-    if(sizeof(int)!=4 || openblas_get_num_threads()!=1 || strcmp(openblas_get_corename(),"VORTEXM4"))
+    if(sizeof(int)!=4 || openblas_get_num_threads()!=1 || strcmp(openblas_get_corename(),REFERENCE_CORE))
         fail("reference ABI/backend/thread mismatch");
     if(fegetround()!=FE_TONEAREST) fail("rounding mode");
 #if defined(__aarch64__)
     if(control_word()!=0) fail("unexpected FPCR");
+#elif defined(__x86_64__)
+    if((control_word() & MXCSR_CONTROL_MASK)!=MXCSR_REQUIRED) fail("unexpected MXCSR control");
 #endif
 #ifdef __APPLE__
     qos_result=pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED,0);
@@ -224,11 +236,23 @@ int main(int argc,char **argv) {
     while(fgets(command,sizeof command,stdin)) {
         if(!strcmp(command,"state\n")) {
             Dl_info loaded={0};
+#if defined(__linux__)
+            /* A PIE executable's address of an imported function is its
+             * canonical PLT stub; report the object that defines it. */
+            void *definition=dlsym(RTLD_NEXT,"cblas_ddot");
+            if(!definition || !dladdr(definition,&loaded)) fail("loaded reference path");
+#else
             if(!dladdr((void *)cblas_ddot,&loaded)) fail("loaded reference path");
+#endif
+            backend_t lanes={{0},0};
+            bench_lane_backend(&lanes);
+            if(lanes.len>=sizeof lanes.bytes) fail("lane backend name");
             printf("{\"worker\":\"f32-native-v1\",\"backend\":\"%s\",\"reference\":\"%s\","
-                   "\"library\":\"%s\",\"threads\":%d,\"control\":%"PRIu64",\"qos\":%d}\n",
+                   "\"library\":\"%s\",\"threads\":%d,\"control\":%"PRIu64",\"qos\":%d,"
+                   "\"lanes\":\"%.*s\"}\n",
                 openblas_get_corename(),openblas_get_config(),loaded.dli_fname,
-                openblas_get_num_threads(),control_word(),qos_result);
+                openblas_get_num_threads(),control_word(),qos_result,
+                (int)lanes.len,(const char *)lanes.bytes);
         } else if(sscanf(command,"observe %31s",name)==1) {
             method_t f=method(name);
             for(size_t b=0;b<8;b++) {

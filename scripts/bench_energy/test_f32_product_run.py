@@ -287,6 +287,28 @@ class StageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot attest"):
             validate_summary(summary(x86, "screen"), x86, "screen")
 
+    def test_x86_products_have_only_the_untimed_preflight(self):
+        x86 = PRODUCTS[2:]
+        planned = planned_cells(self.inventory, "preflight", None, x86)
+        self.assertEqual(len(planned), 130*len(x86))
+        self.assertEqual({c["product"] for c, _ in planned}, set(x86))
+        self.assertFalse(any(gate for _, gate in planned))
+        for stage in ("screen", "confidence"):
+            with self.assertRaisesRegex(ValueError, "only the untimed preflight"):
+                planned_cells(self.inventory, stage, None, x86)
+
+    def test_x86_preflight_summary_uses_the_product_features(self):
+        cells = {c["product"]: c for c in self.inventory["cells"]
+                 if c["classification"] == "required" and c["mode"] == "throughput"}
+        for product, features in (("x86-v4-default-avx512", "default"),
+                                  ("x86-v3-simd-std-avx512", "simd,std")):
+            cell = cells[product]
+            record = dict(summary(cell, "preflight"), features=features)
+            self.assertFalse(validate_summary(record, cell, "preflight", PRODUCTS[2:]))
+            record["features"] = "simd,std" if features == "default" else "default"
+            with self.assertRaisesRegex(ValueError, "different product"):
+                validate_summary(record, cell, "preflight", PRODUCTS[2:])
+
     def test_cli_cannot_qualify_an_empty_matrix_with_completed_prerequisite(self):
         with tempfile.TemporaryDirectory(dir=ROOT/"target") as directory:
             root = Path(directory)
