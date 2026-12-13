@@ -152,7 +152,7 @@ fn scalar_packet<E: Kernel>(input: &[f64], output: &mut [f64]) {
 #[inline(always)]
 // Cold packets finish through scalar owners by reference; the hot path needs
 // neither a masked dependency on the screen nor a returned lane-array spill.
-fn evaluate<K: morphiq_numerics_arch::Simd, E: Kernel>(
+pub(crate) fn evaluate<K: morphiq_numerics_arch::Simd, E: Kernel>(
     k: K,
     x: K::F,
     input: &[f64],

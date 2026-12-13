@@ -2081,3 +2081,20 @@ Print Assumptions LaneNormalLogCdf.reg_log_lane.
 Print Assumptions LaneNormalLogCdf.lg_reg_ok.
 Print Assumptions LaneNormalLogCdf.lg_log_ok.
 Print Assumptions LaneNormalLogCdf.lk_out_ok.
+Require LaneFastExp.
+Print Assumptions LaneFastExp.lfe_cubic_lane.
+Print Assumptions LaneFastExp.lfe_coarse_lane.
+Print Assumptions LaneFastExp.lfe_exp_out_ok.
+Print Assumptions LaneFastExp.lfe_coarse_out_ok.
+Require LaneFastLn.
+Print Assumptions LaneFastLn.lfl_positive_lane.
+Print Assumptions LaneFastLn.lfl_general_out_ok.
+Print Assumptions LaneFastLn.lfl_normal_out_ok.
+Require LaneFastCdf.
+Print Assumptions LaneFastCdf.lfc_out_ok.
+Require LaneFastLogCdf.
+Print Assumptions LaneFastLogCdf.llc_table_lane.
+Print Assumptions LaneFastLogCdf.llc_out_ok.
+Require BvnLanes.
+Print Assumptions BvnLanes.bv_out_ok.
+Print Assumptions BvnLanes.bv_each_ok.

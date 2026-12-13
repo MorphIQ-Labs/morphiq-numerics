@@ -11,7 +11,7 @@ mod cdf_far_tables;
 mod cdf_tables;
 pub mod elementary;
 #[cfg(feature = "simd")]
-mod lanes;
+pub(crate) mod lanes;
 pub mod normal;
 pub mod random;
 mod random_tables;

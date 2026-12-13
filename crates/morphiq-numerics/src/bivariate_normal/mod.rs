@@ -24,7 +24,7 @@ use core::f64::consts::TAU;
 use trace::{asin, exp, norm_cdf, sin};
 
 #[cfg(feature = "simd")]
-mod lanes;
+pub(crate) mod lanes;
 mod tables;
 use tables::{
     GL6_W, GL6_X, GL8_W, GL8_X, GL12_W, GL12_X, GL14_W, GL14_X, GL15_W, GL15_W0, GL15_XM, GL15_XP,

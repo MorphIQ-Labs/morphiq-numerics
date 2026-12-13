@@ -8,7 +8,7 @@
 use super::{SplitMix64, String, stage_argument, unit};
 use crate::lanes::{Kernel, Kernel2, chunks, chunks2};
 use core::fmt::Write as _;
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, WithSimd};
 use std::vec;
 use std::vec::Vec;
 
@@ -1221,6 +1221,320 @@ fn normal_log_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
     pool
 }
 
+/// The bounded exponentials' chunk: lanes when every lane passes the screen,
+/// otherwise the scalar entry per element.
+struct FastExp<E>(core::marker::PhantomData<E>);
+impl<E: crate::exp::bounded::Kernel> Kernel for FastExp<E> {
+    fn scalar(x: f64) -> f64 {
+        crate::exp::bounded::entry::<E>(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        let mut out = K::Array::default();
+        let x = k.load(input);
+        crate::exp::bounded::evaluate::<K, E>(k, x, input.as_ref(), out.as_mut());
+        out
+    }
+}
+
+/// The bounded logarithm's chunk on the general path.
+struct FastLn;
+impl Kernel for FastLn {
+    fn scalar(x: f64) -> f64 {
+        crate::ln::bounded::ln(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        let mut out = K::Array::default();
+        crate::ln::bounded::evaluate_general(k, input.as_ref(), out.as_mut());
+        out
+    }
+}
+
+fn normal_lane(x: f64) -> bool {
+    (f64::MIN_POSITIVE..f64::INFINITY).contains(&x)
+}
+
+/// The bounded logarithm's normal path: `bounded_normal` when every lane is
+/// positive and normal, otherwise the general path.
+struct FastLnNormal;
+impl Kernel for FastLnNormal {
+    fn scalar(x: f64) -> f64 {
+        crate::ln::bounded::ln(x)
+    }
+    #[inline(always)]
+    fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
+        if input.as_ref().iter().all(|&x| normal_lane(x)) {
+            k.store(crate::ln::lanes::bounded_normal(k, k.load(input)))
+        } else {
+            FastLn::lanes(k, input)
+        }
+    }
+}
+
+/// `bounded_normal_quad` on four chunks, one line: its lanes are independent,
+/// so the model runs it as one chunk of four times the width.
+struct QuadLines<'a> {
+    out: &'a mut String,
+    pool: &'a [f64],
+}
+
+impl WithSimd for QuadLines<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn with<K: Simd>(self, k: K) {
+        quad_chunks(self.out, k, self.pool);
+    }
+}
+
+/// [`quad_chunks`] compiled with the backend's features.
+fn quad_lines<K: Simd>(out: &mut String, k: K, pool: &[f64]) {
+    k.vectorize(QuadLines { out, pool });
+}
+
+#[inline(always)]
+fn quad_chunks<K: Simd>(out: &mut String, k: K, pool: &[f64]) {
+    let fused = k
+        .mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+        .is_some();
+    for xs in pool.chunks_exact(4 * K::LANES).step_by(4) {
+        if !xs.iter().all(|&x| normal_lane(x)) {
+            continue;
+        }
+        let values = core::array::from_fn(|i| {
+            let mut a = K::Array::default();
+            a.as_mut()
+                .copy_from_slice(&xs[i * K::LANES..(i + 1) * K::LANES]);
+            k.load(a)
+        });
+        let results = crate::ln::lanes::bounded_normal_quad(k, values);
+        write!(out, "lanes_fast_ln_normal {}", u8::from(fused)).unwrap();
+        for x in xs {
+            write!(out, " {:016x}", x.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for y in results {
+            for y in k.store(y).as_ref() {
+                write!(out, " {:016x}", y.to_bits()).unwrap();
+            }
+        }
+        out.push('\n');
+    }
+}
+
+/// Every reduction index of the bounded exponentials, at three scales.
+fn fast_exp_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let step = core::f64::consts::LN_2 / 1024.0;
+    let mut pool = exp_pool(rng);
+    for j in 0..1024_i32 {
+        for k in [-900, 0, 900] {
+            pool.push(f64::from(k * 1024 + j) * step);
+        }
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
+/// `normal_cdf_pool` with the bounded cdfs' screen, body, far-tail and
+/// saturation edges, and arguments across their accelerated domains.
+fn fast_cdf_pool(rng: &mut SplitMix64) -> Vec<f64> {
+    let screen = f64::from_bits((1023 - 33) << 52);
+    let body = 0.468_75 * core::f64::consts::SQRT_2;
+    let mut pool = normal_cdf_pool(rng);
+    for x in [screen, body, 8.0, 22.5, crate::normal_distribution::CDF_ONE] {
+        let bits = x.to_bits();
+        for b in [bits - 1, bits, bits + 1] {
+            pool.push(f64::from_bits(b));
+            pool.push(-f64::from_bits(b));
+        }
+    }
+    // Whole chunks inside one region, then mixed ones.
+    for (lo, hi) in [(0.0, 0.66), (0.66, 8.0), (8.0, 22.5)] {
+        for i in 0..640 {
+            let m = lo + (hi - lo) * unit(rng);
+            pool.push(if (i / 8) % 2 == 0 { -m } else { m });
+        }
+    }
+    for _ in 0..1600 {
+        let m = 24.0 * unit(rng);
+        pool.push(if rng.next_u64().is_multiple_of(2) {
+            -m
+        } else {
+            m
+        });
+    }
+    while !pool.len().is_multiple_of(8) {
+        pool.push(1.0);
+    }
+    pool
+}
+
+fn fast_lines(out: &mut String, rng: &mut SplitMix64) {
+    let exp = fast_exp_pool(rng);
+    backends::<FastExp<crate::exp::bounded::Cubic>>(out, "lanes_fast_exp", false, &exp);
+    backends::<FastExp<crate::exp::bounded::Coarse>>(out, "lanes_fast_exp_coarse", false, &exp);
+    let ln = ln_pool(rng);
+    backends::<FastLn>(out, "lanes_fast_ln", true, &ln);
+    backends::<FastLnNormal>(out, "lanes_fast_ln_normal", true, &ln);
+    // Positive normal arguments only, so whole packets reach the quad form.
+    let normal: Vec<f64> = ln.iter().copied().filter(|&x| normal_lane(x)).collect();
+    quad_lines(out, morphiq_numerics_arch::Scalar::new(), &normal);
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    quad_lines(out, morphiq_numerics_arch::Neon::new(), &normal);
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        quad_lines(out, Sse2::new(), &normal);
+        if let Some(k) = Avx2::try_new() {
+            quad_lines(out, k, &normal);
+        }
+        if let Some(k) = Avx512::try_new() {
+            quad_lines(out, k, &normal);
+        }
+    }
+    let cdf = fast_cdf_pool(rng);
+    backends::<crate::fast::lanes::Cdf>(out, "lanes_fast_cdf", true, &cdf);
+    backends::<crate::fast::lanes::LogCdf>(out, "lanes_fast_log_cdf", true, &cdf);
+}
+
+/// The bivariate normal's chunks on backend `k`: one line per chunk, the
+/// correlation (one for the chunk, or one per lane), then `x`, `y` and the
+/// words the kernel returns.
+fn bvn_chunks<K: Simd>(out: &mut String, k: K, one: &[BvnRun], each: &[(f64, f64, f64)]) {
+    use crate::bivariate_normal::BivariateNormal;
+    use crate::bivariate_normal::lanes::{Correlations, chunks};
+    let fused = u8::from(
+        k.mul_add(k.splat(1.0), k.splat(1.0), k.splat(1.0))
+            .is_some(),
+    );
+    let mut line = |head: &str, rho: &[f64], points: &[(f64, f64)], table: Correlations<'_>| {
+        let x: Vec<f64> = points.iter().map(|p| p.0).collect();
+        let y: Vec<f64> = points.iter().map(|p| p.1).collect();
+        let mut z = vec![0.0; K::LANES];
+        assert_eq!(chunks(k, &x, &y, table, &mut z), K::LANES);
+        write!(out, "{head} {fused}").unwrap();
+        for v in rho.iter().chain(&x).chain(&y) {
+            write!(out, " {:016x}", v.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for v in &z {
+            write!(out, " {:016x}", v.to_bits()).unwrap();
+        }
+        out.push('\n');
+    };
+    for (rho, points) in one {
+        let table = BivariateNormal::new(*rho).unwrap();
+        for chunk in points.chunks_exact(K::LANES) {
+            line("lanes_bvn_one", &[*rho], chunk, Correlations::One(&table));
+        }
+    }
+    for chunk in each.chunks_exact(K::LANES) {
+        let rho: Vec<f64> = chunk.iter().map(|t| t.0).collect();
+        let points: Vec<(f64, f64)> = chunk.iter().map(|t| (t.1, t.2)).collect();
+        line("lanes_bvn_each", &rho, &points, Correlations::Each(&rho));
+    }
+}
+
+/// A correlation and the points of its chunks.
+type BvnRun = (f64, Vec<(f64, f64)>);
+
+/// A threshold: mostly the quadrature's range, with the deep lower tail (where
+/// the product of the two distribution functions crosses the exact product's
+/// floor), the saturation thresholds and the exceptional values.
+fn bvn_threshold(rng: &mut SplitMix64) -> f64 {
+    let edges: [f64; 12] = [
+        0.0,
+        -0.0,
+        39.0,
+        -39.0,
+        39.0_f64.next_down(),
+        (-39.0_f64).next_up(),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        -24.8,
+        -35.0,
+        1e-300,
+    ];
+    match rng.next_u64() % 8 {
+        0 => edges[(rng.next_u64() % edges.len() as u64) as usize],
+        1 => -20.0 - 12.0 * unit(rng),
+        2 => 80.0 * unit(rng) - 40.0,
+        _ => 12.0 * unit(rng) - 6.0,
+    }
+}
+
+fn bvn_point(rng: &mut SplitMix64) -> (f64, f64) {
+    let x = bvn_threshold(rng);
+    let y = if rng.next_u64().is_multiple_of(8) {
+        x
+    } else {
+        bvn_threshold(rng)
+    };
+    (x, y)
+}
+
+fn bvn_lines(out: &mut String, rng: &mut SplitMix64) {
+    // Every low rule with both signs, its limits, the Genz split and the
+    // closed forms.
+    const RHOS: [f64; 22] = [
+        0.1,
+        -0.1,
+        0.2,
+        0.25,
+        -0.29,
+        0.5,
+        -0.66,
+        0.7,
+        0.75,
+        -0.8,
+        0.89,
+        0.9,
+        -0.924_999_999_999_999_9,
+        0.925,
+        -0.925,
+        0.99,
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1e-17,
+        0.999_999_999_999_999_9,
+    ];
+    let one: Vec<BvnRun> = RHOS
+        .iter()
+        .map(|&rho| (rho, (0..24).map(|_| bvn_point(rng)).collect()))
+        .collect();
+    let mut each = Vec::new();
+    let mut rho = 0.5;
+    for _ in 0..640 {
+        rho = match rng.next_u64() % 16 {
+            0..=4 => rho,
+            5 => f64::NAN,
+            6 => 1.5,
+            7 => 2.0 * unit(rng) - 1.0,
+            _ => RHOS[(rng.next_u64() % RHOS.len() as u64) as usize],
+        };
+        let (x, y) = bvn_point(rng);
+        each.push((rho, x, y));
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    bvn_chunks(out, morphiq_numerics_arch::Neon::new(), &one, &each);
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use morphiq_numerics_arch::{Avx2, Avx512, Sse2};
+        bvn_chunks(out, Sse2::new(), &one, &each);
+        if let Some(k) = Avx2::try_new() {
+            bvn_chunks(out, k, &one, &each);
+        }
+        if let Some(k) = Avx512::try_new() {
+            bvn_chunks(out, k, &one, &each);
+        }
+    }
+}
+
 pub(super) fn write(out: &mut String) {
     let mut rng = SplitMix64::new(0x6c61_6e65_7300_0001);
     backends::<crate::exp::lanes::Exp>(out, "lanes_exp", false, &exp_pool(&mut rng));
@@ -1297,4 +1611,6 @@ pub(super) fn write(out: &mut String) {
         true,
         &normal_log_cdf_pool(&mut rng),
     );
+    fast_lines(out, &mut rng);
+    bvn_lines(out, &mut rng);
 }

@@ -202,6 +202,48 @@ let compute op args =
            String.concat " "
              (List.map show_bits (x_lanes_normal_log_cdf (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
        | [] -> failwith "lanes_normal_log_cdf takes a flag and its words")
+  | "lanes_fast_exp" ->
+      String.concat " "
+        (List.map show_bits (x_lanes_fast_exp (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "lanes_fast_exp_coarse" ->
+      String.concat " "
+        (List.map show_bits (x_lanes_fast_exp_coarse (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "lanes_fast_ln" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_fast_ln (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_fast_ln takes a flag and its words")
+  | "lanes_fast_ln_normal" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_fast_ln_normal (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_fast_ln_normal takes a flag and its words")
+  | "lanes_fast_cdf" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_fast_cdf (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_fast_cdf takes a flag and its words")
+  | "lanes_fast_log_cdf" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_fast_log_cdf (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_fast_log_cdf takes a flag and its words")
+  | "lanes_bvn_one" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_bvn_one (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_bvn_one takes a flag and its words")
+  | "lanes_bvn_each" ->
+      (match args with
+       | fma :: ws ->
+           String.concat " "
+             (List.map show_bits (x_lanes_bvn_each (z_of_int (int_of_string fma)) (List.map (fun x -> z_of_u64 (hex x)) ws)))
+       | [] -> failwith "lanes_bvn_each takes a flag and its words")
   | "lanes_asinh" ->
       (match args with
        | fma :: ws ->

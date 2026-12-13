@@ -144,7 +144,11 @@ fn scalar_packet(input: &[f64], output: &mut [f64]) {
 
 #[cfg(feature = "simd")]
 #[inline(always)]
-fn evaluate_general<K: morphiq_numerics_arch::Simd>(k: K, input: &[f64], output: &mut [f64]) {
+pub(crate) fn evaluate_general<K: morphiq_numerics_arch::Simd>(
+    k: K,
+    input: &[f64],
+    output: &mut [f64],
+) {
     let mut packet = K::Array::default();
     // Padding is a supported positive finite input and is never stored.
     packet.as_mut().fill(2.0);

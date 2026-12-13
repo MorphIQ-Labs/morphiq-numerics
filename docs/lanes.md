@@ -364,6 +364,24 @@ the huge candidate scaled by `2^-480` (`second_lane`), each accepted by the same
 The positive finite tail negates `normal_finite_tail64` (`ft_tail_lane`, `entry_log_finite_pos`), and the
 saturated chunks are the scalar special values (`entry_log_zero`, `entry_log_inf`).
 
+The `fast` namespace's lane kernels have the same proofs against its scalar models
+([fast.md](fast.md)); they have no rounding test, so each is a transcription.
+`formal/fast/LaneFastExp.v` gives each lane `fast_exp_entry64` (`lfe_cubic_lane`) and
+`fast_exp_quadratic64` (`lfe_coarse_lane`) for every input word: the gathered table word plus the
+shifted reduction index is the scalar model's scaled high word (`lfe_scaled_lane`).
+`LaneFastLn.v` gives each lane of `bounded_positive` and `bounded_normal` `fast_ln_regular64`
+(`lfl_positive_lane`, on `ll_stage_ok`). A chunk of either slice engine holds the public entry's
+word in every lane, the scalar packets included (`lfe_exp_out_ok`, `lfe_coarse_out_ok`,
+`lfl_general_out_ok`, `lfl_normal_out_ok`; `bounded_normal_pair` and `bounded_normal_quad` run
+`bounded_normal`'s operations on two and four chunks, which the model takes as one wider chunk).
+`LaneFastCdf.v` does it for `norm_cdf` (`lfc_out_ok`): the body and outer rows, the far tail,
+saturation and the strong fallback give each lane `fast_cdf_saturated_split64`, with the half
+square's `two_prod` in its proved domain. `LaneFastLogCdf.v` does it for `log_norm_cdf`
+(`llc_out_ok`): each lane's word is `fast_logcdf_entry64`, the table lanes being the scalar table
+evaluation (`llc_table_lane`). `fast::erfcx_slice` and `normal_pair_slice` run the scalar function
+per element. The proofs model one chunk; which chunk width and backend take which elements is
+tested, as for the strong slices.
+
 `formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
@@ -523,8 +541,9 @@ it is a function of a context and not a `Kernel2`. The low-correlation node
 loop runs in lanes with the scalar operation order, on the library's lane
 `exp` and `norm_cdf`; the high-correlation series, the closed-form
 correlations, NaN and saturated pairs, and any lane whose result is NaN call
-the scalar evaluator. The argument and the checks are in
-[bivariate_normal.md](bivariate_normal.md) section 12.
+the scalar evaluator. That every lane of a chunk holds the scalar word is
+proved in `formal/bivariate/BvnLanes.v`; the argument, what the proof assumes
+and the checks are in [bivariate_normal.md](bivariate_normal.md) section 12.
 
 ## 6. Checked by
 
