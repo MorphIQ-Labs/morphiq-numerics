@@ -44,6 +44,9 @@ fn q128((m, e): (u128, i32)) -> Q128 {
 ///
 /// `log2(±0) = −∞`, `log2(+∞) = +∞` and `log2(1) = +0`; a NaN, a negative `x`
 /// and `−∞` give NaN.
+///
+/// Correct rounding is proved assuming the published worst-case distance for `log2`,
+/// which is cited, not proved (`docs/log2.md`, Assurance).
 #[must_use]
 pub fn log2(x: f64) -> f64 {
     if let Some(y) = special(x) {

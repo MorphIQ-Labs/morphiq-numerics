@@ -57,7 +57,9 @@ fn word(pair: [u64; 2]) -> DoubleWord {
 #[inline(always)]
 fn kernel<P: ExactProduct>(x: DoubleWord, p: &P) -> Option<(DoubleWord, i32)> {
     let hi = x.hi;
-    if hi.is_nan() || hi.abs() >= LIMIT {
+    // A finite high word does not make the low word finite: a product whose
+    // error term overflowed has a NaN there.
+    if hi.is_nan() || hi.abs() >= LIMIT || !x.lo.is_finite() {
         return None;
     }
     if hi.abs() < TINY {
@@ -267,6 +269,11 @@ mod tests {
         assert_eq!(DoubleWord::from_f64(-1455.0).exp_split(), None);
         assert_eq!(DoubleWord::from_f64(f64::NAN).exp_split(), None);
         assert_eq!(DoubleWord::from_f64(f64::INFINITY).exp_split(), None);
+        for lo in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for hi in [0.0, 1e-300, 10.0] {
+                assert_eq!(DoubleWord { hi, lo }.exp_split(), None, "{hi:e} {lo}");
+            }
+        }
         assert_eq!(
             DoubleWord::from_f64(1454.999).exp_split().map(|(_, n)| n),
             Some(2099)

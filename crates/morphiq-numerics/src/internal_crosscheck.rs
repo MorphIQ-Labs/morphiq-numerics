@@ -293,6 +293,7 @@ fn internal_crosscheck_corpus() {
     log_norm_pdf_corpus(&mut out);
     log_diff_exp_corpus(&mut out);
     log_sum_exp_corpus(&mut out);
+    batched_and_constructor_corpus(&mut out);
     log_normalize_corpus(&mut out);
     interval_corpus(&mut out);
     // Cover the corrected reciprocal's full exponent range, including each
@@ -1789,6 +1790,102 @@ fn log_sum_exp_corpus(out: &mut String) {
         x[at] = f64::NEG_INFINITY;
         x[(at + 1) % length] = x[(at + 2) % length];
         log_sum_exp_line(out, &x);
+    }
+}
+
+/// Several pairs in one call, the double-word constructor's admission and the
+/// bivariate functions' returned error bounds.
+fn batched_and_constructor_corpus(out: &mut String) {
+    use crate::bivariate_normal::{
+        ABSOLUTE_ERROR_BOUND, absolute_error_bound, bivariate_norm_cdf_bounded,
+    };
+    use crate::double_word::DoubleWord;
+    let mut rng = SplitMix64::new(0x7163_726f_7373_0031);
+    let mut any = move |unit_scale: f64| {
+        let word = rng.next_u64();
+        match word % 8 {
+            0 => f64::NEG_INFINITY,
+            1 => f64::from_bits(rng.next_u64()),
+            2 => -0.0,
+            _ => (unit(&mut rng) - 0.5) * unit_scale,
+        }
+    };
+    for _ in 0..400 {
+        let pairs: [[f64; 2]; 5] = core::array::from_fn(|_| [any(80.0), any(80.0)]);
+        out.push_str("log_sum_exp_pairs");
+        for x in pairs.as_flattened() {
+            write!(out, " {:016x}", x.to_bits()).unwrap();
+        }
+        out.push_str(" :");
+        for y in crate::log_space::log_sum_exp_pairs(&pairs) {
+            write!(out, " {:016x}", y.to_bits()).unwrap();
+        }
+        out.push('\n');
+    }
+    for i in 0..2000 {
+        let hi = any(1e20);
+        let lo = match i % 3 {
+            0 => any(1e3),
+            1 => any(1e-3),
+            _ => hi * 1e-17,
+        };
+        let (ok, h, l) = match DoubleWord::from_parts(hi, lo) {
+            Some(d) => (1, d.hi().to_bits(), d.lo().to_bits()),
+            None => (0, 0, 0),
+        };
+        writeln!(
+            out,
+            "from_parts {:016x} {:016x} : {ok:016x} {h:016x} {l:016x}",
+            hi.to_bits(),
+            lo.to_bits()
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "absolute_bound_bvn : {:016x}",
+        ABSOLUTE_ERROR_BOUND.to_bits()
+    )
+    .unwrap();
+    let edges = [
+        0.0,
+        -0.0,
+        0.1,
+        0.2,
+        -0.29,
+        0.66,
+        0.75,
+        -0.89,
+        0.9,
+        0.925,
+        -0.95,
+        1.0,
+        -1.0,
+        1.5,
+        f64::NAN,
+        1e-20,
+    ];
+    for rho in edges {
+        writeln!(
+            out,
+            "bound_bvn {:016x} : {:016x}",
+            rho.to_bits(),
+            absolute_error_bound(rho).to_bits()
+        )
+        .unwrap();
+        for (x, y) in [(0.5, -1.25), (f64::NAN, 1.0), (-40.0, 2.0), (41.0, -3.0)] {
+            let r = bivariate_norm_cdf_bounded(x, y, rho);
+            writeln!(
+                out,
+                "bounded_bvn {:016x} {:016x} {:016x} : {:016x} {:016x}",
+                x.to_bits(),
+                y.to_bits(),
+                rho.to_bits(),
+                r.value.to_bits(),
+                r.error.to_bits()
+            )
+            .unwrap();
+        }
     }
 }
 

@@ -112,3 +112,12 @@ All four are in the axiom audit, which requires exactly the classical axioms of
 - **Binding:** `formal/binding.sha256` covers `sqrt.rs` and the proofs, so a
   change to either fails until the proofs are rerun.
 - **Determinism digest:** the `sqrt` section on every target.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| nearest binary64 to `√x`, finite exactly for `x ≥ 0` | proved | `SqrtAlgorithm.sqrt_rs_ieee`, `IEEE64Sqrt.sqrt_ieee` | — |
+| NaN, `−0`, negative and infinite arguments | proved of the model, compared | the model takes Flocq's `b64_sqrt` there | — |

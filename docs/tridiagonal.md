@@ -61,8 +61,9 @@ every computed pivot; the API imposes no floor. In exact arithmetic every pivot
 of an admitted matrix has magnitude at least the dominance margin: `|p[0]| =
 |d[0]|`, and if `|p[i−1]| > |u[i−1]|` then `|c[i−1]| < 1`, so
 `|p[i]| ≥ |d[i]| − |l[i−1]| ≥ |u[i]| + m`, where m is the exact minimum row
-margin, at least `dominance_margin()`. This is a paper argument about exact
-pivots only. No bound relates the computed minimum to `dominance_margin()`, and
+margin, at least `dominance_margin()`. This bound on the exact
+pivots is proved (`formal/ln/TridiagonalProofs.v`, `pivot_bound`); it concerns
+exact pivots only. No bound relates the computed minimum to `dominance_margin()`, and
 neither value is a condition estimate or a singularity test.
 
 ## Positive-diagonal, opposite-sign-link domain
@@ -348,8 +349,11 @@ same previous lane value and shared coefficients. The row-interleaved address
 maps only that RHS into its lane. Thus every successful column has exactly the
 `solve_into` bits, including signed zero and gradual underflow. Existing lane
 primitive contracts supply the arithmetic premise. This is a source-level
-argument supported by forced-backend tests and the cross-target digest, not an
-extracted/compiler-verified SIMD proof. The appropriate domain certificate applies
+argument, and `formal/ln/LaneTridiagonal.v` proves it over a model of the lane
+kernel (`lane_solve_some`, `lane_solve_none`, `tridiagonal_batch_ok`: every
+choice of chunk widths, with the scalar finish). The interleaved addressing and
+that the Rust cascade is such a choice are checked by comparison and
+forced-backend tests, not proved. The appropriate domain certificate applies
 to each finite column independently, without a new accuracy claim.
 
 Dimensions use checked multiplication. Shape and nonfinite-input errors leave
@@ -428,8 +432,9 @@ The obstacle theorems are in `formal/ln/TridiagonalObstacle.v`. The theorems do
 not model caller buffers or their partial contents on failure, and promise no
 success. Cited, not machine-checked: that the exact sweep solves an M-matrix
 problem whose contact set is a final interval (Brennan and Schwartz; Jaillet,
-Lamberton and Lapeyre). Tested only: admission of one-sided problems. Not
-machine-checked: the vector lanes.
+Lamberton and Lapeyre). Tested only: admission of one-sided problems. The
+vector lanes' recurrence is proved (`formal/ln/LaneTridiagonal.v`); the Rust
+chunk cascade and addressing are compared and tested, not proved.
 
 ## Independent evidence and alternatives
 
@@ -584,3 +589,17 @@ with ordered comparisons. The private validated factors exclude NaNs, infinities
 and zero pivots, so the reduction needs neither NaN selection nor signed-zero
 selection. Empty factors still return `None`; no minimum metadata or additional
 per-factor storage is introduced.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| dominance margin admission | proved | `TridiagonalProofs.dominant_sound`, `row_sound`, `pivot_bound` | — |
+| sign domain: pivots and refusals | proved | `TridiagonalProofs.sign_pivots`, `TridiagonalObstacle.sign_positive` | — |
+| the certificates bound the residual and error | proved | `TridiagonalProofs.certify_residual_sound`, `certify_sound` | — |
+| obstacle sweep properties | proved | `TridiagonalObstacle.sweep_above`, `sweep_free`, `obstacle_sound`, `obstacle_refusal`, `obstacle_admitted` | — |
+| the sweep solves the problem when the contact set is a final interval | cited | Brennan–Schwartz; Jaillet, Lamberton and Lapeyre | — |
+| batched columns return the scalar solutions or refuse as one does | proved (driver segmentation tested) | `LaneTridiagonal.tridiagonal_batch_ok` | — |
+| error indices, one-row and empty admission, `min_abs_pivot`, buffers on failure | tested | unit tests | — |

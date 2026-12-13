@@ -199,3 +199,13 @@ fails.
 
 The determinism digest's `reduce` section hashes every function on slices of
 every length from 0 to 32 ([determinism.md](determinism.md)).
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the `sum`, `sum2`, `dot`, `dot2` and sum-of-squares bounds | proved | `Reduce.sum_bound`, `sum2_bound`, `dot_bound`, `dot2_bound`, `squares_abs` | finite result and the stated `n·u` and product conditions |
+| `max_abs` exact | proved | `Reduce.max_abs_exact`, `max_abs_nan` | — |
+| NaN results | proved | `Reduce.sum_nan`, `sum2_nan`, `dot_nan`, `dot2_nan` | — |

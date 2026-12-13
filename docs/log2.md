@@ -185,7 +185,8 @@ Special inputs are replaced by `2` before vector evaluation and completed by
 the scalar entry. Undecided lanes also use that entry. Every evaluated product
 therefore meets the grid and magnitude conditions above; the backend's exact
 FMA product error may replace Dekker only under the shared [lane contract](lanes.md).
-Word-by-word and decision comparisons check this scalar/lane correspondence;
+`formal/ln/LaneLogRadix.v` proves this scalar/lane correspondence
+(`log2_lanes_ok`, `log10_lanes_ok`), and word-by-word tests check it;
 the real-number bounds remain the scalar theorems, with unchanged qualifications.
 
 The binding `formal/log2/binding.sha256` covers this document, the constants,
@@ -207,3 +208,17 @@ the certificates and the source.
 - `crates/reference/tests/log2_log10.rs` also checks both slice APIs against
   the independent fixtures and scalar bits, including short slices and offsets.
 - The determinism digest's scalar and slice `log2` and `log10` sections on every target.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `log2`: nearest binary64 | proved, cited | `LogRadixEntry.log2_entry_regular` | [LM] distance `2^−109` |
+| `log2(2^n) = n`, `log10(10^n) = n` for `0 ≤ n ≤ 22` | proved | `LogRadixEntry.log2_entry_representable`, `log10_entry_representable` | — |
+| `log10`: within `(1/2 + 2^−69)` ulp | proved | `LogRadixEntry.log10_entry_regular` | — |
+| `log10`: correctly rounded where the test decides | proved | `LogRadixEntry.log10_fast_correct` | — |
+| `log10`: correctly rounded unless within `2^−121` of a breakpoint | proved | `LnPublished.log10_entry_correct_unless_close` | the stated distance, per argument |
+| special values | proved | `LogRadixEntry.radix_entry_specials`, `radix_entry_nan`, `radix_entry_negative` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneLogRadix.log2_slice_ok`, `log10_slice_ok` | — |

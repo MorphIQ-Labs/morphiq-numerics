@@ -1983,3 +1983,142 @@ Print Assumptions LaneFastLogCdf.llc_out_ok.
 Require BvnLanes.
 Print Assumptions BvnLanes.bv_out_ok.
 Print Assumptions BvnLanes.bv_each_ok.
+
+(** Slice drivers: every segmentation of every slice function. *)
+From Binary64 Require LaneDriver.
+Require LaneExp LaneExp2 LaneExpm1 LaneLnTop LaneLn1p LaneLogRadix LaneAsinh LaneAsin LaneAtan2
+  LaneTrig LaneErfcx LaneNormalCdfKernel LaneNormalCdfTop LaneNormalPdfTop LaneNormalLogCdf
+  LaneFastCdf LaneFastExp LaneFastLn LaneFastLogCdf LaneTridiagonal BvnLanes.
+Print Assumptions LaneDriver.drive_ok.
+Print Assumptions LaneDriver.drive_opt_ok.
+Print Assumptions LaneExp.exp_slice_ok.
+Print Assumptions LaneExp2.exp2_slice_ok.
+Print Assumptions LaneExpm1.expm1_slice_ok.
+Print Assumptions LaneLnTop.ln_slice_ok.
+Print Assumptions LaneLn1p.ln1p_slice_ok.
+Print Assumptions LaneLogRadix.log2_slice_ok.
+Print Assumptions LaneLogRadix.log10_slice_ok.
+Print Assumptions LaneAsinh.asinh_slice_ok.
+Print Assumptions LaneAsin.asin_slice_ok.
+Print Assumptions LaneAtan2.atan2_slice_ok.
+Print Assumptions LaneTrig.sin_slice_ok.
+Print Assumptions LaneTrig.cos_slice_ok.
+Print Assumptions LaneTrig.sincos_slice_ok.
+Print Assumptions LaneTrig.tan_slice_ok.
+Print Assumptions LaneErfcx.erfcx_slice_ok.
+Print Assumptions LaneNormalCdfKernel.norm_cdf_slice_ok.
+Print Assumptions LaneNormalCdfKernel.norm_ccdf_slice_ok.
+Print Assumptions LaneNormalCdfTop.norm_cdf_centered_slice_ok.
+Print Assumptions LaneNormalPdfTop.norm_pdf_slice_ok.
+Print Assumptions LaneNormalLogCdf.log_norm_cdf_slice_ok.
+Print Assumptions LaneFastCdf.fast_cdf_slice_ok.
+Print Assumptions LaneFastExp.fast_exp_slice_ok.
+Print Assumptions LaneFastExp.fast_exp_coarse_slice_ok.
+Print Assumptions LaneFastLn.fast_ln_slice_ok.
+Print Assumptions LaneFastLn.fast_ln_normal_slice_ok.
+Print Assumptions LaneFastLogCdf.fast_log_cdf_slice_ok.
+Print Assumptions LaneTridiagonal.tridiagonal_batch_ok.
+Print Assumptions BvnLanes.bv_cdf_slice_ok.
+Print Assumptions BvnLanes.bv_norm_cdf_slice_ok.
+
+(** Outside-domain theorems the documents cite. *)
+Require FastExpScale FastCdfFar.
+Print Assumptions FastExpScale.fast_biased_lookup_ok.
+Print Assumptions FastCdfFar.fast_cdf_far_zeros.
+
+Require FastRandomPair FastSpecials FastLogCdfNormal.
+From Binary64 Require UlpSpacing.
+Print Assumptions FastRandomPair.fr_pair_ok.
+Print Assumptions FastRandomPair.fr_pair_zero_bits.
+Print Assumptions FastSpecials.fast_exp_zeros.
+Print Assumptions FastSpecials.fast_exp_coarse_zeros.
+Print Assumptions FastSpecials.fast_one_value.
+Print Assumptions FastSpecials.fast_ln_outside_domain.
+Print Assumptions FastLogCdfNormal.fast_logcdf_positive_normal.
+Print Assumptions FastLogCdfNormal.fast_logcdf_entry_normal.
+Print Assumptions UlpSpacing.u_ulp_spacing.
+Print Assumptions UlpSpacing.u_ulp_next_up_sub.
+
+Require ExpPublished LnPublished LogError Atan2Published AsinZeros AsinhZeros.
+Print Assumptions ExpPublished.rounds_as_within.
+Print Assumptions ExpPublished.expm1_entry_ulp.
+Print Assumptions ExpPublished.expm1_entry_tiny.
+Print Assumptions ExpPublished.expm1_entry_correct_unless_close.
+Print Assumptions ExpPublished.expm1_entry_decided.
+Print Assumptions ExpPublished.exp_entry_positive_zero.
+Print Assumptions ExpPublished.exp2_entry_positive_zero.
+Print Assumptions LnPublished.ln1p_entry_ulp.
+Print Assumptions LnPublished.ln1p_entry_tiny.
+Print Assumptions LnPublished.ln1p_entry_correct_unless_close.
+Print Assumptions LnPublished.ln1p_entry_decided.
+Print Assumptions LnPublished.log10_entry_correct_unless_close.
+Print Assumptions LogError.ln_log_error.
+Print Assumptions LogError.ln_log_error_uniform.
+Print Assumptions LogError.ln1p_log_error.
+Print Assumptions LogError.log_norm_cdf_log_error.
+Print Assumptions LogError.log_norm_cdf_log_error_central.
+Print Assumptions LogError.expm1_log_relative.
+Print Assumptions LogError.expm1_log_error.
+Print Assumptions LogError.log_bound_from_computed.
+Print Assumptions LogError.log_bound_from_domain.
+Print Assumptions LogError.log_price_relative.
+Print Assumptions LogError.log1mexp_log_error.
+Print Assumptions Atan2Published.atan2_entry_ulp_exact.
+Print Assumptions Atan2Published.atan2_entry_sign.
+Print Assumptions Atan2Published.atan2_entry_zero_sign.
+Print Assumptions Atan2Published.atan2_entry_x_pos_inf.
+Print Assumptions AsinZeros.asin_entry_signed_zeros.
+Print Assumptions AsinhZeros.asinh_entry_signed_zeros.
+From Binary64 Require FromParts.
+Require DwExpFused LaneLogSpace LogDiffExpSpecial LogSumExpTotal.
+Print Assumptions LaneLogSpace.lanes_terms_ok.
+Print Assumptions LaneLogSpace.lanes_log_sum_exp_ok.
+Print Assumptions LaneLogSpace.lanes_normalize_ok.
+Print Assumptions LaneLogSpace.lanes_pairs_ok.
+Print Assumptions LaneLogSpace.lanes_and_normalize_ok.
+Print Assumptions LogDiffExpSpecial.log_diff_exp_infinite_subtrahend.
+Print Assumptions LogDiffExpSpecial.log_diff_exp_zero_minuend.
+Print Assumptions LogDiffExpSpecial.log_diff_exp_opposite_infinities.
+Print Assumptions LogSumExpTotal.log_sum_exp_never_overflows.
+Print Assumptions FromParts.from_parts_some.
+Print Assumptions FromParts.from_parts_none.
+Print Assumptions DwExpFused.exp_with_dekker.
+Print Assumptions DwExpFused.exp_with_fused.
+Require NormalZeroSigns BvnSpecials BvnErrorModel.
+Print Assumptions NormalZeroSigns.normal_zero_sign.
+Print Assumptions NormalZeroSigns.normal_pdf_never_negative_zero.
+Print Assumptions NormalZeroSigns.normal_cdf_never_negative_zero.
+Print Assumptions NormalZeroSigns.normal_ccdf_never_negative_zero.
+Print Assumptions NormalZeroSigns.normal_centered_zero_sign.
+Print Assumptions NormalZeroSigns.normal_log_cdf_zero_negative.
+Print Assumptions BvnSpecials.public_invalid_nan.
+Print Assumptions BvnSpecials.public_nan_correlation.
+Print Assumptions BvnSpecials.public_outside_correlation.
+Print Assumptions BvnSpecials.public_nan_threshold.
+Print Assumptions BvnSpecials.public_saturated_low.
+Print Assumptions BvnSpecials.public_saturated_high_x.
+Print Assumptions BvnSpecials.public_saturated_high_y.
+Print Assumptions BvnSpecials.public_negative_infinity.
+Print Assumptions BvnSpecials.public_positive_infinity_x.
+Print Assumptions BvnSpecials.public_positive_infinity_y.
+Print Assumptions BvnSpecials.public_both_positive_infinity.
+Print Assumptions BvnSpecials.public_saturated_ok.
+Print Assumptions BvnSpecials.public_never_negative_zero.
+Print Assumptions BvnErrorModel.absolute_error_bound_ok.
+Print Assumptions BvnErrorModel.saturated_bound_ok.
+Print Assumptions BvnErrorModel.table_bound_is_absolute.
+Print Assumptions BvnErrorModel.bounded_slice_element_is_scalar.
+Print Assumptions BvnErrorModel.bounded_invalid.
+Print Assumptions BvnErrorModel.bounded_nan_threshold.
+Print Assumptions BvnErrorModel.bounded_value_and_error.
+(** Special values the documents label as proved. *)
+Require NormalPublicSpecial ErfcxPublicEntry.
+Print Assumptions NormalPublicSpecial.normal_entry_nan.
+Print Assumptions NormalPublicSpecial.normal_ccdf_nan.
+Print Assumptions NormalPublicSpecial.normal_entry_zero.
+Print Assumptions NormalPublicSpecial.normal_entry_positive_infinity.
+Print Assumptions NormalPublicSpecial.normal_entry_negative_infinity.
+Print Assumptions ErfcxPublicEntry.erfcx_entry_nan.
+Print Assumptions ErfcxPublicEntry.erfcx_entry_infinities.
+Print Assumptions ErfcxPublicEntry.erfcx_entry_zeros.
+Print Assumptions ErfcxPublicEntry.erfcx_entry_overflow.

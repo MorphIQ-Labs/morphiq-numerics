@@ -14,7 +14,7 @@ what remains; nothing below claims more than the checks named here establish.
 | Public scalar API, domains, special values, refusals (section 2) | done |
 | Genz (2004) low-correlation quadrature and the high-correlation panel scheme (section 3) | done |
 | Per-correlation evaluator, no allocation, bit-identical to the one-shot function | done |
-| Absolute bound per correlation: `1.9e-16` to `3.72e-16` for `|rho| < 0.925`, `2.708e-16` (`rho > 0`) and `3.333e-16` (`rho < 0`) for `0.925 <= |rho| < 1` | **proved** (section 6) |
+| Absolute bound per correlation: `2.07e-16` to `3.72e-16` for `|rho| < 0.925`, `2.708e-16` (`rho > 0`) and `3.333e-16` (`rho < 0`) for `0.925 <= |rho| < 1` | **proved** (section 6) |
 | Independent MPFR/mpmath reference, two precisions, second route (section 7) | done |
 | Generator for the quadrature rules, replayed by `check_generators.sh` | done |
 | Correctly rounded `asin` (#41) | done: the table's angle is `elementary::asin(rho)` (section 5) |
@@ -45,8 +45,11 @@ what remains; nothing below claims more than the checks named here establish.
   correlation one unit in the last place inside `+-1` is *not* snapped to the
   endpoint: the pair still smooths over `sqrt(1 - rho^2) = 1.5e-8`, and
   snapping would miss results near `x = y` by about `1e-9`.
-* **Signed zero.** The result is a probability and is never `-0`: the clamp to
-  `[0, 1]` returns `+0`.
+* **Signed zero.** The result is a probability and is never `-0`: both
+  quadratures end in a clamp that returns `+0` for any value at or below zero,
+  and the closed forms are a `norm_cdf` value, a product of two, or a maximum
+  with `+0`, where `norm_cdf` never returns `-0`
+  (`BvnSpecials.public_never_negative_zero`).
 * **Symmetry** in `(x, y)` is structural: the arguments are ordered before any
   arithmetic, so swapped arguments run identical operations and return
   identical bits.
@@ -192,7 +195,9 @@ carries a looser last step (a second `norm_cdf` rounding counted in full) that
 a finer argument would reduce by about `2.8e-17`. Its hypotheses are the same
 kind as the low branch's: the published worst cases of `exp`, classical analysis (Plackett's identity, the Gauss-Legendre
 remainder, the skip bounds for `hk >= 1400`, `phi >= 700` and `b >= 20 s`, and the
-size of the closed form and the integral on the last scale for `100 <= hk < 1400`)
+size of the closed form and the integral on the last scale for `100 <= hk < 1400`, the closed form's
+truncation bound `|I(0, s) - closed| <= 7.2 s^7/7` for `hk < 100`, and that the assembled exact value is
+in `[0, 1]`)
 cited and not machine-checked; the Coq transcription of
 the operation sequence is checked against `mod.rs` mechanically (section 6.5). `docs/bivariate_normal_high.md`
 lists each.
@@ -219,7 +224,12 @@ the kernel of section 6.5, for finite thresholds:
 | `\|rho\| < 2^-52` | `1.7e-16` | `public_independent_ok` |
 
 The theorems take ordered thresholds `x <= y`; `cdf_swap` shows swapped ones run
-the same operations. Infinite thresholds are tested, not covered here.
+the same operations. Infinite and NaN thresholds and invalid correlations are
+proved on the public function in
+[`formal/bivariate/BvnSpecials.v`](../formal/bivariate/BvnSpecials.v), as is the
+saturated bound at any admitted correlation (`public_saturated_ok`). The
+returned error constants are at least the proved bound of the regime `rho`
+selects (`BvnErrorModel.absolute_error_bound_ok`).
 
 **The independent case needs more than a sum of worst cases.** Its error is the
 product's rounding, the two distribution values' errors weighted by each other,
@@ -346,8 +356,8 @@ What remains assumed, all of it cited mathematics or published computation:
    also holding the truncation of the closed form and the skip bounds.
 3. `exp_worst` (Lefèvre and Muller, [exp.md](exp.md)) and `CoreMath` ([asin.md](asin.md)).
 
-Not covered: infinite and NaN thresholds, and invalid correlations, which are tested; and the vector lanes
-(section 12).
+Infinite and NaN thresholds and invalid correlations are covered by `BvnSpecials` (section 6.2), and the
+vector lanes by section 12.
 
 ### 6.6 Mutation witnesses for the scalar kernel
 
@@ -519,7 +529,7 @@ its one non-certified part, and it did not cover `|rho| >= 0.925`.
 
 The function does **not** resolve the corner; it **refuses** it, by contract. In the
 corner the value is returned to the absolute bound, and the bounded form reports the
-correlation's bound (at least `1.9e-16`), which is larger than the value: the
+correlation's bound (at least `2.07e-16`), which is larger than the value: the
 caller sees the result is not usable relative to itself, and must refuse a quotient
 by it. Where the bound supports relative use is where the value is far above it: a
 relative error of `error / value` is supported only for that ratio, never more. The three cases above, and five more
@@ -655,8 +665,10 @@ arguments, holds the word of the scalar evaluator
 included. The lane `exp` and `norm_cdf` enter by their own lane theorems. The
 model is a transcription: it is tied to the Rust by hash and replayed against
 it on the internal cross-check corpus, and the model holds each table's nodes
-as a list whose length is the Rust `nodes`. The slice driver's cut into chunks
-and its cascade over backends are tested, not proved.
+as a list whose length is the Rust `nodes`. `bv_cdf_slice_ok` and
+`bv_norm_cdf_slice_ok` extend both to slices under every segmentation into
+chunks and scalar elements; that the Rust driver is such a segmentation is
+compared and tested, not proved.
 
 **Checked by** (`bivariate_normal/lanes/tests.rs`, with `src/lanes/tests.rs`'
 backends and `MORPHIQ_LANE_CASES`): bit equality of every lane on every
@@ -694,3 +706,18 @@ digest's `bivariate_normal` and `bivariate_normal_slice` sections, scalar and
 **Not measured.** The lanes' speed, and whether a regime-mixed batch or the
 per-lane table construction pays for itself, are not measured here;
 performance is scheduled separately.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| absolute bound, low correlation | proved, cited | `BvnLibrary.library_low_ok` | `exp_worst`, `CoreMath`, Plackett, the Gauss–Legendre remainder |
+| absolute bound, high correlation | proved, cited | `BvnLibrary.library_high_pos_ok`, `library_high_neg_ok` | `exp_worst`, the analysis of §6 (`BvnHighJoin.analysis`) |
+| closed forms and saturated thresholds | proved, cited | `BvnSpecials.public_saturated_ok`, `BvnLibrary.library_comonotone_ok`, `library_countermonotone_ok`, `library_independent_ok` | the exact formulas and Fréchet bounds |
+| the returned bound is at least the proved one of its regime | proved | `BvnErrorModel.absolute_error_bound_ok` | the rows above |
+| NaN and infinite thresholds, invalid `rho`, the NaN error | proved | `BvnSpecials`, `BvnErrorModel.bounded_invalid`, `bounded_nan_threshold` | — |
+| never `−0` | proved | `BvnSpecials.public_never_negative_zero` | — |
+| measured relative accuracy (§7) | tested | measurements, not bounds | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `BvnLanes.bv_cdf_slice_ok`, `bv_norm_cdf_slice_ok` | — |

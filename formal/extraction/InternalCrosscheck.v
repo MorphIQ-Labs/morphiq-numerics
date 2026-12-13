@@ -966,10 +966,124 @@ Definition x_lanes_exp2 (fma : Z) (xs : list Z) : list Z :=
  let v := LaneExp2.exp2_lanes (length xs) (Z.eqb fma 1) (lane_vec xs) in
  map (fun i => bits_of_b64 (v i)) (seq 0 (length xs)).
 
+(** The public slice functions: the slice driver ([formal/binary64/LaneDriver.v])
+    over the lane kernels, in the cascade of the widest CPU. *)
+From Binary64 Require LaneDriver.
+Require FastRandomPair.
+Require ExpEntry Exp2 Expm1 LnEntry LogRadixEntry TrigEntry TrigTanEntry AsinKernel AsinhKernel Atan2Kernel
+  ErfcxPublicModel NormalFastDispatch NormalPublicModel FastExp FastExpQuadratic FastLn FastCdfFar FastLogCdf.
+Definition x_fast_normal_pair (w1 w2 : Z) : list Z :=
+ let '(c, s) := FastRandomPair.fr_pair w1 w2 in [bits_of_b64 c; bits_of_b64 s].
+
+Definition slice_zero : f64 := b64_of_bits 0.
+Definition slice_drive {A B} (f : A -> B) (pad : A) (kernel : nat -> (nat -> A) -> nat -> B)
+  (xs : list A) : list B :=
+  LaneDriver.drive f pad kernel (LaneDriver.cascade [8; 4; 2]%nat (length xs)) xs.
+Definition slice_words (f : f64 -> f64) (kernel : nat -> LaneModel.vec -> nat -> f64) (xs : list Z) : list Z :=
+  map bits_of_b64 (slice_drive f slice_zero kernel (map b64_of_bits xs)).
+
+(** [which] numbers the functions in the order of the driver's names. *)
+Definition x_slice (which : Z) (ws : list Z) : list Z :=
+ let strong := ExpEntry.exp_entry in
+ match which with
+ | 0 => slice_words ExpEntry.exp_entry (fun w x => LaneExp.exp_lanes w x) ws
+ | 1 => slice_words Exp2.exp2_entry (fun w x => LaneExp2.exp2_lanes w true x) ws
+ | 2 => slice_words Expm1.expm1_entry (fun w x => LaneExpm1.expm1_lanes w true x) ws
+ | 3 => slice_words LnEntry.ln_entry (fun _ x => LaneLnTop.ln_out true true x) ws
+ | 4 => slice_words LnEntry.ln1p_entry (fun _ x => LaneLn1p.ln1p_out true true x) ws
+ | 5 => slice_words LogRadixEntry.log2_entry (fun _ x => LaneLogRadix.log2_out true x) ws
+ | 6 => slice_words LogRadixEntry.log10_entry (fun _ x => LaneLogRadix.log10_out true x) ws
+ | 7 => slice_words TrigEntry.trig_sin_entry
+          (fun _ x => LaneTrig.tr_out true LaneTrig.act_sin x false TrigEntry.trig_sin_entry) ws
+ | 8 => slice_words TrigEntry.trig_cos_entry
+          (fun _ x => LaneTrig.tr_out true LaneTrig.act_cos x true TrigEntry.trig_cos_entry) ws
+ | 9 => slice_words TrigTanEntry.trig_tan_entry
+          (fun _ x => LaneTrig.tn_out_x true LaneTrig.act_tan x TrigTanEntry.trig_tan_entry) ws
+ | 10 => slice_words AsinKernel.asin_entry (fun _ x => LaneAsin.asin_out true x) ws
+ | 11 => slice_words AsinhKernel.asinh_entry (fun _ x => LaneAsinh.asinh_out true x) ws
+ | 12 => slice_words ErfcxPublicModel.erfcx_entry64 (fun w x => LaneErfcx.erfcx_out w true x) ws
+ | 13 => slice_words (NormalPublicModel.normal_entry64 NormalFastDispatch.NormalPdf)
+           (fun w x => LaneNormalPdfTop.pt_out true w x) ws
+ | 14 => slice_words (NormalPublicModel.normal_entry64 NormalFastDispatch.NormalCdf)
+           (fun w x => LaneNormalCdfKernel.ck_out true w (Nat.eqb w 2) x) ws
+ | 15 => slice_words NormalPublicModel.normal_ccdf_entry64
+           (fun w x => LaneNormalCdfKernel.ck_out true w (Nat.eqb w 2)
+              (fun i => if is_nan 53 1024 (x i) then x i else fneg (x i))) ws
+ | 16 => slice_words (NormalPublicModel.normal_entry64 NormalFastDispatch.NormalCentered)
+           (fun w x => LaneNormalCdfTop.ct_out true w (Nat.eqb w 2) x) ws
+ | 17 => slice_words (NormalPublicModel.normal_entry64 NormalFastDispatch.NormalLogCdf)
+           (fun w x => LaneNormalLogCdf.lk_out true w (Nat.eqb w 2) x) ws
+ | 18 => slice_words (fun v => FastExp.fast_exp_public64 v (strong v))
+           (fun w x => LaneFastExp.lfe_exp_out strong w x) ws
+ | 19 => slice_words (fun v => FastExpQuadratic.fast_exp_coarse_public64 v (strong v))
+           (fun w x => LaneFastExp.lfe_coarse_out strong w x) ws
+ | 20 => slice_words FastLn.fast_ln_public64 (fun w x => LaneFastLn.lfl_general_out true w x) ws
+ | 21 => slice_words FastCdfFar.fast_cdf_saturated_split64 (fun w x => LaneFastCdf.lfc_out true w x) ws
+ | 22 => slice_words FastLogCdf.fast_logcdf_entry64 (fun w x => LaneFastLogCdf.llc_out true w x) ws
+ | 23 => (* atan2: the y words, then the x words *)
+     let n := Nat.div (length ws) 2 in
+     let v := map b64_of_bits ws in
+     map bits_of_b64
+       (slice_drive (fun p => Atan2Kernel.atan2_entry (fst p) (snd p)) (slice_zero, slice_zero)
+          (fun _ q => LaneAtan2.atan2_out true (fun i => fst (q i)) (fun i => snd (q i)))
+          (combine (firstn n v) (skipn n v)))
+ | 24 => (* sincos: the sines, then the cosines *)
+     let r := slice_drive TrigEntry.trig_sincos_entry slice_zero
+                (fun _ x => LaneTrig.tr_pair_out true LaneTrig.act_pair x) (map b64_of_bits ws) in
+     map (fun p => bits_of_b64 (fst p)) r ++ map (fun p => bits_of_b64 (snd p)) r
+ | 25 => (* a correlation per element: the rho words, the x words, the y words *)
+     let n := Nat.div (length ws) 3 in
+     let v := map b64_of_bits ws in
+     let rho := firstn n v in let x := firstn n (skipn n v) in let y := skipn (n + n) v in
+     match BvnKernel.build_table bvn_library slice_zero with
+     | None => []
+     | Some independent =>
+         map bits_of_b64
+           (slice_drive (fun t => BvnKernel.bivariate_norm_cdf bvn_library (fst (fst t)) (snd (fst t)) (snd t))
+              ((slice_zero, slice_zero), slice_zero)
+              (fun w q => BvnLanes.bv_each bvn_library (fun i => snd (q i)) true w independent
+                            (fun i => fst (fst (q i))) (fun i => snd (fst (q i))))
+              (combine (combine x y) rho))
+     end
+ | 26 => (* one shared correlation: rho, the x words, the y words *)
+     match ws with
+     | [] => []
+     | r :: rest =>
+         let n := Nat.div (length rest) 2 in
+         let v := map b64_of_bits rest in
+         match BvnKernel.build_table bvn_library (b64_of_bits r) with
+         | None => []
+         | Some table =>
+             map bits_of_b64
+               (slice_drive (fun p => BvnKernel.cdf bvn_library table (fst p) (snd p)) (slice_zero, slice_zero)
+                  (fun w q => BvnLanes.bv_out true w (fun _ => table) (fun i => fst (q i)) (fun i => snd (q i))
+                                bvn_library)
+                  (combine (firstn n v) (skipn n v)))
+         end
+     end
+ | _ => []
+ end%Z.
+
+(** The double-word constructor's admission and the bivariate functions'
+    returned error bounds. *)
+From Binary64 Require FromParts.
+Require BvnErrorKernel.
+Definition x_from_parts (hi lo : Z) : list Z :=
+ match FromParts.from_parts64 (b64_of_bits hi) (b64_of_bits lo) with
+ | Some (h, l) => [1; bits_of_b64 h; bits_of_b64 l]
+ | None => [0; 0; 0]
+ end%Z.
+Definition x_bound_bvn (rho : Z) : Z := bits_of_b64 (BvnErrorKernel.absolute_error_bound (b64_of_bits rho)).
+Definition x_absolute_bound_bvn : Z := bits_of_b64 BvnErrorKernel.kabsolute_bound.
+Definition x_bounded_bvn (x y rho : Z) : list Z :=
+ let '(v, e) := BvnErrorKernel.bivariate_norm_cdf_bounded bvn_library
+                  (b64_of_bits x) (b64_of_bits y) (b64_of_bits rho) in
+ [bits_of_b64 v; bits_of_b64 e].
+
 (** [vshare] is the identity; the extracted evaluation computes each shared lane
     once (docs/lanes.md). *)
 Extract Constant LaneTrig.memo_red => "let tbl = Hashtbl.create 997 in fun f b -> match Hashtbl.find_opt tbl b with Some r -> r | None -> let r = f b in Hashtbl.add tbl b r; r".
 Extract Constant LaneInt.vshare => "fun v -> let tbl = Hashtbl.create 8 in fun i -> match Hashtbl.find_opt tbl i with Some r -> r | None -> let r = v i in Hashtbl.add tbl i r; r".
 
-Extraction "internalcrosscheck.ml" x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_lanes_exp x_lanes_exp2 x_lanes_expm1 x_lanes_ln x_lanes_ln1p x_lanes_log2 x_lanes_log10 x_lanes_erfcx x_lanes_normal_pdf x_lanes_normal_cdf x_lanes_normal_ccdf x_lanes_normal_centered x_lanes_normal_log_cdf x_lanes_fast_exp x_lanes_fast_exp_coarse x_lanes_fast_ln x_lanes_fast_ln_normal x_lanes_fast_cdf x_lanes_fast_log_cdf x_lanes_bvn_one x_lanes_bvn_each x_lanes_asinh x_lanes_asin x_lanes_atan2 x_lanes_tridiag x_interval x_interval_contains x_checked_op x_moments x_tridiagonal x_ulp x_eft_public x_splitmix x_xoshiro x_normal_pair x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail x_lanes_sin x_lanes_cos x_lanes_tan x_lanes_sincos
+Extraction "internalcrosscheck.ml" x_from_parts x_bound_bvn x_absolute_bound_bvn x_bounded_bvn x_slice x_fast_normal_pair x_trig_tan_fast x_checked_div x_quotient_range x_trig_entry x_trig_finish x_trig_fastq x_trig_products x_trig_mul x_trig_input x_trig_residual x_trig_tail x_trig_table x_trig_tan_parts x_trig_tan_accurate x_trig_select x_trig_accurate x_trig_series x_trig_reduce x_log2_fast x_log10_fast x_log2_entry x_log10_entry x_log2_accurate_result x_log10_accurate_result x_log2_accurate x_log10_accurate x_fast_random x_fast_ln x_fast_log_cdf x_fast_exp x_fast_exp_coarse x_fast_erfcx x_fast_normal x_atan2_entry x_atan2_fast x_atan2_accurate x_asinh_entry x_asinh_fast x_asinh_exp x_asinh_accurate x_asin_entry x_asin_reduced x_asin_series x_asin_fast x_asin_accurate x_asin_sincos x_asin_recip x_normal_entry_pdf x_normal_entry_cdf x_normal_entry_ccdf x_normal_entry_center x_normal_entry_log x_normal_log_positive x_normal_log_negative x_normal_outer_cdf x_normal_outer_center_positive x_normal_outer_center_negative x_normal_tail_fast x_normal_fast_scaled_argument x_normal_erfcx_fast_scaled x_normal_log_central x_normal_center_central x_normal_cdf_central x_normal_center_fast x_normal_center_shape x_normal_center_tail x_normal_center_small x_normal_density_fast x_normal_density_first x_normal_tail_first_cdf x_normal_tail_first_center x_normal_center_first_cdf x_normal_center_first_center x_normal_accurate_outer_cdf x_normal_accurate_outer_center x_normal_accurate_log_positive x_normal_accurate_log_central x_normal_accurate_log_negative x_normal_log_complement x_normal_logarithm x_normal_erfcx_positive x_normal_accurate_tail x_normal_erfcx_extended_table x_normal_erfcx_small_table x_normal_scaled_argument x_normal_accurate_tail_asym x_normal_erfcx_asym x_normal_accurate_gaussian x_normal_accurate_density x_normal_accurate_center x_normal_accurate_central_cdf x_normal_gaussian x_erfcx_entry x_erfcx_accurate_negative x_erfcx_accurate_taylor x_erfcx_accurate_exp x_erfcx_accurate_tail x_erfcx_table_fast x_erfcx_tail_scaled_fast x_erfcx_tail_subnormal_fast x_erfcx_middle_fast x_erfcx_tail_unscaled_fast x_erfcx_reflection_fast x_erfcx_reflection_value x_erfcx_reflection_square x_erfcx_reflection_exp x_erfcx_table_value x_erfcx_table_reduce x_erfcx_table_leading x_erfcx_table_split x_erfcx_tail x_erfcx_tail_correction x_erfcx_quotient x_erfcx_scaled_quotient x_erfcx_middle x_erfcx_product x_erfcx_reciprocal_correction x_erfcx_reciprocal_square x_erfcx_reciprocal x_ln_fast x_ln1p_fast x_ln_entry x_ln1p_entry x_expm1_entry x_expm1_small x_expm1_general x_exp2_fast x_exp2_entry x_exp_entry x_exp_fallback x_lanes_exp x_lanes_exp2 x_lanes_expm1 x_lanes_ln x_lanes_ln1p x_lanes_log2 x_lanes_log10 x_lanes_erfcx x_lanes_normal_pdf x_lanes_normal_cdf x_lanes_normal_ccdf x_lanes_normal_centered x_lanes_normal_log_cdf x_lanes_fast_exp x_lanes_fast_exp_coarse x_lanes_fast_ln x_lanes_fast_ln_normal x_lanes_fast_cdf x_lanes_fast_log_cdf x_lanes_bvn_one x_lanes_bvn_each x_lanes_asinh x_lanes_asin x_lanes_atan2 x_lanes_tridiag x_interval x_interval_contains x_checked_op x_moments x_tridiagonal x_ulp x_eft_public x_splitmix x_xoshiro x_normal_pair x_log_norm_pdf x_log_diff_exp x_log_sum_exp x_log_sum_exp_normalize x_log_normalize x_exp2_fallback x_exp2_stages x_expm1_stages x_ln1p_screens x_ln1p_h x_ln1p_b x_ln_accurate x_ln_1p_accurate x_stage x_ln_reduce x_small x_accurate x_fast x_reduce x_decide_with x_decide_scaled x_q128_mul x_q128_add x_q128_to_f64 x_q128_from_f64 x_normal_log_first x_normal_finite_density x_normal_finite_tail x_normal_log_far_tail x_lanes_sin x_lanes_cos x_lanes_tan x_lanes_sincos
   x_q256_mul x_q256_add x_q256_to_f64 x_q256_from_f64 x_q256_from_limbs x_q256_top x_q256_mul_pow2.

@@ -3,9 +3,9 @@
 This note proves a bound on the truncation term of `docs/bivariate_normal.md`
 section 6 for the Gauss-Legendre rule of the low-correlation regime. It covers
 that one term. Rounding of the nodes, weights, `asin`, `sincos`, `exp`, the
-sum and the high-correlation `BVND` branch are not covered here. It also
-proves the rule table that its premises support, which is **not** the table in
-the source (section 6).
+sum and the high-correlation branch are not covered here. It also
+proves the rule table that its premises support, which the source now uses
+(section 5; section 6 records the earlier table).
 
 ## 1. Statement
 
@@ -127,9 +127,9 @@ to be compared with `2e-17`.
 (the sixth column is Coq-proved in the form `<= 2 pi * 2e-17`; the printed
 values are from the same formula in double precision.)
 
-## 6. Relation to the shipped table
+## 6. Relation to the earlier table
 
-The source's limits are 0.06, 0.22, 0.40, 0.55, 0.70, 0.80, 0.85 and below
+The source's limits were 0.06, 0.22, 0.40, 0.55, 0.70, 0.80, 0.85 and below
 0.925 for 4, 6, 8, 10, 12, 14, 16 and 20 nodes. The Bernstein estimate proves
 the truncation budget only up to (numerical maxima over the same estimate, before margin)
 
@@ -137,8 +137,8 @@ the truncation budget only up to (numerical maxima over the same estimate, befor
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | largest `|rho|` | 0.0598 | 0.2131 | 0.3940 | 0.5507 | 0.6706 | 0.7589 | 0.8196 | 0.8965 | 0.9362 |
 
-so the shipped limits of 0.06 (4), 0.22, 0.40, 0.55 (at the edge), 0.70,
-0.80, 0.85 and 0.925 (20 nodes) are **not** covered by this proof; the
+so the earlier limits of 0.06 (4), 0.22, 0.40, 0.55 (at the edge), 0.70,
+0.80, 0.85 and 0.925 (20 nodes) were **not** covered by this proof; the
 measured errors of section 4 of `bivariate_normal.md` are smaller than this
 bound by a factor of about 3 near the top limits, which a sharper argument
 might close, but none is proved here. The table of section 5 is covered,

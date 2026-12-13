@@ -57,6 +57,9 @@ fn pair(out: &mut String, w1: u64, w2: u64) {
     let (c, s) = normal_pair(w1, w2);
     let line = [c.to_bits(), s.to_bits()];
     writeln!(out, "normal_pair {w1:016x} {w2:016x} : {}", hex(&line)).unwrap();
+    let (c, s) = crate::fast::random::normal_pair(w1, w2);
+    let line = [c.to_bits(), s.to_bits()];
+    writeln!(out, "fast_normal_pair {w1:016x} {w2:016x} : {}", hex(&line)).unwrap();
 }
 
 pub(super) fn write(out: &mut String) {

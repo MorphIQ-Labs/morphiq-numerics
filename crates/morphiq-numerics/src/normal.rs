@@ -3,8 +3,9 @@
 //! Accepted rounding tests return correctly rounded results. The normal
 //! distribution functions use Q256 fallbacks with proved error bounds; no
 //! whole-domain correct-rounding claim is made. For a finite mathematical
-//! result `f`, excluding log-CDF overflow, the result has the form
-//! `f * (1 + d) + a`, with `|d| <= 2^-53 + 2^-111` and `|a| <= 2^-1075`.
+//! result `f` of the five distribution functions (`norm_pdf`, `norm_cdf`,
+//! `norm_ccdf`, `norm_cdf_centered`, `log_norm_cdf`), excluding log-CDF
+//! overflow, the result has the form `f * (1 + d) + a`, with `|d| <= 2^-53 + 2^-111` and `|a| <= 2^-1075`.
 //! The individual derivations and tighter bounds are in `docs/normal.md`,
 //! `docs/log_norm_pdf.md` and `docs/erfcx.md`.
 //!

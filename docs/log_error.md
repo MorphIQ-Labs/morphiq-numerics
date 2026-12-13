@@ -21,6 +21,13 @@ The other three rows bound the returned logarithm directly. These are
 derived bounds, not sampled maxima or new whole-domain correct-rounding
 claims. The `fast` namespace has separate contracts in [fast.md](fast.md).
 
+The rows and the consumer formulae are proved in `formal/ln/LogError.v`
+(`ln_log_error`, `ln1p_log_error`, `log_norm_cdf_log_error`,
+`expm1_log_error`, `log_bound_from_computed`, `log_bound_from_domain`,
+`log1mexp_log_error`, `log_price_relative`). The `ln` row, and so the
+`ln(−expm1(x))` formula, assumes the published worst-case result for `ln`
+([ln.md](ln.md)); the other rows assume none.
+
 ## Derivation and special cases
 
 **`ln`:** [ln.md §1–§2](ln.md#1-specification) establishes correct rounding
@@ -29,9 +36,9 @@ largest result binade has spacing `2^−43`; a uniform bound over positive
 finite binary64 inputs is `2^−44` log units. `ln(1)` is exact zero.
 
 **`ln_1p`:** [ln.md §7](ln.md) establishes pre-rounding relative error
-`ε = 2^−123` on the accurate path. Results are never subnormal: for
-`abs(x) < 2^−54` the return is `x` itself, and otherwise `abs(L) > 2^−55`.
-So final rounding gives `[u + (1 + u)ε]·abs(L)`, bounded by the table's
+`ε = 2^−123` on the accurate path. For `abs(x) < 2^−54` the return is `x`
+itself, subnormals included, with relative error below `u`; otherwise
+`abs(L) > 2^−55`, so the result is normal and final rounding gives `[u + (1 + u)ε]·abs(L)`, bounded by the table's
 expression. Correctly rounded stages and the tiny-input return satisfy the
 same bound; signed-zero inputs are exact.
 

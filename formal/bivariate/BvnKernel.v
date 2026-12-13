@@ -122,9 +122,9 @@ Definition regime_of (rho : f64) : option regime :=
   else if flt (fabs rho) ksplit then Some Low
   else Some High.
 
-(** [probability]'s clamp: [value.clamp(0.0, 1.0)] for a number, NaN as it is. *)
+(** [clamp_to_probability]: [+0] at or below zero, one above one, NaN as it is. *)
 Definition clamp_to_probability (v : f64) : f64 :=
-  if fisnan v then v else if flt v k0 then k0 else if fgt v k1 then k1 else v.
+  if fisnan v then v else if fle v k0 then k0 else if fgt v k1 then k1 else v.
 
 (** The rules, in the order of [low_correlation_rule]. *)
 Definition low_rules : list (list Z * list Z) :=

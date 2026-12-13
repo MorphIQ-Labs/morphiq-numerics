@@ -621,3 +621,18 @@ Proof.
     cbv zeta. rewrite ll_relative_lane.
     exact (ln1p_cold (x i) _ _ Fx Gt Ge FB).
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem ln1p_slice_ok fma vp pad plan xs :
+  LaneDriver.drive (ln1p_entry) pad
+    (fun _ x => ln1p_out fma vp x) plan xs
+  = List.map (ln1p_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply ln1p_lanes_ok.
+Qed.

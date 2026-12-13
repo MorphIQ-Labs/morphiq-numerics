@@ -198,3 +198,18 @@ Proof.
   - exact (ct_rest i Hi).
 Qed.
 End CentTop.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem norm_cdf_centered_slice_ok fma pad plan xs :
+  LaneDriver.drive (normal_entry64 NormalCentered) pad
+    (fun w x => ct_out fma w (Nat.eqb w 2) x) plan xs
+  = List.map (normal_entry64 NormalCentered) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply ct_out_ok, H.
+Qed.

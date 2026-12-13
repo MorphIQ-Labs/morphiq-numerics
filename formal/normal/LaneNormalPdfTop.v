@@ -180,3 +180,18 @@ Proof.
     + rewrite pr_out_ok. unfold pt_x0. rewrite El. reflexivity.
 Qed.
 End Top.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem norm_pdf_slice_ok fma pad plan xs :
+  LaneDriver.drive (normal_entry64 NormalPdf) pad
+    (fun w x => pt_out fma w x) plan xs
+  = List.map (normal_entry64 NormalPdf) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply pt_out_ok, H.
+Qed.

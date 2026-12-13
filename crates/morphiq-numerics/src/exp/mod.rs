@@ -57,6 +57,9 @@ const E_B: f64 = f64::from_bits(0x3b90_0000_0000_0000);
 /// even, for every binary64 `x`, subnormal results included.
 ///
 /// `exp(NaN)` is NaN, `exp(+∞) = +∞` and `exp(−∞) = +0`.
+///
+/// Correct rounding is proved assuming the published worst-case distances for `exp`,
+/// which is cited, not proved (`docs/exp.md`, Assurance).
 #[must_use]
 pub fn exp(x: f64) -> f64 {
     // |x| < 704, which also excludes NaN and the infinities (§3).

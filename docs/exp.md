@@ -656,8 +656,10 @@ distance as hypotheses: `2^−113` for `|x| ≥ 2^−30`, and `2^−158` for
 Rust bit for bit on the internal cross-check corpus, the fallback also on
 arguments the stages decide.
 
-**Not covered.** `exp_slice`'s lanes are tested against the scalar kernel
-([lanes.md](lanes.md) §4), not proved. The compiler and processor are assumed.
+**Lanes.** Each lane of `exp_slice`'s kernel holds `exp`'s word
+(`formal/exp/LaneExp.v`, `exp_lanes_ok`, `exp_slice_ok`;
+[assurance.md](assurance.md)). **Not covered:** the compiler and processor,
+which are assumed.
 
 ## 9. Certificates, proofs and generators
 
@@ -803,3 +805,15 @@ this host is measured here. On an i9-10920X the same scalar loop takes 6.1 ns
 and the AVX-512F batch 3.4 ns, with 20.0 ns of dependency-chain latency
 ([measurements](../crates/reference/measurements/lanes-x86-i9-10920x/README.md)); the table-footprint trade-off of §3 is measured
 there only at `N = 512`.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| nearest binary64 to `e^x`, `+∞` from the overflow threshold | proved, cited | `ExpEntry.exp_entry_finite` | [LM] distances `2^−113`, `2^−158` |
+| positive above the underflow threshold | proved, cited | `ExpEntry.exp_entry_positive` | the same |
+| `+0`, sign included, at and below it | proved | `ExpPublished.exp_entry_positive_zero` | — |
+| NaN, `±∞`, `±0` | proved | `ExpEntry.exp_entry_nan`, `exp_entry_infinities`, `exp_entry_signed_zeros` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneExp.exp_slice_ok` | — |

@@ -42,6 +42,9 @@ const CHUNK: usize = 32;
 ///
 /// With the `simd` feature the exponentials are evaluated in SIMD lanes,
 /// which returns the same bits (decision 7).
+///
+/// The bound is proved assuming the published worst-case distances for `exp`,
+/// which are cited, not proved (`docs/log_space.md`, Assurance).
 #[must_use]
 pub fn log_sum_exp(x: &[f64]) -> f64 {
     if let [a, b] = *x {
@@ -339,6 +342,9 @@ fn lane_pairs<const N: usize>(x: &[[f64; 2]; N]) -> [f64; N] {
 /// `a = b = +∞` give NaN: outside the domain. Equal arguments, finite or `−∞`,
 /// give `−∞` exactly (zero mass); `b = −∞ < a` gives `a` exactly; and
 /// `a = +∞ > b` gives `+∞` (§1, §7).
+///
+/// The bound is proved assuming the published worst-case distances for `exp` and
+/// `ln`, which are cited, not proved (`docs/log_space.md`, Assurance).
 #[must_use]
 pub fn log_diff_exp(a: f64, b: f64) -> f64 {
     if a.is_nan() {
