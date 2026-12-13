@@ -72,6 +72,26 @@ impl WithSimd for Check<'_> {
                 assert_eq!(x.to_bits(), expected, "{}: partial store boundary", S::NAME);
             }
         }
+        if n >= 4 {
+            let half = n / 2;
+            for (low, high) in (0..=half).flat_map(|l| (0..=half).map(move |h| (l, h))) {
+                let loaded = s.store(s.load_halves(&prefix[..low], &prefix[half..half + high]));
+                for (i, &x) in loaded.as_ref().iter().enumerate() {
+                    let present = if i < half { i < low } else { i - half < high };
+                    let expected = if present { prefix[i].to_bits() } else { 0 };
+                    assert_eq!(x.to_bits(), expected, "{}: half load", S::NAME);
+                }
+            }
+            let a = s.load_partial(&self.0[..n]);
+            let b = s.load_partial(&self.1[..n]);
+            let sums = s.store(s.pairwise_add_halves(a, b));
+            for (i, &x) in sums.as_ref().iter().enumerate() {
+                let (h, j) = (i / half * half, i % half);
+                let src = if j < half / 2 { self.0 } else { self.1 };
+                let k = h + 2 * (j % (half / 2));
+                assert!(same(x, src[k] + src[k + 1]), "{}: pairwise add of halves", S::NAME);
+            }
+        }
         let oversized = std::vec![0.0; n + 1];
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.load_partial(&oversized)))

@@ -706,7 +706,7 @@ fn long_distance_rows_keep_each_residue_in_index_order() {
 }
 
 #[test]
-fn strided_and_column_major_rows_keep_each_residue_in_index_order() {
+fn every_layout_keeps_each_residue_in_index_order() {
     // The same independent graph as for long distance rows, here for rows at
     // run-time strides, including zero, and for column-major row packets:
     // the first residue's revisit at 33 columns, long rows and their tails.
@@ -753,6 +753,24 @@ fn strided_and_column_major_rows_keep_each_residue_in_index_order() {
             complex_energy_rows_into(real, imaginary, &mut out).unwrap();
             assert_eq!(out[0].to_bits(), expected.to_bits(), "{columns}/{rs}/{is}");
         }
+        // Contiguous split rows and native pairs take the lane kernels.
+        let re: std::vec::Vec<_> = (0..columns).map(|_| next()).collect();
+        let im: std::vec::Vec<_> = (0..columns).map(|_| next()).collect();
+        let expected = graph(re.iter().zip(&im).map(|(&a, &b)| a * a + b * b));
+        let mut out = [0.0];
+        complex_energy_rows_into(
+            RowBatch::row_major(&re, 1, columns).unwrap(),
+            RowBatch::row_major(&im, 1, columns).unwrap(),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out[0].to_bits(), expected.to_bits(), "split {columns}");
+        let pairs: std::vec::Vec<[f64; 2]> = re.iter().zip(&im).map(|(&a, &b)| [a, b]).collect();
+        assert_eq!(
+            complex_energy(&pairs).to_bits(),
+            expected.to_bits(),
+            "pairs {columns}"
+        );
         // Column-major packets: full and partial, short and long rows.
         for rows in [1, 2, 3, 4, 5, 7, 8, 9, 17] {
             let re: std::vec::Vec<_> = (0..rows * columns).map(|_| next()).collect();

@@ -484,6 +484,74 @@ fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize
     }
 }
 
+/// Width four: vector `k` holds residues `[2k, 2k+1, 2k+16, 2k+17]`, so every
+/// tree level is a per-half pairwise add with the left operand first, and no
+/// cross-half permutation. The same leaves and edges as the natural placement.
+#[inline(always)]
+fn halves_pair_square<S: Simd>(s: S, pairs: &[f64], m: usize) -> S::F {
+    let v = s.load_halves(&pairs[2 * m..2 * m + 2], &pairs[2 * m + 32..2 * m + 34]);
+    s.mul(v, v)
+}
+
+#[inline(always)]
+fn halves_terms<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], k: usize) -> S::F {
+    if PAIRS {
+        s.pairwise_add_halves(
+            halves_pair_square(s, re, 2 * k),
+            halves_pair_square(s, re, 2 * k + 1),
+        )
+    } else {
+        let a = s.load_halves(&re[2 * k..2 * k + 2], &re[2 * k + 16..2 * k + 18]);
+        let b = s.load_halves(&im[2 * k..2 * k + 2], &im[2 * k + 16..2 * k + 18]);
+        s.add(s.mul(a, a), s.mul(b, b))
+    }
+}
+
+/// Levels one to three on vectors in the halves placement give
+/// `[root(0..8), root(8..16), root(16..24), root(24..32)]`; the horizontal
+/// tree then joins them adjacently.
+#[inline(always)]
+fn halves_root<S: Simd>(s: S, t: [S::F; 8]) -> f64 {
+    let u0 = s.pairwise_add_halves(t[0], t[1]);
+    let u1 = s.pairwise_add_halves(t[2], t[3]);
+    let u2 = s.pairwise_add_halves(t[4], t[5]);
+    let u3 = s.pairwise_add_halves(t[6], t[7]);
+    let w0 = s.pairwise_add_halves(u0, u1);
+    let w1 = s.pairwise_add_halves(u2, u3);
+    s.horizontal_adjacent(s.pairwise_add_halves(w0, w1))
+}
+
+/// One full 32-column block in the halves placement, from the block's start.
+#[inline(always)]
+fn halves_block<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64]) -> [S::F; 8] {
+    [
+        halves_terms::<S, PAIRS>(s, re, im, 0),
+        halves_terms::<S, PAIRS>(s, re, im, 1),
+        halves_terms::<S, PAIRS>(s, re, im, 2),
+        halves_terms::<S, PAIRS>(s, re, im, 3),
+        halves_terms::<S, PAIRS>(s, re, im, 4),
+        halves_terms::<S, PAIRS>(s, re, im, 5),
+        halves_terms::<S, PAIRS>(s, re, im, 6),
+        halves_terms::<S, PAIRS>(s, re, im, 7),
+    ]
+}
+
+/// Rows of exactly 32 or 33 columns at width four.
+#[inline(always)]
+fn halves_short<S: Simd, const PAIRS: bool, const TAIL: bool>(s: S, re: &[f64], im: &[f64]) -> f64 {
+    let mut t = halves_block::<S, PAIRS>(s, re, im);
+    if TAIL {
+        let (re, im) = if PAIRS {
+            (re[64], re[65])
+        } else {
+            (re[32], im[32])
+        };
+        // Residue zero is lane zero of vector zero in this placement too.
+        t[0] = add_first_lane(s, t[0], re * re + im * im);
+    }
+    halves_root(s, t)
+}
+
 struct ShortRow<'a, const PAIRS: bool, const FIXED: usize> {
     real: &'a [f64],
     imaginary: &'a [f64],
@@ -512,6 +580,8 @@ impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIX
                 let zero = s.splat(0.0);
                 s.horizontal_adjacent(merge4(s, a, zero, zero, zero))
             }
+            32 if S::LANES == 4 => halves_short::<S, PAIRS, false>(s, real, imaginary),
+            33 if S::LANES == 4 => halves_short::<S, PAIRS, true>(s, real, imaginary),
             33 => short::<S, PAIRS, true, true>(s, real, imaginary, FIXED),
             _ => short::<S, PAIRS, true, false>(s, real, imaginary, FIXED),
         }

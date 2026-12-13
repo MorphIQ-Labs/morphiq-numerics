@@ -262,6 +262,46 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
     /// For width one, returns `a + b`. No fusion or reassociation is permitted.
     fn pairwise_add(self, a: Self::F, b: Self::F) -> Self::F;
 
+    /// Lanes `0..LANES/2` from `low` and lanes `LANES/2..` from `high`, each a
+    /// prefix of at most `LANES/2` values; remaining lanes are positive zero.
+    ///
+    /// # Panics
+    /// If `LANES < 4`, or either slice is longer than `LANES/2`.
+    #[inline(always)]
+    fn load_halves(self, low: &[f64], high: &[f64]) -> Self::F {
+        let half = Self::LANES / 2;
+        assert!(Self::LANES >= 4, "halves need at least four lanes");
+        assert!(
+            low.len() <= half && high.len() <= half,
+            "half load exceeds half width"
+        );
+        let mut a = Self::Array::default();
+        a.as_mut()[..low.len()].copy_from_slice(low);
+        a.as_mut()[half..half + high.len()].copy_from_slice(high);
+        self.load(a)
+    }
+    /// [`Simd::pairwise_add`] within each half of the lanes: in each half, the
+    /// adjacent rounded sums of that half of `a`, then of that half of `b`.
+    /// At width four, `[a0+a1, b0+b1, a2+a3, b2+b3]`. No fusion or
+    /// reassociation is permitted.
+    ///
+    /// # Panics
+    /// If `LANES < 4`.
+    #[inline(always)]
+    fn pairwise_add_halves(self, a: Self::F, b: Self::F) -> Self::F {
+        assert!(Self::LANES >= 4, "halves need at least four lanes");
+        let (a, b, half) = (self.store(a), self.store(b), Self::LANES / 2);
+        let (a, b) = (a.as_ref(), b.as_ref());
+        let mut out = Self::Array::default();
+        for h in [0, half] {
+            for i in 0..half / 2 {
+                out.as_mut()[h + i] = a[h + 2 * i] + a[h + 2 * i + 1];
+                out.as_mut()[h + half / 2 + i] = b[h + 2 * i] + b[h + 2 * i + 1];
+            }
+        }
+        self.load(out)
+    }
+
     /// Reduce by the balanced adjacent tree, preserving every rounding edge.
     /// Width one returns its lane unchanged, including its original NaN bits.
     /// Arithmetic NaN payloads at wider widths are not specified.

@@ -178,6 +178,28 @@ impl Simd for Avx2 {
     }
 
     #[inline(always)]
+    fn load_halves(self, low: &[f64], high: &[f64]) -> __m256d {
+        if let (Ok(low), Ok(high)) = (<&[f64; 2]>::try_from(low), <&[f64; 2]>::try_from(high)) {
+            // SAFETY: this token establishes AVX2; the helper reads exactly the
+            // two borrowed pairs.
+            return unsafe { avx2::load_halves(low, high) };
+        }
+        let mut a = [0.0; 4];
+        assert!(
+            low.len() <= 2 && high.len() <= 2,
+            "half load exceeds half width"
+        );
+        a[..low.len()].copy_from_slice(low);
+        a[2..2 + high.len()].copy_from_slice(high);
+        self.load(a)
+    }
+    #[inline(always)]
+    fn pairwise_add_halves(self, a: __m256d, b: __m256d) -> __m256d {
+        // SAFETY: the helper's only precondition is the CPU features this
+        // token proves.
+        unsafe { avx2::pairwise_add_halves(a, b) }
+    }
+    #[inline(always)]
     fn load_partial(self, values: &[f64]) -> __m256d {
         // A full slice is a plain vector load; keeping that case here keeps
         // the masked helper small enough to inline into every kernel.
@@ -570,7 +592,8 @@ mod helpers {
         };
         use core::arch::x86_64::{_mm256_add_epi64, _mm256_sll_epi64};
         use core::arch::x86_64::{
-            _mm256_cmpgt_epi64, _mm256_maskload_pd, _mm256_maskstore_pd, _mm256_setr_epi64x,
+            _mm256_cmpgt_epi64, _mm256_loadu2_m128d, _mm256_maskload_pd, _mm256_maskstore_pd,
+            _mm256_setr_epi64x,
         };
 
         use super::super::Avx2Mask;
@@ -584,6 +607,18 @@ mod helpers {
         #[inline]
         pub(in super::super) fn splat_bits(x: u64) -> __m256i {
             _mm256_set1_epi64x(x.cast_signed())
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn load_halves(low: &[f64; 2], high: &[f64; 2]) -> __m256d {
+            // SAFETY: each pointer is a borrowed [f64; 2], the 16 bytes each
+            // unaligned 128-bit load reads.
+            unsafe { _mm256_loadu2_m128d(high.as_ptr(), low.as_ptr()) }
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn pairwise_add_halves(a: __m256d, b: __m256d) -> __m256d {
+            _mm256_hadd_pd(a, b)
         }
         /// Lanes `0..len` all ones, the rest zero: the `vmaskmovpd` lane enables.
         #[target_feature(enable = "avx2,fma")]
