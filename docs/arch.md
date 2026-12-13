@@ -161,6 +161,8 @@ What they rely on, per operation and backend:
 | `add_u`, `sub_u`, `shl_u`, `shr_u` | `PADDQ`, `PSUBQ`, `PSLLQ`, `PSRLQ`: 64-bit modular, logical shifts | `ADD`, `SUB` (2D), `USHL` (a negative count shifts right, logically) |
 | `eq_u` | `PCMPEQQ`; on SSE2 `PCMPEQD` with its shuffled partner, `AND` | `CMEQ` |
 | `mask_bits` | `MOVMSKPD`, or the mask register | each lane's mask word read and masked to its bit |
+| `load`, `store`, `load_partial`, `store_partial` | unaligned vector moves and masked forms: lane `i` is element `i` | `LD1`, `ST1`: lane `i` is element `i` |
+| `gather_wrapped`, `gather_pair_wrapped` | indexed loads of the element the lane's masked index names | per-lane loads of the same element |
 
 and that the default rounding mode and flush settings are never changed (the
 crate never writes `MXCSR` or `FPCR`; a caller that does leaves the library's

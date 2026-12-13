@@ -334,8 +334,9 @@ explicit hypotheses on the stated argument domains, using mantissa distances
 need no such hypothesis. The tangent entry is proved separately in §8. These scalar entry theorems
 retain their numerical qualifications under the matching lane evaluation
 described in [lanes.md](lanes.md#trigonometric-slices). Lane equivalence is
-checked by intermediate-word tests, independent fixtures and the cross-target
-digest, rather than a separate Coq model of SIMD instructions.
+proved over a Coq model of the lane kernel (`formal/trig/LaneTrig.v`,
+`sin_lanes_ok`, `cos_lanes_ok`, `sincos_lanes_ok`, `tan_lanes_ok`) and also
+checked by intermediate-word tests and the cross-target digest.
 
 ## 5. Accurate path
 
@@ -550,3 +551,16 @@ fast-path decision and the worst-case qualification for correct rounding.
   mantissa distance `2^−195` of a breakpoint.
 - `1.817·2^−27 < |x| < 2^−25` is in that last case: [LM] covers neither side of
   it with a worst case.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `sin`, `cos` within `(1/2 + 2^−144)` ulp for every finite `x` | proved | `TrigEntry.trig_sin_entry_ulp`, `trig_cos_entry_ulp` | — |
+| `sin`, `cos` correctly rounded on the covered domains | proved, cited | `TrigCorrectRounding.trig_sin_entry_correct`, `trig_cos_entry_correct` | `TrigSinLM`, `TrigCosLM` ([LM]) |
+| `tan` within `(1/2 + 2^−142)` ulp | proved | `TrigTanEntry.trig_tan_entry_ulp` | — |
+| `tan` correctly rounded on its covered domain | proved, cited | `TrigTanCorrectRounding.trig_tan_entry_correct` | `TrigTanLM` ([LM]) |
+| `sincos` is `(sin, cos)`; non-finite and zero arguments | proved | `TrigEntry.trig_sincos_entry_pair`, `trig_entry_nonfinite`, `trig_entry_zeros`, `TrigTanEntry.trig_tan_entry_nonfinite`, `trig_tan_entry_zeros` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneTrig.sin_slice_ok`, `cos_slice_ok`, `sincos_slice_ok`, `tan_slice_ok` | — |

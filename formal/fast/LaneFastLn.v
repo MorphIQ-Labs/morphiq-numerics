@@ -167,3 +167,26 @@ Proof.
   rewrite (lfl_normal_eq fma x i T), (lfl_positive_lane fma x i Fx Px).
   symmetry. exact (lfl_public_positive (x i) Fx Px).
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem fast_ln_slice_ok fma pad plan xs :
+  LaneDriver.drive (fast_ln_public64) pad
+    (fun w x => lfl_general_out fma w x) plan xs
+  = List.map (fast_ln_public64) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lfl_general_out_ok, H.
+Qed.
+
+Theorem fast_ln_normal_slice_ok fma pad plan xs :
+  LaneDriver.drive (fast_ln_public64) pad
+    (fun w x => lfl_normal_out fma w x) plan xs
+  = List.map (fast_ln_public64) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply lfl_normal_out_ok, H.
+Qed.

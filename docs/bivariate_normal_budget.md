@@ -2,7 +2,7 @@
 
 This note derives and states the proved absolute error bound of
 `BivariateNormal::low` (`|rho| < 0.925`) as the kernel computes it, and records
-what the proof assumes. It does not cover the high-correlation `BVND` branch or
+what the proof assumes. It does not cover the high-correlation branch or
 the closed-form regimes. The machine-checked statement is
 `formal/bivariate/BvnTop.v` (`low_branch`), specialised per rule in
 `BvnBudget.v` (`low_N`).

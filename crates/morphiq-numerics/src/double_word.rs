@@ -24,7 +24,7 @@
 //! - [`div_f64`](DoubleWord::div_f64) and [`div`](DoubleWord::div) are proved
 //!   in binary64 when, for some `L, H ≥ 0` with `2L + 2H ≤ 917`, every nonzero
 //!   word `w` of both operands has `2^-L ≤ |w| < 2^H`: for example, every
-//!   nonzero word between `2^-229` and `2^229` in magnitude. That also excludes
+//!   nonzero word of magnitude in `[2^-229, 2^229)`. That also excludes
 //!   overflow.
 //!
 //! Each statement is a theorem about the algorithm in IEEE 754 binary64
@@ -121,7 +121,8 @@ impl DoubleWord {
         Self::defined(Kernel::product(a, b), &[a, b])
     }
 
-    /// `hi + lo` as a double-word number, or `None` unless `hi = RN(hi + lo)`.
+    /// `hi + lo` as a double-word number, or `None` unless both words are finite
+    /// and `hi = RN(hi + lo)`.
     #[must_use]
     #[inline]
     pub fn from_parts(hi: f64, lo: f64) -> Option<Self> {

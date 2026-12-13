@@ -190,3 +190,15 @@ compensated stage B reduction. Screened and undecided arguments use the
 scalar fallback. The operation sequence, FMA domain, backend equivalence
 tests and same-host measurements are documented in [lanes.md](lanes.md).
 The scalar proof coverage and numerical contract above are unchanged.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| nearest binary64 to `2^x`, `+∞` for `x ≥ 1024` | proved, cited | `Exp2.exp2_entry_finite` | [LM] distance `2^−113` |
+| `2^n` exact for integer `n` where representable | proved, cited | the row above | the same |
+| `+0` for `x ≤ −1075` | proved | `Exp2.exp2_entry_zero`, `ExpPublished.exp2_entry_positive_zero` | — |
+| NaN, `±∞`, `±0` | proved | `Exp2.exp2_entry_nan`, `exp2_entry_infinities`, `exp2_entry_signed_zeros` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneExp2.exp2_slice_ok` | — |

@@ -405,14 +405,15 @@ Proof.
   assert (F0 : finite k0) by exact (proj1 exb_k0). assert (F1 : finite k1) by exact (proj1 exb_k1).
   assert (V0 : B k0 = 0) by exact (proj1 (proj2 exb_k0)). assert (V1 : B k1 = 1) by exact (proj1 (proj2 exb_k1)).
   unfold clamp_to_probability. rewrite (fisnan_finite _ Fa).
-  destruct (flt a k0) eqn:E0.
-  - apply (flt_iff a k0 Fa F0) in E0. rewrite V0, Va in E0.
+  assert (Le : fle a k0 = true <-> r <= 0).
+  { unfold fle, fcmp. rewrite (Bcompare_correct 53 1024 a k0 Fa F0), Va, V0.
+    destruct (Rcompare_spec r 0); split; intro; try lra; try reflexivity; discriminate. }
+  destruct (fle a k0) eqn:E0.
+  - pose proof (proj1 Le eq_refl) as E0'.
     replace (Rmin 1 (Rmax 0 r)) with 0.
     + exact exb_k0'.
-    + unfold Rmax. destruct (Rle_dec 0 r); [lra |]. unfold Rmin. destruct (Rle_dec 1 0); lra.
-  - assert (E0' : ~ r < 0).
-    { intro Hc. assert (Ht : flt a k0 = true) by (apply (flt_iff a k0 Fa F0); rewrite V0, Va; exact Hc).
-      congruence. }
+    + rewrite (Rmax_left 0 r) by lra. rewrite Rmin_right by lra. reflexivity.
+  - assert (E0' : ~ r <= 0) by (intro Hc; apply Le in Hc; discriminate).
     destruct (fgt a k1) eqn:E1.
     + apply (fgt_iff a k1 Fa F1) in E1. rewrite V1, Va in E1.
       replace (Rmin 1 (Rmax 0 r)) with 1.

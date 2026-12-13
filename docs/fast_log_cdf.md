@@ -42,7 +42,7 @@ oracle witnesses is reported separately in the owning issue.
 
 | Region / output | Bound | Special values / determinism | Cost and comparator | Justification |
 | --- | --- | --- | --- | --- |
-| `-22.5 <= x <= -2^-33` | `2^-51·abs(L) + 2^-48` absolute, log units; `L <= -1/2` | finite negative normal; scalar and slice bit-identical | one table erfcx, one bounded `ln`, three operations; Risk `log_norm_cdf` (Cody erfcx + platform `ln`) and SciPy `log_ndtr` as cost references | `FastLogCdf.fast_logcdf_negative_ok` |
+| `-22.5 <= x <= -2^-33` | `2^-51·abs(L) + 2^-48` absolute, log units; `L <= -1/2` | finite negative normal (`FastLogCdfNormal.fast_logcdf_entry_normal`); scalar and slice bit-identical | one table erfcx, one bounded `ln`, three operations; Risk `log_norm_cdf` (Cody erfcx + platform `ln`) and SciPy `log_ndtr` as cost references | `FastLogCdf.fast_logcdf_negative_ok` |
 | `2^-33 <= x <= 8` | the same bound; `L < 0` | finite negative normal; bit-identical | the bounded CDF lower tail (exp, erfcx), one bounded `ln`, one division, three operations | `FastLogCdf.fast_logcdf_positive_ok` |
 | `abs(x) < 2^-33`, `x < -22.5`, `x > 8`, non-finite | strong owner's contract | strong owner's bits, including `-0`, `-∞` and NaN payloads | strong dispatch | `fast_logcdf_fallback`, `fast_logcdf_nonfinite` |
 
@@ -143,3 +143,14 @@ ordinary `|x| <= 3`, wide `[-8, 8]` and negative-tail `[-22, -8]` populations,
 scalar throughput and dependent latency, slice lengths 1 to 4096 with
 remainders, mixed and fallback-heavy banks, native x86 and ARM. Unmeasured
 cells leave the corresponding claims unestablished.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the mixed bound in natural-log units | proved | `FastLogCdf.fast_logcdf_entry_ok` | — |
+| the result is finite, negative and normal there | proved | `FastLogCdfNormal.fast_logcdf_entry_normal` | — |
+| the strong result elsewhere | proved | `FastLogCdf.fast_logcdf_fallback`, `fast_logcdf_nonfinite` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneFastLogCdf.fast_log_cdf_slice_ok` | — |

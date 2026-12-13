@@ -1,0 +1,134 @@
+# Obstacle-sweep refusal measurements
+
+How often `solve_obstacle_into` returns `NotComplementary` for a problem the
+exact sweep solves, and by how much the refused row misses its bound (#393).
+This is a local measurement. Its results go to the owning issue; raw output
+stays under `target/`.
+
+```sh
+cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- put
+cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- extension
+cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- adversarial
+cargo run --release --locked -p morphiq-numerics-reference --bin obstacle-refusals -- witness
+```
+
+`put` writes `runs.jsonl` and `refusals.jsonl`, `extension` the same with an
+`extension-` prefix, and `adversarial` writes `adversarial.jsonl`, under `target/obstacle-refusals` (`--out DIR`). Both are
+deterministic: no timing, no random seed outside the source.
+
+## What is measured
+
+**Refusal.** A solve that returns `NotComplementary(row)`. The harness
+recomputes the check's residual and bound in the library's operation order and
+requires its own first refused row to be the library's.
+
+**Excess.** `|residual| / bound` at the refused row: 1.02 is 2% over the bound.
+
+**Exact classification.** Each confirmed refusal's system (the binary64
+coefficients, right-hand side and obstacle as given to the library) is swept
+again in exact dyadic-rational arithmetic: integer continuants, no rounding.
+The exact result is then tested against the complementarity conditions
+themselves (`x >= g`, `A x - rhs >= 0`, equality off the obstacle), so the
+classification doesn't rest on the sweep being right.
+
+- **spurious**: the exact sweep's result is the solution. The problem is in
+  the sweep's domain and only rounding refused it.
+- **legitimate**: the exact sweep's result is not a solution. The contact set
+  is not one this orientation solves.
+
+For each confirmed refusal the harness also records the exact solution's
+distance above the obstacle at the row before the refused one, how many rows
+the library holds at the obstacle that the exact solution leaves, and the
+largest difference between the refused output and the exact solution.
+
+Each run also records how many rows end at the obstacle, the value at the node
+nearest the strike, the admitted solves that have a free row directly after a
+row at the obstacle (the pattern a refusal needs), and the largest fraction of
+its bound any row of an admitted solve used.
+
+Exact classification costs about 2 s at 1600 rows and 0.07 s at 400. Each run
+confirms every refusal at 100 rows, its first 32 at 400 and its first 4 at
+1600; the rest are counted and reported unconfirmed.
+
+## American-option matrix (`put`)
+
+Black–Scholes, a θ scheme in time to maturity, Dirichlet boundaries at the
+payoff, obstacle the payoff. Rows are ordered so the exercise region is last
+(descending price for a put). The matrix is constant over a run and factored
+once. Central differences are used where they keep nonpositive off-diagonals,
+first-order upwind drift elsewhere. After a refusal the stepping continues from
+the refused sweep, which is finite and at or above the obstacle.
+
+| Dimension | Values |
+| --- | --- |
+| Option, rate `r`, dividend yield `q` | put (0.05, 0), put (0.01, 0), put (0.002, 0), put (0, 0), put (0.05, 0.03), put (−0.005, 0), call (0.03, 0.06) |
+| Volatility | 0.1, 0.2, 0.4, 0.8 |
+| Maturity | 0.25, 1, 5 |
+| Coordinate | price, uniform on `[0, ≈4K]`; log-price, uniform on `±5σ√T` |
+| Interior nodes | 100, 400, 1600 |
+| Time steps | 50, 400 |
+| θ | 1 (implicit Euler), 0.5 (Crank–Nicolson) |
+| Strike placement | on a node, mid-cell, 0.37 of a cell above a node |
+| Strike (binary64 scaling) | 1, 100, 12345.678 |
+
+18,144 runs and 4,082,400 solves. The put with `r = 0` is never exercised
+early, so its solution approaches the payoff from above deep in the money. The
+put with `r < 0` and Crank–Nicolson's oscillations at the payoff's kink can
+have contact sets the sweep doesn't solve; exact classification separates those
+from rounding.
+
+## Extension matrix (`extension`)
+
+The same stepping on grids and operators the first matrix leaves out. Strike
+100, price coordinate on `[0, 4K]` or up to a barrier, unequal-spacing
+differences with the same central-or-upwind rule.
+
+| Dimension | Values |
+| --- | --- |
+| Contract | put `r` = 0.05; put `r` = 0; put `r` = −0.01, `q` = −0.03; put `r` = 0.05 knocked out at 0.8K; call `r` = 0.03, `q` = 0.06; that call knocked out at 1.3K |
+| Spacing | uniform; `K + c sinh ξ` with `c` = 0.2K; with `c` = 0.02K |
+| Local volatility | constant `σ`; `σ (S/K)^(−1/2)`; `σ min(1 + 2 ln²(S/K), 3)` |
+| `σ` | 0.1, 0.2, 0.4, 0.8 |
+| Maturity | 0.25, 1, 5 |
+| Interior nodes | 100, 400, 1600 |
+| Time steps | 50, 400 |
+| θ | 1, 0.5 |
+
+7,776 runs and 1,749,600 solves. A put with `q < r < 0` is exercised only
+between two prices, so its contact set is not one the sweep solves: its
+refusals are expected and legitimate.
+
+## Fallback candidate
+
+Every confirmed refusal, and every single-row adversarial refusal, is also
+given to a candidate fallback built from the library's public operations:
+policy iteration from the refused sweep's contact set. Each iterate is one
+unconstrained solve of the system with the contact rows replaced by
+`x = obstacle`; a contact row whose residual is below its bound is released and
+a free row below its obstacle is taken. An iterate is accepted only if it is at
+or above the obstacle on every row and passes the library's own check. The
+harness records whether one was accepted, after how many solves, and whether
+the accepted vector meets the soundness statement exactly: residual at least
+`−2τ` on every row and at most `2τ` off the obstacle, in exact arithmetic. This
+measures a design; it is not library code.
+
+## Adversarial families (`adversarial`)
+
+An M-matrix `A`, a positive right-hand side, and an obstacle at the largest
+binary64 not above the exact unconstrained solution, computed exactly. The
+unconstrained solution is then the complementarity solution, so every refusal
+is spurious by construction.
+
+- `constant`: diagonal `2 + 2^-k`, off-diagonals −1, right-hand side 0.3 (the
+  documented witness's family).
+- `random`, seeds 1–8: off-diagonals in `−[0.5, 2]`, diagonal their magnitudes'
+  sum plus `2^-k [0.5, 2]`, right-hand side in `[0.1, 1]`.
+
+Orders 11, 41, 161, 641 and `k` = 4, 8, …, 48: 432 systems. For each system:
+
+- every row the rounded unconstrained solve computed below that obstacle, one
+  at a time with no obstacle elsewhere: refusals and the largest excess, the
+  worst one confirmed exactly;
+- the obstacle on every row at once;
+- the rounded unconstrained solve's largest relative error, in units of
+  `u = 2^-53`, as the measure of conditioning.

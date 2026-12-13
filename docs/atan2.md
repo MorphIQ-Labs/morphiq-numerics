@@ -235,3 +235,18 @@ Tests:
   A first run left the power-of-two helpers' and the table's tail-sum mutants alive; they were invisible to
   results (scale invariance; an error below the rounding test's margin), and `the_power_of_two_helpers_are_exact`
   and `the_fast_value_is_within_its_certified_bound_of_the_accurate_value` now kill them.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| within `(1/2 + 2^−137)` ulp of the exact angle, finite nonzero pairs | proved | `Atan2Published.atan2_entry_ulp_exact` | — |
+| correctly rounded on the tiny path and where the test decides | proved | `Atan2Entry.atan2_entry_finite` | — |
+| correctly rounded on CORE-MATH's list | computed, cited | 500-bit reference ranking; `Stable190` per pair | the list and the ranking |
+| the result has the sign of `y`, zeros included | proved | `Atan2Published.atan2_entry_sign`, `atan2_entry_zero_sign`, `atan2_entry_x_pos_inf` | — |
+| the special-value table | proved | `Atan2Entry.table_x_inf` and its siblings, `entry_nan`, `entry_y_zero_x_pos` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneAtan2.atan2_slice_ok` | — |
+
+Correct rounding over the whole domain is not claimed (`CoreMathAtan2`, unverified). The theorems use a fast bound of `2^−62`; the `2^−63.04` of §4 is a Gappa certificate of that composition.

@@ -130,9 +130,9 @@ constants and fixtures.
 
 Proof coverage is explicit: many kernels have extracted Coq transcriptions
 compared bit for bit with Rust; other components combine mathematical proofs
-with reviewed correspondence and independent tests. For example, the
-`linalg::tridiagonal` certificate theorems are proved in real arithmetic, not
-as an extracted verification of Rust control flow.
+with reviewed correspondence and independent tests. What each
+guarantee rests on — proved, computed, cited or tested — is labelled in its
+document; [docs/assurance.md](docs/assurance.md) states what every proof assumes.
 Sampling and cross-target digests do not replace whole-domain error proofs.
 
 Algorithms come from published mathematics or compatible licensed code with

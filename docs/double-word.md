@@ -159,7 +159,7 @@ exact result is zero.
 - **`div_f64`, `div`:** proved in binary64, with gradual underflow, when for
   some `L, H ≥ 0` with `2L + 2H ≤ 917`, every nonzero word `w` of `x` and `y`
   has `2^−L ≤ |w| < 2^H`, and the divisor's leading word is nonzero. For
-  example, every nonzero word between `2^−229` and `2^229` in magnitude. The
+  example, every nonzero word of magnitude in `[2^−229, 2^229)`. The
   same limits exclude overflow.
 
 **Why the additive operations can't underflow wrongly.** Every rounding in 2Sum,
@@ -265,7 +265,7 @@ The checks allocate nothing and are `no_std`.
 
 `DoubleWord::exp_split(x)` returns `(value, n)` with `exp(x) ≈ value · 2^n`
 for a double-word `x = hi + lo` with `|hi| < 1455`. Otherwise, NaNs and
-infinities included, it returns `None`. `value` is a double-word number in
+infinities in either word included, it returns `None`. `value` is a double-word number in
 `[0.9996, 2.0008)` and `n` an integer in `[-2100, 2099]`. The scale stays with
 the caller, so `value · 2^n` may lie outside binary64's range.
 
@@ -332,8 +332,10 @@ varies with the target (ADR 0002). It is a hardware fused multiply-add in
 builds that target one, and one runtime dispatch per call into an FMA-enabled
 body on x86-64 with `simd` and `std`. Elsewhere it is Dekker's algorithm. On
 `two_prod`'s proved domain they return the same words. The unit tests compare
-all three on 100,000 inputs, and `scripts/check_fma.sh` requires the FMA
-build's cross-check corpus to be identical.
+all three on 100,000 inputs, `formal/fast/DwExpFused.v` proves that the fused
+error term gives the same result on every double-word input (`exp_with_fused`),
+and `scripts/check_fma.sh` requires the FMA build's cross-check corpus to be
+identical.
 
 ## Machine-checked proofs
 
@@ -514,3 +516,16 @@ arithmetic with the library.
     algorithm, not merely within its bound.
 - **Oracle self-check:** a test confirms the oracle sees inexact sums and
   products, so each check can fail.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `two_sum`, `fast_two_sum`, `two_prod` exact on their domains | proved | `two_sum_ieee`, `fast_two_sum_ieee`, `two_prod_ieee` | the stated domain |
+| the arithmetic bounds, unchecked and checked | proved | `add_f64_ieee`, `add_ieee`, `mul_ieee`, `div_ieee` and siblings; `CheckedOps.co_*_ok` | the stated ranges for unchecked forms |
+| `from_parts` returns `None` unless a finite double word | proved | `FromParts.from_parts_some`, `from_parts_none` | — |
+| NaN result words | proved | `EftNan.ef_nan_first`, `ef_nan_created` | — |
+| `exp_split` bound `16u²`, ranges; `None` outside the domain | proved | `DwExp.dwexp_ok`, `dwexp_none` | a double-word argument |
+| `exp_split` gives the same words with a fused multiply-add | proved | `DwExpFused.exp_with_fused` | a double-word argument |

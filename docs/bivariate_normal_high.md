@@ -386,7 +386,7 @@ prints the assumptions of each final theorem and the lane checks them against
    assembly expresses is in `[0, 1]`. (e) The
    skip bounds A3 and A4, and the size facts of A6. (f) `Phi` monotone, in `[0, 1]`, in `[0, 1/2]` for arguments `<= 0`,
    and locally Lipschitz: `|Phi x1 - Phi x2| <= |x1 - x2| exp(-min(|x1|, |x2|)^2 / 2) / 2.5066`
-   for `x1, x2 <= 0`.
+   for `x1, x2 <= 0`. `BvnLibrary` discharges (f) for the library's `norm_cdf`.
 3. **Tables** (proved, `BvnGaussTables.panel_tables`; a hypothesis `BvnHighJoin.table_near` of the
    theorems of `BvnHighJoin` and `BvnPublic`, discharged in `BvnBounds`). The tabulated unit squares
    and weights are within relative `u` of those of roots of `P_15` and `P_16` with their Gauss

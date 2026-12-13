@@ -290,3 +290,44 @@ Proof.
   - destruct (lf_forward_none _ _ _ _ F) as [j [Hj E]]. exists j. split; [exact Hj | ].
     unfold scal_solve. rewrite E. reflexivity.
 Qed.
+
+(** * The batch
+
+    [solve_many_into] takes whole chunks of columns, widest first, and finishes
+    with the scalar recurrence.  Under every such choice of widths it refuses
+    exactly when some column's scalar solve refuses, and otherwise returns every
+    column's scalar solution.  A column is taken as a function of its row. *)
+
+From Binary64 Require LaneDriver.
+
+Definition column (n : nat) (c : nat -> f64) : list f64 := map c (seq 0 n).
+
+Definition solve_column (n : nat) (lower pivots upper : list f64) (c : nat -> f64)
+  : option (list f64) :=
+  match scal_solve lower pivots upper (column n c) with inr x => Some x | inl _ => None end.
+
+Definition solve_chunk (n : nat) (lower pivots upper : list f64) (w : nat) (x : nat -> nat -> f64)
+  : option (nat -> list f64) :=
+  match lane_solve w lower pivots upper (map (fun i j => x j i) (seq 0 n)) with
+  | Some X => Some (fun j => col X j)
+  | None => None
+  end.
+
+Lemma col_chunk n (x : nat -> nat -> f64) j : col (map (fun i k => x k i) (seq 0 n)) j = column n (x j).
+Proof. unfold col, column. rewrite map_map. reflexivity. Qed.
+
+Theorem tridiagonal_batch_ok n lower pivots upper pad plan columns :
+  LaneDriver.drive_opt (solve_column n lower pivots upper) (solve_chunk n lower pivots upper) pad
+    plan columns
+  = LaneDriver.all (solve_column n lower pivots upper) columns.
+Proof.
+  apply LaneDriver.drive_opt_ok.
+  - intros w x out H j Hj. unfold solve_chunk in H.
+    destruct (lane_solve w lower pivots upper _) as [X | ] eqn:E; [ | discriminate].
+    injection H as <-. unfold solve_column.
+    rewrite <- col_chunk, (lane_solve_some _ _ _ _ _ _ E j Hj). reflexivity.
+  - intros w x H. unfold solve_chunk in H.
+    destruct (lane_solve w lower pivots upper _) as [X | ] eqn:E; [discriminate | ].
+    destruct (lane_solve_none _ _ _ _ _ E) as [j [Hj F]]. exists j. split; [exact Hj | ].
+    unfold solve_column. rewrite <- col_chunk, F. reflexivity.
+Qed.

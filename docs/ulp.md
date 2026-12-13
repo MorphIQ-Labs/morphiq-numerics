@@ -123,3 +123,14 @@ language and IEEE 754 define them.
 internal cross-check corpus, which holds both ends and the least significand step
 of every binade of both signs, infinities and NaNs included, and seeded random
 words and pairs.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `ulp` is the spacing of the binade, `ulp(±0)`, `±∞`, NaN | proved | `UlpOps.u_ulp_binade`, `u_ulp_finite`, `u_ulp_zero`, `u_ulp_infinite`, `u_ulp_nan` | — |
+| it equals `next_up(|x|) − |x|` below the largest magnitude | proved | `UlpSpacing.u_ulp_next_up_sub` | `next_up` of a non-negative value is the next encoding |
+| `ordered_bits` orders, is onto and adjacent | proved | `UlpOps.u_ordered_compare`, `u_ordered_onto`, `u_ordered_adjacent`, `u_ordered_infinities`, `u_ordered_nan`, `u_ordered_range` | — |
+| `ulps_between` is `None` only for NaN | proved | `UlpOps.u_ulps_between_spec` | — |

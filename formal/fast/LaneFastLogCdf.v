@@ -179,3 +179,18 @@ Proof.
   destruct (llc_active x i) eqn:A; [exact (V eq_refl) | ].
   unfold fast_logcdf_entry64. rewrite llc_screen, A. reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem fast_log_cdf_slice_ok fma pad plan xs :
+  LaneDriver.drive (fast_logcdf_entry64) pad
+    (fun w x => llc_out fma w x) plan xs
+  = List.map (fast_logcdf_entry64) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply llc_out_ok, H.
+Qed.

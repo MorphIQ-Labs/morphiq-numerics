@@ -140,6 +140,85 @@ let compute op args =
        | [a; b] ->
            String.concat " " (List.map show_bits (x_ulp (z_of_u64 (hex a)) (z_of_u64 (hex b))))
        | _ -> failwith "ulp takes two binary64 words")
+  | "slice_exp" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 0) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_exp2" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 1) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_expm1" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 2) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_ln" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 3) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_ln1p" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 4) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_log2" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 5) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_log10" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 6) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_sin" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 7) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_cos" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 8) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_tan" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 9) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_asin" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 10) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_asinh" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 11) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_erfcx" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 12) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_normal_pdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 13) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_normal_cdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 14) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_normal_ccdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 15) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_normal_centered" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 16) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_normal_log_cdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 17) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_fast_exp" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 18) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_fast_exp_coarse" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 19) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_fast_ln" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 20) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_fast_cdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 21) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_fast_log_cdf" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 22) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_atan2" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 23) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_sincos" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 24) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_bvn_each" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 25) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "slice_bvn_one" ->
+      String.concat " " (List.map show_bits (x_slice (z_of_int 26) (List.map (fun x -> z_of_u64 (hex x)) args)))
+  | "log_sum_exp_pairs" ->
+      let rec pairs = function
+        | a :: b :: rest ->
+            x_log_sum_exp [z_of_u64 (hex a); z_of_u64 (hex b)] :: pairs rest
+        | _ -> [] in
+      String.concat " " (List.map show_bits (pairs args))
+  | "from_parts" ->
+      (match args with
+       | [a; b] -> String.concat " " (List.map show_bits (x_from_parts (z_of_u64 (hex a)) (z_of_u64 (hex b))))
+       | _ -> failwith "from_parts takes two words")
+  | "absolute_bound_bvn" -> show_bits x_absolute_bound_bvn
+  | "bound_bvn" ->
+      (match args with
+       | [r] -> show_bits (x_bound_bvn (z_of_u64 (hex r)))
+       | _ -> failwith "bound_bvn takes a correlation")
+  | "bounded_bvn" ->
+      (match args with
+       | [x; y; r] ->
+           String.concat " " (List.map show_bits
+             (x_bounded_bvn (z_of_u64 (hex x)) (z_of_u64 (hex y)) (z_of_u64 (hex r))))
+       | _ -> failwith "bounded_bvn takes three words")
+  | "fast_normal_pair" ->
+      (match args with
+       | [a; b] -> String.concat " " (List.map show_bits (x_fast_normal_pair (z_of_u64 (hex a)) (z_of_u64 (hex b))))
+       | _ -> failwith "fast_normal_pair takes two words")
   | "lanes_exp" ->
       String.concat " " (List.map show_bits (x_lanes_exp (List.map (fun x -> z_of_u64 (hex x)) args)))
   | "lanes_expm1" ->

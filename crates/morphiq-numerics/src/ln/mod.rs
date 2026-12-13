@@ -39,6 +39,9 @@ const DEGREE: usize = RECIPROCALS.len();
 ///
 /// `ln(±0) = −∞`, `ln(+∞) = +∞` and `ln(1) = +0`; a NaN, a negative `x` and
 /// `−∞` give NaN.
+///
+/// Correct rounding is proved assuming the published worst-case distance for `ln`,
+/// which is cited, not proved (`docs/ln.md`, Assurance).
 #[must_use]
 pub fn ln(x: f64) -> f64 {
     if x.is_nan() {

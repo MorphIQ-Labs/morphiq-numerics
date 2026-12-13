@@ -227,12 +227,11 @@ streams, jumps, uniforms and pairs, on the internal cross-check corpus.
     `jump` and `long_jump` produce `M^(2^128) s` and `M^(2^192) s`;
   - separately, it evaluates the generated polynomials, `J(M) s` as the xor of
     the states `M^i s` whose coefficient is set, and checks the jumps match them.
-    So the embedded constants are the generator's.
+    So the embedded constants are the generator's. That verifies the generated
+  polynomials independently of the generator.
 - **Generator replay:** `scripts/check_generators.sh` (the `check / generators`
   CI job) reruns every generator with `--check`, and requires each committed
   fixture to match a fresh generation byte for byte.
-
-  That verifies the generated polynomials independently of the generator.
 - **Seeding:** never the all-zero state over 10,002 seeds; `from_state` refuses
   zero.
 - **Uniforms:** exact at both ends and at `½`; `unit_open` is symmetric and never
@@ -245,3 +244,16 @@ streams, jumps, uniforms and pairs, on the internal cross-check corpus.
   boundary and its neighbours, and at its greatest value) and the first 256 pairs of both
   streams from six seeds (`crates/reference/tests/box_muller.rs`). The
   determinism digest's `normal_pair` section runs on every target.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the generators reproduce the published sequences | tested | independent implementation and extraction | — |
+| seeding never gives the all-zero state; `from_state` refuses exactly it | proved | `RandomStreams.rs_seed_nonzero`, `rs_from_state_spec`, `rs_step_injective_zero` | — |
+| `jump` and `long_jump` advance by `2^128` and `2^192` | proved | `RandomStreams.rs_jump_ok`, `rs_long_jump_ok` | — |
+| period `2^256 − 1`, blocks do not overlap | cited | Blackman and Vigna | — |
+| the uniforms are exact, in range, `unit_open` symmetric | proved | `RandomStreams.rs_closed_open_ok`, `rs_open_ok`, `rs_open_symmetric` | — |
+| `normal_pair` returns the specified bits | proved, cited, computed | `NormalPairStrong.np_pair_ok` | `sin`, `cos`, `ln` worst cases; the exhaustive small-angle `sin` check |

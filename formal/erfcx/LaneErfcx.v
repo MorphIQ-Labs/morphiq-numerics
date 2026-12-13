@@ -252,3 +252,18 @@ Proof.
   destruct (W =? 2)%nat; [reflexivity | ].
   exact (mixed_ok W fma x i Hi).
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem erfcx_slice_ok fma pad plan xs :
+  LaneDriver.drive (erfcx_entry64) pad
+    (fun w x => erfcx_out w fma x) plan xs
+  = List.map (erfcx_entry64) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply erfcx_lanes_ok, H.
+Qed.

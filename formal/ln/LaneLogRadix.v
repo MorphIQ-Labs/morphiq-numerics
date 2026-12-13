@@ -390,3 +390,26 @@ Proof.
   exact (rx_gen log2_fast log2_accurate_result _ i (x i) h l
     (radix_regular_screen (x i) Fx Px Nx) V (ltac:(unfold log2_fast; rewrite LV; reflexivity)) A).
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem log2_slice_ok fma pad plan xs :
+  LaneDriver.drive (log2_entry) pad
+    (fun _ x => log2_out fma x) plan xs
+  = List.map (log2_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply log2_lanes_ok.
+Qed.
+
+Theorem log10_slice_ok fma pad plan xs :
+  LaneDriver.drive (log10_entry) pad
+    (fun _ x => log10_out fma x) plan xs
+  = List.map (log10_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply log10_lanes_ok.
+Qed.

@@ -84,9 +84,9 @@ This computes `y = ln Σᵢ e^(xᵢ)`.
 treated as zero mass, however small `e^(xᵢ)` would be in binary64.
 `log_sum_exp(&[-800.0])` is `−800`, not `−∞`.
 
-The result never overflows. It is at most `max(x) + ln n`, and for
-`max(x) ≤ f64::MAX` that rounds to at most `f64::MAX`, because
-`ln n ≪ ulp(f64::MAX)/2`.
+The result never overflows. The exact value is at most `max(x) + ln n`; the
+computed one is that within the final rounding and the bound of §4, and is
+finite for `max(x) ≤ f64::MAX` because `ln n ≪ ulp(f64::MAX)/2`.
 
 ### `log_sum_exp_pairs<const N: usize>(x: &[[f64; 2]; N]) -> [f64; N]`
 
@@ -219,8 +219,9 @@ Proposition 4.5's bound applies unchanged. The summands are bounded by
 `n ≤ 2^1019`, which keeps every `two_sum` in its domain.
 
 **Decision 5: summation order is index order, skipping `j`.** The result is
-deterministic for a given slice. A permutation of the slice changes it by at
-most the bound, not necessarily by zero.
+deterministic for a given slice. Two orders of one slice are each within the
+bound of the exact value, so they differ by at most twice the bound, not
+necessarily by zero.
 
 **Decision 7: lane evaluation returns the same bits.** With the `simd`
 feature, the exponentials of step 3, and `log_sum_exp_pairs`' `ln_1p`s of
@@ -649,6 +650,22 @@ covered in [log_normalize.md](log_normalize.md#machine-checked).
 
 The theorems are in the kernel axiom audit, and the formal job compares the
 extracted `log_diff_exp`, `log_sum_exp` and pair normalization with the Rust
-code bit for bit on the internal cross-check corpus. Not covered: the `simd`
-lane paths, including `log_sum_exp_pairs` in lanes (decision 7; §9's tests
-compare them with the scalar path), and the compiler and processor.
+code bit for bit on the internal cross-check corpus. The `simd` lane
+paths, `log_sum_exp_pairs` and the batched `log_sum_exp_and_normalize`
+included, return the scalar model's words (`formal/ln/LaneLogSpace.v`), with the
+slice-driver limit of [assurance.md](assurance.md). Not covered: the compiler
+and processor.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| `log_sum_exp` special values and the pair form | proved | `LogSumExp.log_sum_exp_first_nan`, `log_sum_exp_infinite`, `log_sum_exp_zero_mass`, `log_sum_exp_single`, `pair_is_general` | — |
+| `log_sum_exp` bound, up to `2^20 + 1` finite elements | proved, cited | `LogSumExp.log_sum_exp_bounded` | `exp` worst cases |
+| never overflows, any length | proved, cited | `LogSumExpTotal.log_sum_exp_never_overflows` | `exp` worst cases |
+| `log_diff_exp` bound and special values | proved, cited | `LogDiffExp.log_diff_exp_bounded`, `LogDiffExpSpecial` and the `log_diff_exp_*` cells | `exp` and `ln` worst cases for the bound |
+| pair normalization: the log-sum, refusals and formula | proved, cited | `LogNormalize.and_normalize_sum` and its siblings | `exp` worst cases |
+| lane paths and the batched forms return the scalar results | proved (driver segmentation tested) | `LaneLogSpace.lanes_log_sum_exp_ok`, `lanes_pairs_ok`, `lanes_and_normalize_ok` | — |
+| two orders of a slice differ by at most twice the bound | proved | follows from `log_sum_exp_bounded` | its conditions |

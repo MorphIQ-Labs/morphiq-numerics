@@ -2,7 +2,7 @@
     (crates/morphiq-numerics/src/double_word/exp.rs): its binary64 transcription
     and the published bound, relative [16u^2], [u = 2^-53]. Derivation in
     docs/double-word.md#exponential. *)
-From Coq Require Import Reals ZArith Lia Lra Psatz List.
+From Coq Require Import Reals ZArith Lia Lra Psatz List Bool.
 From Flocq Require Import Core Relative IEEE754.Binary IEEE754.Bits.
 From Binary64 Require Import Binary64Add Binary64Mul IEEE64 IEEE64Add IEEE64Mul IEEE64Eft
   Grid Encodings RoundingGaps RoundingCore RoundingTest.
@@ -57,7 +57,7 @@ Definition dwexp_horner (rh rl : f64) : f64 * f64 :=
     (dwexp_step 4 rh rl (dwexp_step 5 rh rl (dwexp_step 6 rh rl (dwx_c7_hi, dwx_c7_lo))))))).
 
 Definition dwexp64 (xh xl : f64) : option (f64 * f64 * Z) :=
-  if dwx_lt (b64_abs xh) dwx_limit then
+  if dwx_lt (b64_abs xh) dwx_limit && is_finite 53 1024 xl then
     if dwx_lt (b64_abs xh) dwx_tiny then
       let '(zh, zl) := add_f64_64 xh xl dwx_c0_hi in Some (zh, zl, 0%Z)
     else
@@ -1070,6 +1070,7 @@ Proof.
   assert (Lt : dwx_lt (b64_abs xh) dwx_limit = true)
     by (apply (dwx_lt_true _ _ (dwx_abs_finite _ Fh) dwx_limit_finite); rewrite Absf, Lim; exact Hx).
   unfold dwexp64. rewrite Lt.
+  assert (Fl' : is_finite 53 1024 xl = true) by exact Fl. rewrite Fl'. cbn [andb].
   destruct (dwx_lt (b64_abs xh) dwx_tiny) eqn:Tn.
   { apply (dwx_lt_true _ _ (dwx_abs_finite _ Fh) dwx_tiny_finite) in Tn. rewrite Absf in Tn.
     pose proof (dwexp_tiny_ok xh xl Fh Fl E Tn) as T.
@@ -1233,14 +1234,15 @@ Proof.
 Qed.
 
 (** Outside the domain, including NaNs and infinities, the result is [None]. *)
-Theorem dwexp_none xh xl : ~ (finite xh /\ Rabs (B xh) < 1455) -> dwexp64 xh xl = None.
+Theorem dwexp_none xh xl : ~ (finite xh /\ finite xl /\ Rabs (B xh) < 1455) -> dwexp64 xh xl = None.
 Proof.
   intros H. unfold dwexp64.
   destruct (dwx_lt (b64_abs xh) dwx_limit) eqn:L; [ | reflexivity].
+  destruct (is_finite 53 1024 xl) eqn:Fl; [ | reflexivity].
   exfalso. apply H.
   assert (Fx : finite xh).
   { destruct xh as [s | s | s pl Hpl | s m e He]; try reflexivity; vm_compute in L; discriminate. }
-  split; [exact Fx | ].
+  split; [exact Fx | split; [reflexivity | ]].
   apply (dwx_lt_true _ _ (dwx_abs_finite _ Fx) dwx_limit_finite) in L.
   unfold b64_abs in L. rewrite B2R_Babs in L.
   assert (B dwx_limit = 1455) by (rewrite dwx_limit_val; apply Rle_antisym; interval with (i_prec 64)).

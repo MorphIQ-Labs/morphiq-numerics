@@ -173,7 +173,8 @@ about that transcription.
 
 **Not covered.** The output slice being unchanged on error follows from the
 code's order (every refusal precedes the first write), which the transcription
-does not model; the tests check it. Also not covered: the `simd` lane paths and
+does not model; the tests check it. The `simd` lane path returns the scalar
+model's words (`formal/ln/LaneLogSpace.v`, `lanes_normalize_ok`). Not covered:
 the compiler and processor. The formal job compares the extracted function with
 the Rust code bit for bit on the internal cross-check corpus, which does not
 include more than `2^20 + 1` finite entries.
@@ -246,3 +247,14 @@ exponential without changing its contract.
 
 The algorithm allocates zero bytes; caller-provided input/output storage and
 the alternative's preallocated scratch are excluded from timed setup.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the bound, the returned radius, nonpositive entries, the total | proved, cited | `LogNormalize.normalize_bounded` | `exp` worst cases |
+| refusals | proved | `LogNormalize.normalize_length_mismatch`, `normalize_zero_mass`, `normalize_invalid`, `normalize_too_many`, `normalize_singleton` | — |
+| which index an unrepresentable entry reports; output unchanged on error | tested | unit tests | — |
+| the lane path returns the scalar results | proved (driver segmentation tested) | `LaneLogSpace.lanes_normalize_ok` | — |

@@ -180,3 +180,18 @@ Proof.
     + rewrite T3. unfold ExpEntry.exp_entry, exp_stages. rewrite S, EA, EB. unfold lane_value. reflexivity.
     + reflexivity.
 Qed.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem exp_slice_ok pad plan xs :
+  LaneDriver.drive (ExpEntry.exp_entry) pad
+    (fun w x => exp_lanes w x) plan xs
+  = List.map (ExpEntry.exp_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i H. apply exp_lanes_ok, H.
+Qed.

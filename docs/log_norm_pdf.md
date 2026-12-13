@@ -208,3 +208,13 @@ The theorems are in the kernel axiom audit, and the formal job compares the
 extracted function with the Rust code bit for bit on the
 internal cross-check corpus. Not covered: the compiler and processor, which are
 assumed to perform IEEE 754 binary64 operations as written.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| correctly rounded outside `[2^−27, 2^500]`, overflow to `−∞` included | proved | `LogNormPdf.log_norm_pdf_outer` | — |
+| within `(1/2 + 2^−50)` ulp in regime M; correctly rounded where the test decides | proved | `LogNormPdf.log_norm_pdf_middle`, `log_norm_pdf_middle_decided` | — |
+| upper bound, symmetry, NaN, infinities | proved | `LogNormPdf.log_norm_pdf_upper`, `log_norm_pdf_symmetric`, `log_norm_pdf_nan`, `log_norm_pdf_infinities` | — |

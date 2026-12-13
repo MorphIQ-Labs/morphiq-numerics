@@ -54,7 +54,7 @@ fn norm_cdf_lanes<K: Simd>(k: K, v: K::F) -> K::F {
 /// `clamp_to_probability` on every lane: NaN passes through.
 #[inline(always)]
 fn clamp_lanes<K: Simd>(k: K, v: K::F) -> K::F {
-    let below = k.lt(v, k.splat(0.0));
+    let below = k.le(v, k.splat(0.0));
     let above = k.lt(k.splat(1.0), v);
     k.select(below, k.splat(0.0), k.select(above, k.splat(1.0), v))
 }

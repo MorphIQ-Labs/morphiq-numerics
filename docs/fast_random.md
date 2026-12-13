@@ -5,8 +5,11 @@
 `fast::random::normal_pair(w1, w2)` uses the same exact word-to-uniform
 mapping and octant fold as [the strong pair](random.md). For every pair of
 `u64` words, each output differs from `random::normal_pair(w1, w2)` by at
-most `2^-38` in absolute value. Outputs are finite. Angular zeros retain
-their signed-zero bits. This is an explicit approximate API; no existing
+most `2^-38` in absolute value. Outputs are finite, each has the strong
+output's sign, and it is zero exactly when the strong output is, with the same
+bits (`formal/fast/FastRandomPair.v`, `fr_pair_ok`, `fr_pair_zero_bits`, under
+the published `sin`, `cos` and `ln` worst cases and the computed small-angle
+`sin` check that the strong pair's proof takes; [random.md](random.md)). This is an explicit approximate API; no existing
 stream method or normal pair changes its selected contract.
 
 `normal_pair_slice(w1, w2, out)` writes the same pair bits as scalar calls.
@@ -123,6 +126,8 @@ radius/output error composition, and
 `FastRandom.bm_pair_ok` applies it to the finite binary64 kernel and strong
 stepwise reference. The octant uses only the shared exact swaps and sign
 changes. `bm_zero_angle` additionally checks the zero-angle sine bits.
+`FastRandomPair.v` composes these with the word mapping, the octant fold and
+the orientation against the strong pair on every word pair.
 
 The independent Sollya checks are in
 `generators/normal_random_poly.sollya`; the Gappa certificates are
@@ -149,3 +154,12 @@ The owning issue/PR records source revisions, checked artifacts, observed
 errors, host/toolchain/features, native timing samples and qualification
 limitations. No end-to-end consumer or universal performance claim follows
 from this derivation. Existing strong APIs retain their complete contracts.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| within `2^−38` of `random::normal_pair` on every word pair; finite; same sign and zeros | proved, cited, computed | `FastRandomPair.fr_pair_ok`, `fr_pair_zero_bits` | `sin`, `cos`, `ln` worst cases; the exhaustive small-angle `sin` check |
+| `normal_pair_slice` writes the scalar pair bits | tested | a scalar loop | — |

@@ -75,6 +75,9 @@ impl LogNormalization {
 /// **The output is unchanged on every error.** In mixed-invalid inputs,
 /// shape is checked first, then input classification in index order, then
 /// output representability in index order.
+///
+/// The bound is proved assuming the published worst-case distances for `exp`,
+/// which are cited, not proved (`docs/log_normalize.md`, Assurance).
 pub fn normalize_log_weights(
     x: &[f64],
     output: &mut [f64],

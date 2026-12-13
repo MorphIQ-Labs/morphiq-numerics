@@ -168,3 +168,14 @@ a new candidate or protocol requires a new declared attempt. Retain exact
 source/settings/input identities and all timing samples under ignored
 `target/` through review. Selection, native results, remaining evidence and
 owner disposition belong to the issue/PR, not to this derivation.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the mixed bound for every finite `x > 0` | proved | `FastLn.fast_ln_public_ok` | — |
+| `ln(1) = +0`, NaN payloads, zeros and infinities | proved | `FastLn.fast_ln_regular_one`, `fast_ln_nan`, `fast_ln_specials` | — |
+| outside the accelerated domain the bits are `elementary::ln`'s | proved | `FastSpecials.fast_ln_outside_domain` | — |
+| slices return the scalar bits | proved (driver segmentation tested) | `LaneFastLn.fast_ln_slice_ok`, `fast_ln_normal_slice_ok` | — |

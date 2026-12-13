@@ -207,3 +207,13 @@ error observations for the timed populations. Host-specific results and
 qualification belong to
 [#285](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/285).
 No engine end-to-end performance or adoption claim is made here.
+
+## Assurance
+
+Labels and the assumptions every proof makes: [assurance.md](assurance.md).
+
+| Guarantee | Level | Theorem or evidence | Assumes |
+| --- | --- | --- | --- |
+| the state encloses the exact sums; refusals are sound | proved | `Moments2Ops.mo_new_ok`, `mo_push_ok`, `mo_merge_ok` | — |
+| each statistic is within its returned radius | proved | `Moments2Ops.mo_mean_ok`, `mo_variance_ok`, `mo_standard_error_ok` | a successful return; success itself is not promised |
+| that constant samples succeed at extreme values; a failed update keeps the state | tested | unit tests | — |

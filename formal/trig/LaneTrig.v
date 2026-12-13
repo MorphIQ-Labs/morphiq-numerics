@@ -822,3 +822,42 @@ Theorem tan_lanes_ok x j : tn_out act_tan x trig_tan_entry j = trig_tan_entry (x
 Proof. apply (tn_out_ok act_tan x act_tan_hact trig_tan_entry j tan_scalar). Qed.
 
 End Lanes.
+
+(** * Slices
+
+    Under every segmentation into chunks and scalar elements ([LaneDriver]), a
+    slice holds the scalar function of every input. *)
+
+From Binary64 Require LaneDriver.
+
+Theorem sin_slice_ok fma pad plan xs :
+  LaneDriver.drive (trig_sin_entry) pad
+    (fun _ x => tr_out fma act_sin x false trig_sin_entry) plan xs
+  = List.map (trig_sin_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply sin_lanes_ok.
+Qed.
+
+Theorem cos_slice_ok fma pad plan xs :
+  LaneDriver.drive (trig_cos_entry) pad
+    (fun _ x => tr_out fma act_cos x true trig_cos_entry) plan xs
+  = List.map (trig_cos_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply cos_lanes_ok.
+Qed.
+
+Theorem sincos_slice_ok fma pad plan xs :
+  LaneDriver.drive (trig_sincos_entry) pad
+    (fun _ x => tr_pair_out fma act_pair x) plan xs
+  = List.map (trig_sincos_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply sincos_lanes_ok.
+Qed.
+
+Theorem tan_slice_ok fma pad plan xs :
+  LaneDriver.drive (trig_tan_entry) pad
+    (fun _ x => tn_out fma act_tan x trig_tan_entry) plan xs
+  = List.map (trig_tan_entry) xs.
+Proof.
+  apply LaneDriver.drive_ok. intros w x i _. apply tan_lanes_ok.
+Qed.

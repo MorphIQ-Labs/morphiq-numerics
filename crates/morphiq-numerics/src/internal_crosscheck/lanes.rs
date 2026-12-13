@@ -1613,4 +1613,127 @@ pub(super) fn write(out: &mut String) {
     );
     fast_lines(out, &mut rng);
     bvn_lines(out, &mut rng);
+    slice_lines(out);
+}
+
+/// The lengths a public slice function is run at: below, at and past every
+/// backend's width, so chunks, narrower backends and a scalar remainder occur.
+const SLICE_LENGTHS: [usize; 9] = [1, 2, 3, 5, 7, 8, 11, 17, 19];
+
+/// One line per length: the public slice function's name, its arguments and the
+/// words it wrote. `formal/extraction` compares them with the slice driver
+/// model (`formal/binary64/LaneDriver.v`) over the extracted lane kernels.
+fn slice_line(out: &mut String, name: &str, args: &[&[f64]], results: &[&[f64]]) {
+    write!(out, "slice_{name}").unwrap();
+    for x in args.iter().flat_map(|a| a.iter()) {
+        write!(out, " {:016x}", x.to_bits()).unwrap();
+    }
+    out.push_str(" :");
+    for y in results.iter().flat_map(|a| a.iter()) {
+        write!(out, " {:016x}", y.to_bits()).unwrap();
+    }
+    out.push('\n');
+}
+
+/// The public slice functions of one argument, each on its kernel's pool.
+fn unary_slices(out: &mut String, rng: &mut SplitMix64) {
+    use crate::elementary as e;
+    use crate::fast;
+    use crate::normal as n;
+    type Slice = fn(&[f64], &mut [f64]);
+    let trig = trig_pool(rng);
+    let cdf = normal_cdf_pool(rng);
+    let functions: [(&str, Slice, Vec<f64>); 25] = [
+        ("exp", e::exp_slice, exp_pool(rng)),
+        ("exp2", e::exp2_slice, exp2_pool(rng)),
+        ("expm1", e::expm1_slice, expm1_pool(rng)),
+        ("ln", e::ln_slice, ln_pool(rng)),
+        ("ln1p", e::ln_1p_slice, ln1p_pool(rng)),
+        ("log2", e::log2_slice, radix_pool(rng, false)),
+        ("log10", e::log10_slice, radix_pool(rng, true)),
+        ("sin", e::sin_slice, trig.clone()),
+        ("cos", e::cos_slice, trig.clone()),
+        ("tan", e::tan_slice, trig),
+        ("asin", e::asin_slice, asin_pool(rng)),
+        ("asinh", e::asinh_slice, asinh_pool(rng)),
+        ("erfcx", n::erfcx_slice, erfcx_pool(rng)),
+        ("normal_pdf", n::norm_pdf_slice, normal_pdf_pool(rng)),
+        ("normal_cdf", n::norm_cdf_slice, cdf.clone()),
+        ("normal_ccdf", n::norm_ccdf_slice, cdf.clone()),
+        ("normal_centered", n::norm_cdf_centered_slice, cdf),
+        (
+            "normal_log_cdf",
+            n::log_norm_cdf_slice,
+            normal_log_cdf_pool(rng),
+        ),
+        ("fast_exp", fast::elementary::exp_slice, fast_exp_pool(rng)),
+        (
+            "fast_exp_coarse",
+            fast::elementary::exp_coarse_slice,
+            fast_exp_pool(rng),
+        ),
+        ("fast_ln", fast::elementary::ln_slice, ln_pool(rng)),
+        ("fast_cdf", fast::normal::norm_cdf_slice, fast_cdf_pool(rng)),
+        (
+            "fast_log_cdf",
+            fast::normal::log_norm_cdf_slice,
+            fast_cdf_pool(rng),
+        ),
+        ("exp_tail", e::exp_slice, exp_pool(rng)),
+        (
+            "fast_exp_tail",
+            fast::elementary::exp_slice,
+            fast_exp_pool(rng),
+        ),
+    ];
+    for (name, function, pool) in functions {
+        let mut start = 0;
+        for len in SLICE_LENGTHS {
+            let x = &pool[start..start + len];
+            let mut y = vec![0.0; len];
+            function(x, &mut y);
+            slice_line(out, name.trim_end_matches("_tail"), &[x], &[&y]);
+            start += len;
+        }
+    }
+}
+
+/// The public slice functions of more than one argument or result.
+fn slice_lines(out: &mut String) {
+    use crate::bivariate_normal::{BivariateNormal, bivariate_norm_cdf_slice};
+    let mut rng = SplitMix64::new(0x6c61_6e65_7300_0002);
+    unary_slices(out, &mut rng);
+    let (ys, xs) = atan2_pool(&mut rng);
+    let sincos = trig_pool(&mut rng);
+    let mut start = 0;
+    for len in SLICE_LENGTHS {
+        let (y, x) = (&ys[start..start + len], &xs[start..start + len]);
+        let mut r = vec![0.0; len];
+        crate::elementary::atan2_slice(y, x, &mut r);
+        slice_line(out, "atan2", &[y, x], &[&r]);
+        let x = &sincos[start..start + len];
+        let (mut s, mut c) = (vec![0.0; len], vec![0.0; len]);
+        crate::elementary::sincos_slice(x, &mut s, &mut c);
+        slice_line(out, "sincos", &[x], &[&s, &c]);
+        start += len;
+    }
+    for (index, len) in SLICE_LENGTHS.into_iter().enumerate() {
+        let points: Vec<(f64, f64, f64)> = (0..len)
+            .map(|_| {
+                let (x, y) = bvn_point(&mut rng);
+                (x, y, 2.0 * unit(&mut rng) - 1.0)
+            })
+            .collect();
+        let x: Vec<f64> = points.iter().map(|p| p.0).collect();
+        let y: Vec<f64> = points.iter().map(|p| p.1).collect();
+        let rho: Vec<f64> = points.iter().map(|p| p.2).collect();
+        let mut r = vec![0.0; len];
+        bivariate_norm_cdf_slice(&x, &y, &rho, &mut r);
+        slice_line(out, "bvn_each", &[&rho, &x, &y], &[&r]);
+        // One correlation in each regime, the table shared by the batch.
+        let shared = [0.0, 1.0, -1.0, 0.1, -0.6, 0.8, 0.95, -0.95, 0.4][index];
+        let table = BivariateNormal::new(shared).expect("a correlation in [-1, 1]");
+        table.cdf_slice(&x, &y, &mut r);
+        slice_line(out, "bvn_one", &[&[shared], &x, &y], &[&r]);
+    }
 }
