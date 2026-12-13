@@ -782,6 +782,64 @@ fn step(g: &Grid, maturity: f64, steps: usize, theta: f64, confirm_cap: usize) -
     result
 }
 
+fn price(p: &Params) -> String {
+    let m = p.nodes;
+    let g = grid(p);
+    let dt = p.maturity / p.steps as f64;
+    let (implicit, explicit) = (p.theta * dt, (1.0 - p.theta) * dt);
+    let lower: Vec<f64> = (1..m).map(|i| implicit * g.before[i]).collect();
+    let diagonal: Vec<f64> = (0..m).map(|i| 1.0 + implicit * g.centre[i]).collect();
+    let upper: Vec<f64> = (0..m - 1).map(|i| implicit * g.after[i]).collect();
+    let (mut pivots, mut normalized) = (vec![0.0; m], vec![0.0; m - 1]);
+    let factors = DominantTridiagonal::new(&lower, &diagonal, &upper)
+        .expect("dominant")
+        .factor_into(&mut pivots, &mut normalized)
+        .expect("factors");
+    let obstacle = &g.payoff[1..=m];
+    let mut value = g.payoff.clone();
+    let (mut rhs, mut out) = (vec![0.0; m], vec![0.0; m]);
+    let (mut work_pivots, mut work_upper) = (vec![0.0; m], vec![0.0; m - 1]);
+    let (mut sweeps, mut policy, mut most) = (0, 0, 0);
+    for step in 0..p.steps {
+        for i in 0..m {
+            let t = i + 1;
+            rhs[i] = value[t]
+                - explicit
+                    * (g.before[i] * value[t - 1]
+                        + g.centre[i] * value[t]
+                        + g.after[i] * value[t + 1]);
+        }
+        rhs[0] -= implicit * g.before[0] * value[0];
+        rhs[m - 1] -= implicit * g.after[m - 1] * value[m + 1];
+        let solved = factors.solve_obstacle_policy_into(
+            &rhs,
+            obstacle,
+            &mut work_pivots,
+            &mut work_upper,
+            &mut out,
+        );
+        match solved {
+            Ok(0) => sweeps += 1,
+            Ok(solves) => {
+                policy += 1;
+                most = most.max(solves);
+            }
+            Err(error) => return format!("{{\"error\":\"{error:?} at step {step}\"}}"),
+        }
+        value[1..=m].copy_from_slice(&out);
+    }
+    // The strike is the last node of zero payoff before the exercise side.
+    let at_strike = (0..m + 2)
+        .rfind(|&t| g.payoff[t] == 0.0)
+        .expect("a node at the strike");
+    format!(
+        "{{{},\"value_at_strike\":{:e},\"admitted_sweeps\":{sweeps},\"policy_steps\":{policy},\
+         \"most_policy_solves\":{most}}}",
+        p.json(),
+        value[at_strike]
+    )
+}
+
 fn matrix() -> Vec<Params> {
     // (call, rate, dividend)
     let contracts = [
@@ -1466,6 +1524,32 @@ fn main() {
         }
         Some("adversarial") => adversarial(out_dir, threads, smoke_run),
         Some("witness") => println!("{{{}}}", witness().json()),
+        Some("price") => {
+            // One American option stepped with `solve_obstacle_policy_into`,
+            // each step continuing from the returned solution: the value at
+            // the strike, which sits on a node.
+            let number = |name: &str, default: f64| {
+                option(name).map_or(default, |v| v.parse().expect("a number"))
+            };
+            let p = Params {
+                call: args.iter().any(|a| a == "--call"),
+                rate: number("--rate", 0.05),
+                dividend: number("--dividend", 0.0),
+                volatility: number("--volatility", 0.2),
+                maturity: number("--maturity", 1.0),
+                coordinate: if args.iter().any(|a| a == "--price-grid") {
+                    Coordinate::Price
+                } else {
+                    Coordinate::Log
+                },
+                nodes: number("--nodes", 400.0) as usize,
+                steps: number("--steps", 400.0) as usize,
+                theta: number("--theta", 1.0),
+                offset: 0.0,
+                strike: number("--strike", 100.0),
+            };
+            println!("{}", price(&p));
+        }
         Some("policy-cost") => {
             // Same-host cost of a refused sweep and of the policy route on it:
             // an obstacle met on the middle third of the rows.
@@ -1557,7 +1641,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: obstacle-refusals <put|extension|adversarial|witness|exact-cost|policy-cost> [--out DIR] [--threads N] \
+                "usage: obstacle-refusals <put|extension|adversarial|witness|price|exact-cost|policy-cost> [--out DIR] [--threads N] \
                  [--confirm-cap N] [--smoke [--nodes N]]"
             );
             std::process::exit(2);

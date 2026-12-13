@@ -107,6 +107,12 @@ policy solves, and whether that vector meets the soundness statement exactly:
 at or above the obstacle, residual at least `−2τ` on every row and at most
 `2τ` off the obstacle, in exact arithmetic.
 
+`price` steps one American option with `solve_obstacle_policy_into`, each step
+continuing from the returned solution, and prints the value at the strike and
+how many steps needed policy solves (`--rate`, `--dividend`, `--volatility`,
+`--maturity`, `--nodes`, `--steps`, `--theta`, `--call`, `--price-grid`). It is
+the hook for comparing with another pricer by hand; no comparator runs here.
+
 `policy-cost` times a refused sweep and the policy route on it at orders 100,
 400 and 1600: 15 samples each, reported as median, minimum and maximum
 nanoseconds per row. A local measurement; its output is not committed.
