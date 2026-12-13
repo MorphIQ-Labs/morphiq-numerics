@@ -706,6 +706,76 @@ fn long_distance_rows_keep_each_residue_in_index_order() {
 }
 
 #[test]
+fn strided_and_column_major_rows_keep_each_residue_in_index_order() {
+    // The same independent graph as for long distance rows, here for rows at
+    // run-time strides, including zero, and for column-major row packets:
+    // the first residue's revisit at 33 columns, long rows and their tails.
+    fn graph(terms: impl Iterator<Item = f64>) -> f64 {
+        let mut partials = [0.0_f64; 32];
+        let mut seeded = [false; 32];
+        for (i, term) in terms.enumerate() {
+            let r = i % 32;
+            partials[r] = if seeded[r] { partials[r] + term } else { term };
+            seeded[r] = true;
+        }
+        let mut width = 32;
+        while width > 1 {
+            width /= 2;
+            for k in 0..width {
+                partials[k] = partials[2 * k] + partials[2 * k + 1];
+            }
+        }
+        partials[0]
+    }
+    // Magnitudes within a few binades keep every addition's rounding sensitive
+    // to which partial a term enters and to the merge order.
+    let mut state = 0x0378_0005_0003_0007_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(
+            (state & ((1_u64 << 63) | ((1_u64 << 52) - 1))) | ((1020 + (state >> 52) % 6) << 52),
+        )
+    };
+    for columns in (1..=130).chain([257, 1023, 1025]) {
+        for (rs, is) in [(2, 3), (3, 2), (0, 5), (7, 0), (5, 9)] {
+            let span = |stride: usize| (columns - 1) * stride + 1;
+            let re: std::vec::Vec<_> = (0..span(rs)).map(|_| next()).collect();
+            let im: std::vec::Vec<_> = (0..span(is)).map(|_| next()).collect();
+            let expected = graph((0..columns).map(|c| {
+                let (a, b) = (re[c * rs], im[c * is]);
+                a * a + b * b
+            }));
+            let real = RowBatch::strided(&re, 1, columns, 0, rs).unwrap();
+            let imaginary = RowBatch::strided(&im, 1, columns, 0, is).unwrap();
+            let mut out = [0.0];
+            complex_energy_rows_into(real, imaginary, &mut out).unwrap();
+            assert_eq!(out[0].to_bits(), expected.to_bits(), "{columns}/{rs}/{is}");
+        }
+        // Column-major packets: full and partial, short and long rows.
+        for rows in [1, 2, 3, 4, 5, 7, 8, 9, 17] {
+            let re: std::vec::Vec<_> = (0..rows * columns).map(|_| next()).collect();
+            let im: std::vec::Vec<_> = (0..rows * columns).map(|_| next()).collect();
+            let mut out = vec![0.0; rows];
+            complex_energy_rows_into(
+                RowBatch::column_major(&re, rows, columns).unwrap(),
+                RowBatch::column_major(&im, rows, columns).unwrap(),
+                &mut out,
+            )
+            .unwrap();
+            for (r, value) in out.into_iter().enumerate() {
+                let expected = graph((0..columns).map(|c| {
+                    let (a, b) = (re[c * rows + r], im[c * rows + r]);
+                    a * a + b * b
+                }));
+                assert_eq!(value.to_bits(), expected.to_bits(), "{columns}x{rows}/{r}");
+            }
+        }
+    }
+}
+
+#[test]
 fn singleton_distance_preserves_independent_outputs_and_special_bits() {
     let smallest_square_root = f64::from_bits(0x1e60_0000_0000_0000); // 2^-537
     let tiny = f64::from_bits(0x1e50_0000_0000_0000); // 2^-538

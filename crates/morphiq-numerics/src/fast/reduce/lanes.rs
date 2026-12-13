@@ -60,18 +60,25 @@ fn column_subtree8<S: Simd>(s: S, first: S::F, terms: &mut ColumnTerms<'_, '_>) 
     s.add(left, s.add(ef, gh))
 }
 
-/// One complete packet of independent rows. All additions are pointwise:
-/// unlike the within-row kernels, this path never horizontally combines lanes.
+/// One packet of independent rows from `row`: `S::LANES` rows, or with
+/// `LAST` the rows that remain. All additions are pointwise: unlike the
+/// within-row kernels, this path never horizontally combines lanes. Lanes past
+/// the last row load `+0` and are not results.
 #[inline(always)]
-pub(super) fn column_rows<S: Simd>(
+pub(super) fn column_rows<S: Simd, const LAST: bool>(
     s: S,
     real: crate::reduce::ColumnMajorRows<'_>,
     imaginary: crate::reduce::ColumnMajorRows<'_>,
     row: usize,
 ) -> S::F {
-    let end = row.checked_add(S::LANES).expect("full row packet");
+    let end = if LAST {
+        real.rows()
+    } else {
+        row.checked_add(S::LANES).expect("full row packet")
+    };
     // Carry the packet bound into the arithmetic's feature-enabled body.
     // These are packet checks, not revalidation of each logical element.
+    assert!(row < end && end - row <= S::LANES);
     assert!(end <= real.rows() && end <= imaginary.rows());
     let mut terms = ColumnTerms {
         real: real.columns(),
@@ -84,6 +91,78 @@ pub(super) fn column_rows<S: Simd>(
     let c = column_subtree8(s, terms.next(s), &mut terms);
     let d = column_subtree8(s, terms.next(s), &mut terms);
     s.add(s.add(a, b), s.add(c, d))
+}
+
+/// One packet of independent rows with more than 33 columns, as for
+/// [`column_rows`]. Residue `r` accumulates columns `r, r + 32, ...` in order;
+/// each quarter of the residues is one pass over its own columns, so its eight
+/// partial vectors stay in registers. The merge is pointwise.
+#[inline(always)]
+pub(super) fn column_rows_long<S: Simd, const LAST: bool>(
+    s: S,
+    real: crate::reduce::ColumnMajorRows<'_>,
+    imaginary: crate::reduce::ColumnMajorRows<'_>,
+    row: usize,
+) -> S::F {
+    let end = if LAST {
+        real.rows()
+    } else {
+        row.checked_add(S::LANES).expect("full row packet")
+    };
+    assert!(row < end && end - row <= S::LANES);
+    assert!(end <= real.rows() && end <= imaginary.rows());
+    let packet = ColumnPacket {
+        real,
+        imaginary,
+        row,
+        end,
+    };
+    let columns = real.column_count();
+    assert!(columns == imaginary.column_count() && columns > super::PARTIALS);
+    let a = packet.quarter(s, 0, columns);
+    let b = packet.quarter(s, 8, columns);
+    let c = packet.quarter(s, 16, columns);
+    let d = packet.quarter(s, 24, columns);
+    s.add(s.add(a, b), s.add(c, d))
+}
+
+#[derive(Clone, Copy)]
+struct ColumnPacket<'a, 'b> {
+    real: crate::reduce::ColumnMajorRows<'a>,
+    imaginary: crate::reduce::ColumnMajorRows<'b>,
+    row: usize,
+    end: usize,
+}
+
+impl ColumnPacket<'_, '_> {
+    #[inline(always)]
+    fn term<S: Simd>(self, s: S, column: usize) -> S::F {
+        let re = s.load_partial(&self.real.column(column)[self.row..self.end]);
+        let im = s.load_partial(&self.imaginary.column(column)[self.row..self.end]);
+        s.add(s.mul(re, re), s.mul(im, im))
+    }
+
+    /// The eight-leaf subtree root of residues `lo..lo + 8`.
+    #[inline(always)]
+    fn quarter<S: Simd>(self, s: S, lo: usize, columns: usize) -> S::F {
+        const P: usize = super::PARTIALS;
+        let mut p: [S::F; 8] = core::array::from_fn(|i| self.term(s, lo + i));
+        for block in 1..columns / P {
+            let start = block * P + lo;
+            p = core::array::from_fn(|i| s.add(p[i], self.term(s, start + i)));
+        }
+        // Absent tail residues retain their partials' bits, not RN(old + zero).
+        let (start, tail) = (columns / P * P + lo, columns % P);
+        let p: [S::F; 8] = core::array::from_fn(|i| {
+            if lo + i < tail {
+                s.add(p[i], self.term(s, start + i))
+            } else {
+                p[i]
+            }
+        });
+        let left = s.add(s.add(p[0], p[1]), s.add(p[2], p[3]));
+        s.add(left, s.add(s.add(p[4], p[5]), s.add(p[6], p[7])))
+    }
 }
 
 #[inline(always)]

@@ -489,9 +489,7 @@ fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f6
             run_pair_rows(pairs, out);
             return;
         }
-        if real.columns() <= PARTIALS + 1
-            && let Some((real, imaginary)) =
-                real.column_major_rows().zip(imaginary.column_major_rows())
+        if let Some((real, imaginary)) = real.column_major_rows().zip(imaginary.column_major_rows())
         {
             run_column_rows(real, imaginary, out);
             return;
@@ -732,28 +730,51 @@ impl WithSimd for ColumnRows<'_, '_, '_> {
     fn with<S: Simd>(self, s: S) {
         let real = self.real.view();
         let imaginary = self.imaginary.view();
-        let full = self.out.len() / S::LANES * S::LANES;
-        for row in (0..full).step_by(S::LANES) {
-            let mut values = [0.0; 8];
+        let rows = self.out.len();
+        let long = real.columns() > PARTIALS + 1;
+        let mut packets = self.out.chunks_exact_mut(S::LANES);
+        for (packet, out) in packets.by_ref().enumerate() {
+            let row = packet * S::LANES;
             // This body is already inside dispatch's feature envelope.
-            let packet = lanes::column_rows(s, self.real, self.imaginary, row);
-            s.store_partial(packet, &mut values[..S::LANES]);
-            for (lane, &fast) in values[..S::LANES].iter().enumerate() {
-                self.out[row + lane] = if fast.is_finite() {
-                    fast
-                } else {
-                    complex_row_fallback(fast, &real, &imaginary, row + lane)
-                };
-            }
-        }
-        for (row, value) in self.out.iter_mut().enumerate().skip(full) {
-            let fast = complex_core(real, imaginary, row);
-            *value = if fast.is_finite() {
-                fast
+            let fast = if long {
+                lanes::column_rows_long::<S, false>(s, self.real, self.imaginary, row)
             } else {
-                complex_row_fallback(fast, &real, &imaginary, row)
+                lanes::column_rows::<S, false>(s, self.real, self.imaginary, row)
             };
+            column_results(s, fast, out, &real, &imaginary, row);
         }
+        // Fewer rows than lanes remain: one packet whose loads are masked to
+        // the rows that exist, so no remaining row takes a strided path.
+        let out = packets.into_remainder();
+        if !out.is_empty() {
+            let row = rows - out.len();
+            let fast = if long {
+                lanes::column_rows_long::<S, true>(s, self.real, self.imaginary, row)
+            } else {
+                lanes::column_rows::<S, true>(s, self.real, self.imaginary, row)
+            };
+            column_results(s, fast, out, &real, &imaginary, row);
+        }
+    }
+}
+
+#[inline(always)]
+fn column_results<S: Simd>(
+    s: S,
+    fast: S::F,
+    out: &mut [f64],
+    real: &RowBatch<'_>,
+    imaginary: &RowBatch<'_>,
+    row: usize,
+) {
+    let mut values = [0.0; 8];
+    s.store_partial(fast, &mut values[..S::LANES]);
+    for (lane, (value, &fast)) in out.iter_mut().zip(&values).enumerate() {
+        *value = if fast.is_finite() {
+            fast
+        } else {
+            complex_row_fallback(fast, real, imaginary, row + lane)
+        };
     }
 }
 
