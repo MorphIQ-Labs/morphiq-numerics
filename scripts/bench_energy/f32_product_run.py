@@ -1,8 +1,8 @@
 """Run one frozen product stage; retain failures, never resume/retry it.
 
-ARM products run every stage. x86 products run only the untimed preflight:
-their screening order is not yet approved, and the original thirty-cell
-screen map is defined for the two ARM products alone.
+ARM products run as the approved pair. Each x86 product runs its own screen
+and confidence stages under x86_schedule(): the approved ARM rules applied per
+product, starting from the original thirty-cell map's cells of its build.
 """
 import argparse
 import hashlib
@@ -24,6 +24,33 @@ from f32_products import (
     OPERATIONS, cell_key, initial_cost_gate, schedule, screen_mapping, stopping_policy,
 )
 from f32_run import PROCESSES, ROOT, ROUNDS, require_pinned_python, upper_ratio
+
+
+def x86_schedule():
+    """Per-product x86 screening: the approved ARM rules applied per product."""
+    return dict(
+        id="x86-per-product-screen-v1",
+        initial="original thirty-cell map, the product's build only (default or simd), original order",
+        then="remaining required cells of the product, then its measurable diagnostics, generated order",
+        nonblocking="the product's mapped original cells 19/20 when unmatched-overflow-diagnostic",
+        caps_seconds=dict(screen_per_product=7200, confidence_per_product=14400),
+        stopping_policy=stopping_policy()["id"],
+    )
+
+
+def x86_initial(cells, product):
+    """The original screen cells of the product's build, mapped to it."""
+    build = "default" if PRODUCT_SPECS[product]["features"] == "default" else "simd"
+    by_key = {cell_key(c): c for c in cells if c["product"] == product}
+    return [dict(by_key[(product,)+cell_key(mapped)[1:]], original_screen_index=mapped["index"],
+                 old_operation=mapped["old_operation"], old_measurements_transferred=False)
+            for mapped in screen_mapping() if mapped["build"] == build]
+
+
+def x86_cost_gate(cell):
+    # The mapped original cells 19/20 keep their approved nonblocking role.
+    return not (cell.get("original_screen_index") in (19, 20)
+                and cell["classification"] == "unmatched-overflow-diagnostic")
 
 
 def validate_inventory(inventory):
@@ -135,15 +162,23 @@ def validate_summary(summary, cell, stage, products=PRODUCTS[:2]):
     return qualified if stage == "confidence" else continuation
 
 
-def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256):
+def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256, product=None):
     expected_stage = "preflight" if stage == "screen" else "screen"
+    x86 = product in PRODUCTS[2:]
+    prior_products = tuple(prior.get("products") or PRODUCTS[:2])
+    workers = ({p: prior.get("worker_sha256", {}).get(p) for p in identities} if x86
+               else prior.get("worker_sha256"))
     if (prior.get("stage") != expected_stage or prior.get("status") != "completed"
             or prior.get("qualified") is not False
             or prior.get("stopping_policy") != stopping_policy()
-            or prior.get("worker_sha256") != identities
-            or prior.get("inventory_sha256") != inventory_sha256):
+            or workers != identities
+            or prior.get("inventory_sha256") != inventory_sha256
+            or (x86 and (product not in prior_products
+                         or (expected_stage == "screen" and prior.get("product") != product)))):
         raise ValueError("preceding stage is incomplete or belongs to other inputs/workers")
-    expected = planned_cells(inventory, expected_stage)
+    expected = planned_cells(inventory, expected_stage,
+                             product if x86 and expected_stage == "screen" else None,
+                             prior_products if x86 else PRODUCTS[:2])
     results = prior["results"]
     if not expected or len(results) != len(expected):
         raise ValueError("preceding stage has incomplete cell coverage")
@@ -151,7 +186,7 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256)
         if (result["cell"] != cell or type(result["exit_code"]) is not int
                 or result["exit_code"] != 0):
             raise ValueError("preceding stage contains changed, failed or reordered cells")
-        passes = validate_summary(result["summary"], cell, expected_stage)
+        passes = validate_summary(result["summary"], cell, expected_stage, prior_products)
         if cell["classification"] == "required" and not result["summary"]["comparable_domain"]:
             raise ValueError("preceding stage contains an unmatched required cell")
         if expected_stage == "screen" and cost_gate and not passes:
@@ -161,7 +196,19 @@ def validate_prerequisite(prior, inventory, stage, identities, inventory_sha256)
 def planned_cells(inventory, stage, product=None, products=PRODUCTS[:2]):
     cells, initial = inventory["cells"], inventory["initial_screens"]
     if stage != "preflight" and set(products) != set(PRODUCTS[:2]):
-        raise ValueError("only the untimed preflight is approved for x86 products")
+        if not set(products) <= set(PRODUCTS[2:]) or len(products) != 1 or product not in products:
+            raise ValueError("an x86 screen or confidence stage covers exactly one x86 product")
+        mine = [c for c in cells if c["product"] == product]
+        if stage == "confidence":
+            return [(c, True) for c in mine if c["classification"] == "required"]
+        first = x86_initial(cells, product)
+        seen = {cell_key(c) for c in first}
+        return ([(c, x86_cost_gate(c)) for c in first]
+                + [(c, True) for c in mine
+                   if c["classification"] == "required" and cell_key(c) not in seen]
+                + [(c, False) for c in mine
+                   if c["classification"] not in ("required", "not-applicable-outputless-chain")
+                   and cell_key(c) not in seen])
     if stage == "screen":
         return ([(c, initial_cost_gate(c)) for c in initial]
                 + [(c, True) for c in schedule(cells, initial, "additional")]
@@ -187,13 +234,19 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--host-notes", type=Path, required=True)
     parser.add_argument("--stage", choices=("preflight", "screen", "confidence"), required=True)
-    parser.add_argument("--product", choices=PRODUCTS[:2])
+    parser.add_argument("--product", choices=PRODUCTS)
+    parser.add_argument("--cpu", type=int, help="pin each native worker to this CPU (x86 timing)")
     parser.add_argument("--prerequisite", type=Path)
     args = parser.parse_args()
+    x86 = bool(args.product_build)
     if args.stage == "confidence" and args.product is None:
-        parser.error("confidence requires one declared ARM product")
-    if args.stage != "confidence" and args.product is not None:
+        parser.error("confidence requires one declared product")
+    if x86 and args.stage != "preflight" and args.product not in PRODUCTS[2:]:
+        parser.error("an x86 screen or confidence stage names its one x86 product")
+    if not x86 and args.stage != "confidence" and args.product is not None:
         parser.error("preflight/screen cover both ARM products")
+    if x86 and args.stage == "preflight" and args.product is not None:
+        parser.error("the x86 preflight covers every supplied product")
     out = args.out.resolve()
     if not out.is_relative_to(ROOT/"target"):
         parser.error("new attempts must stay under target/")
@@ -212,8 +265,8 @@ def main():
             builds[product] = Path(directory).resolve()
             if json.loads((builds[product]/"build.json").read_text()).get("product") != product:
                 parser.error(f"{directory} was not built for {product}")
-        if args.stage != "preflight":
-            parser.error("only the untimed preflight is approved for x86 products")
+        if args.stage != "preflight" and set(builds) != {args.product}:
+            parser.error("an x86 screen or confidence stage takes only its product's build")
     elif args.build_default and args.build_simd:
         builds = dict(zip(PRODUCTS[:2], (args.build_default.resolve(), args.build_simd.resolve())))
     else:
@@ -224,12 +277,14 @@ def main():
         if args.prerequisite is None:
             parser.error("supply the completed preceding-stage receipt")
         prior = json.loads(args.prerequisite.read_text())
-        validate_prerequisite(prior, inventory, args.stage, identities, sha(args.inventory))
+        validate_prerequisite(prior, inventory, args.stage, identities, sha(args.inventory),
+                              args.product if x86 else None)
     planned = planned_cells(inventory, args.stage, args.product, products)
     if not planned:
         raise ValueError("cannot complete or qualify an empty stage")
-    cap = 14400 if args.stage == "confidence" else 7200
+    cap = 14400 if args.stage == "confidence" else 7200  # per x86 product, or the ARM pair
     receipt = dict(stage=args.stage, product=args.product, products=list(products),
+        x86_schedule=x86_schedule() if x86 else None, cpu=args.cpu,
         status="running", qualified=False,
         stopping_policy=stopping_policy(),
         inventory_sha256=sha(args.inventory), worker_sha256=identities,
@@ -248,6 +303,8 @@ def main():
                 "--build", str(builds[cell["product"]]), "--banks", cell["banks"],
                 "--operation", cell["operation"], "--mode", cell["mode"],
                 "--out", str(attempt), "--host-notes", str(args.host_notes)]
+            if args.cpu is not None:
+                command += ["--cpu", str(args.cpu)]
             if args.stage == "preflight":
                 command.append("--observe-only")
             elif args.stage == "screen":

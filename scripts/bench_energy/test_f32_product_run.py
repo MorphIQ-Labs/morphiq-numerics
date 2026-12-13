@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import f32_product_run
+from f32_native_build import PRODUCT_SPECS
 from f32_banks import LAYOUTS
 from f32_matrix import MATRIX_SHA256, PRODUCTS, per_product
 from f32_oracle import FROZEN_SHA
@@ -43,7 +44,7 @@ def summary(cell, stage):
     processes, rounds = {"preflight": (1, 2), "screen": (1, 5), "confidence": (10, 2)}[stage]
     comparable = cell["classification"] != "unmatched-overflow-diagnostic"
     return dict(operation=cell["operation"], mode=cell["mode"], against="native",
-                features="default" if cell["product"] == PRODUCTS[0] else "simd,std",
+                features=PRODUCT_SPECS[cell["product"]]["features"],
                 processes=processes, rounds=rounds, screen=stage == "screen",
                 observe_only=stage == "preflight",
                 process_pairs=[] if stage == "preflight" else [[1.0, 1.0]]*processes,
@@ -287,15 +288,73 @@ class StageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot attest"):
             validate_summary(summary(x86, "screen"), x86, "screen")
 
-    def test_x86_products_have_only_the_untimed_preflight(self):
+    def test_x86_screen_and_confidence_cover_exactly_one_product(self):
         x86 = PRODUCTS[2:]
         planned = planned_cells(self.inventory, "preflight", None, x86)
         self.assertEqual(len(planned), 130*len(x86))
-        self.assertEqual({c["product"] for c, _ in planned}, set(x86))
         self.assertFalse(any(gate for _, gate in planned))
         for stage in ("screen", "confidence"):
-            with self.assertRaisesRegex(ValueError, "only the untimed preflight"):
+            with self.assertRaisesRegex(ValueError, "exactly one x86 product"):
                 planned_cells(self.inventory, stage, None, x86)
+            with self.assertRaisesRegex(ValueError, "exactly one x86 product"):
+                planned_cells(self.inventory, stage, PRODUCTS[2], x86)
+
+    def test_x86_screen_starts_from_the_original_cells_of_its_build(self):
+        for product, count in (("x86-v3-default-avx2", 16), ("x86-v4-default-avx512", 16),
+                               ("x86-v3-simd-std-avx512", 14), ("x86-v3-simd-std-avx2", 14)):
+            planned = planned_cells(self.inventory, "screen", product, (product,))
+            cells = [c for c, _ in planned]
+            self.assertEqual({c["product"] for c in cells}, {product})
+            initial = [c for c in cells if "original_screen_index" in c]
+            self.assertEqual(len(initial), count)
+            self.assertEqual(cells[:count], initial)
+            indices = [c["original_screen_index"] for c in initial]
+            self.assertEqual(indices, sorted(indices))
+            exempt = [c["original_screen_index"] for c, gate in planned if
+                      "original_screen_index" in c and not gate]
+            self.assertEqual(exempt, [19, 20] if count == 16 else [])
+            # Every required cell once, every measurable diagnostic once.
+            keys = [cell_key(c) for c in cells]
+            self.assertEqual(len(keys), len(set(keys)))
+            mine = [c for c in self.inventory["cells"] if c["product"] == product]
+            self.assertEqual(sorted(keys), sorted(cell_key(c) for c in mine
+                             if c["classification"] != "not-applicable-outputless-chain"))
+            self.assertEqual(len(cells), 184+73)
+            gated = [c for c, gate in planned if gate]
+            self.assertTrue(all(c["classification"] == "required" for c in gated))
+            self.assertEqual(sum(c["classification"] == "required" for c in gated), 184)
+            confidence = planned_cells(self.inventory, "confidence", product, (product,))
+            self.assertEqual(len(confidence), 184)
+            self.assertTrue(all(gate and c["classification"] == "required" for c, gate in confidence))
+
+    def test_x86_prerequisites_bind_the_product_worker_and_its_screen(self):
+        product, x86 = "x86-v4-default-avx512", PRODUCTS[2:]
+        workers = {p: "worker-"+p for p in x86}
+        preflight = dict(stage="preflight", status="completed", qualified=False, products=list(x86),
+                         stopping_policy=stopping_policy(), worker_sha256=workers,
+                         inventory_sha256="inventory-pin",
+                         results=[dict(cell=c, exit_code=0, summary=summary(c, "preflight"))
+                                  for c, _ in planned_cells(self.inventory, "preflight", None, x86)])
+        mine = {product: workers[product]}
+        validate_prerequisite(preflight, self.inventory, "screen", mine, "inventory-pin", product)
+        with self.assertRaisesRegex(ValueError, "other inputs/workers"):
+            validate_prerequisite(preflight, self.inventory, "screen", {product: "other"},
+                                  "inventory-pin", product)
+        screen = dict(stage="screen", status="completed", qualified=False, product=product,
+                      products=[product], stopping_policy=stopping_policy(), worker_sha256=mine,
+                      inventory_sha256="inventory-pin",
+                      results=[dict(cell=c, exit_code=0, summary=summary(c, "screen"))
+                               for c, _ in planned_cells(self.inventory, "screen", product, (product,))])
+        validate_prerequisite(screen, self.inventory, "confidence", mine, "inventory-pin", product)
+        failed = copy.deepcopy(screen)
+        required = next(r for r in failed["results"] if r["cell"]["classification"] == "required")
+        required["summary"].update(process_pairs=[[2.0, 1.0]], median_ratio=2.0,
+                                   screen_supports_continuation=False)
+        with self.assertRaisesRegex(ValueError, "failed cost gate"):
+            validate_prerequisite(failed, self.inventory, "confidence", mine, "inventory-pin", product)
+        other = dict(screen, product="x86-v3-default-avx2")
+        with self.assertRaisesRegex(ValueError, "other inputs/workers"):
+            validate_prerequisite(other, self.inventory, "confidence", mine, "inventory-pin", product)
 
     def test_x86_preflight_summary_uses_the_product_features(self):
         cells = {c["product"]: c for c in self.inventory["cells"]

@@ -24,10 +24,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Worker:
-    def __init__(self, binary, operation, banks, log):
+    def __init__(self, binary, operation, banks, log, cpu=None):
         self.log = log.open("xb")
+        pin = None if cpu is None else (lambda: os.sched_setaffinity(0, {cpu}))
         self.process = subprocess.Popen([str(binary), operation, str(banks)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            preexec_fn=pin)
+        if cpu is not None and os.sched_getaffinity(self.process.pid) != {cpu}:
+            self.process.kill()
+            raise RuntimeError("worker is not pinned to the declared CPU")
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
         self.pending = b""
@@ -173,6 +178,7 @@ def main():
     p.add_argument("--host-notes", type=Path, required=True)
     p.add_argument("--screen", action="store_true")
     p.add_argument("--observe-only", action="store_true")
+    p.add_argument("--cpu", type=int, help="pin the native worker to this CPU")
     args = p.parse_args()
     out = args.out.resolve()
     if not out.is_relative_to(ROOT/"target"):
@@ -203,7 +209,7 @@ def main():
     rounds = 5 if args.screen else ROUNDS
     try:
         for process in range(processes):
-            worker = Worker(binary, args.operation, data, out/f"worker-{process}.log")
+            worker = Worker(binary, args.operation, data, out/f"worker-{process}.log", args.cpu)
             try:
                 worker.send("state")
                 state = worker.line()
@@ -258,7 +264,7 @@ def main():
         summary = dict(schema="f32-native-v1", revision=build["revision"],
             operation=args.operation, mode=args.mode, against=args.against,
             screen=args.screen, observe_only=args.observe_only, features=build["features"],
-            processes=processes, rounds=rounds, process_pairs=process_pairs,
+            processes=processes, rounds=rounds, cpu=args.cpu, process_pairs=process_pairs,
             median_ratio=ratio, upper_95=upper, comparable_domain=comparable,
             qualified=upper is not None and upper <= 1 and comparable,
             screen_supports_continuation=bool(args.screen and ratio is not None and ratio <= 1),

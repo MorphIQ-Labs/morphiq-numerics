@@ -197,10 +197,32 @@ product's declared backend. Nothing forces a backend: the runtime-AVX2 product
 needs a native host without AVX-512F, such as an AMD Milan VM. The reference wrapper is compiled with the
 product's own `-march`.
 
-`f32_product_run.py --product-build PRODUCT=DIR` runs x86 products through
-the **untimed preflight only**. The screen and confidence stages refuse them
-until an x86 screening schedule is approved; the original thirty-cell map is
-defined for the two ARM products.
+`f32_product_run.py --product-build PRODUCT=DIR` runs the untimed preflight
+over every supplied x86 product. Each x86 product then has its own screen and
+confidence stages (`x86-per-product-screen-v1`, recorded in every receipt):
+
+- **Screen:** first the original thirty-cell map's cells from the product's
+  build, in original order: the 16 `default` cells for a default product, the
+  14 `simd` cells for a `simd,std` product. Then the product's remaining
+  required cells, then its measurable diagnostics, in generated order. The
+  mapped original cells 19/20 keep their nonblocking unmatched-overflow role.
+  The stopping rule and the 2-hour cap per product are unchanged.
+- **Confidence:** the product's 184 required cells, with the unchanged rule
+  and a 4-hour cap.
+
+A stage names its product with `--product` and supplies only that product's
+build. Its prerequisite must carry the same worker identity, and a confidence
+stage needs that product's completed screen. `--cpu N` pins every native worker
+to one CPU and checks the affinity after each spawn; on the x86 host that is
+the isolated perf core:
+
+```sh
+python3.15 scripts/bench_energy/f32_product_run.py \
+  --inventory target/f32-products/inventory.json \
+  --product-build x86-v4-default-avx512=target/x86-build-v4 \
+  --product x86-v4-default-avx512 --cpu 2 --host-notes target/x86-host.txt \
+  --out target/x86-screen-v4 --stage screen --prerequisite target/x86-preflight/receipt.json
+```
 
 ## Timing protocol and interpretation
 
