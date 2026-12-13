@@ -229,6 +229,17 @@ tree edge remains. Longer rows seed `32/L` vectors at lane width `L`, update
 residues in order, preserve absent tail lanes by selection, and only then
 merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
+
+Contiguous eight-column split rows use one fully occupied eight-term subtree
+and the positive-zero roots of the other three. For 33 columns, contiguous
+split and native-pair paths retain the short subtree schedule and update only
+residue zero with the last term. The short distance schedule applies the
+same update to both outputs. The masked vector update preserves every other
+residue. `FastReduceSimd.v` proves the seeded state and the corresponding
+short schedules agree for each supported width. The generic strided path
+indexes the previously checked per-row spans. `FastReduceAccess.span_lookup`
+relates each such access to the original logical element.
+
 The short subtree's full/partial term selection is a named always-inlined
 generic function, not a captured arithmetic callback: it must remain inside
 the selected backend's target-feature envelope. The complete release-library

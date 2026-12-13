@@ -260,22 +260,47 @@ Proof.
   rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
 Qed.
 
-(** A 33rd column updates residue zero before any merge edge.
-    The pointwise schedule projects the same tree in every row lane. *)
-Theorem one_tail_row_packet_exact {A} (prefix : list A) tail row :
+(** A 33rd column updates residue zero before any merge edge. *)
+Definition one_tail_state {A} (prefix : list A) tail : tstate A := fun c =>
+  let seed := direct_initial (prefix ++ tail::nil) c in
+  if c =? 0 then Tadd seed (Tleaf tail) else seed.
+
+Lemma one_tail_state_exact {A} (prefix : list A) tail c :
   (length prefix=32)%nat ->
-  let xs := prefix ++ (tail::nil) in
-  row_packet_tree (fun c _ =>
-    let seed := direct_initial xs c in
-    if c =? 0 then Tadd seed (Tleaf tail) else seed) row =
-  tmerge 5 (seed_feed 0 xs tinitial) 0.
+  one_tail_state prefix tail c = seed_feed 0 (prefix ++ tail::nil) tinitial c.
 Proof.
-  intros Length. cbn zeta.
-  rewrite row_lane_projection. apply merge_pointwise. intros c.
-  rewrite <- indexed_state_exact. unfold indexed_state.
+  intros Length. rewrite <- indexed_state_exact. unfold indexed_state.
   assert (Tail : skipn 32 (prefix ++ tail::nil) = tail::nil).
   { rewrite skipn_app, skipn_all2 by lia. now rewrite Length. }
   rewrite Tail. reflexivity.
+Qed.
+
+Theorem one_tail_row_packet_exact {A} (prefix : list A) tail row :
+  (length prefix=32)%nat ->
+  row_packet_tree (fun c _ => one_tail_state prefix tail c) row =
+  tmerge 5 (seed_feed 0 (prefix ++ tail::nil) tinitial) 0.
+Proof.
+  intros Length. rewrite row_lane_projection. apply merge_pointwise.
+  intros c. now apply one_tail_state_exact.
+Qed.
+
+Theorem short_one_tail_exact {A} w (prefix : list A) tail :
+  width_ok w -> (length prefix=32)%nat ->
+  short_root w (vfrom w (one_tail_state prefix tail)) =
+  tmerge 5 (seed_feed 0 (prefix ++ tail::nil) tinitial) 0.
+Proof.
+  intros W Length. rewrite short_schedule_all_widths, adjacent_tree_all_widths by exact W.
+  apply merge_pointwise. intros c. now apply one_tail_state_exact.
+Qed.
+
+Theorem eight_block_zero_residues {A} (xs : list A) c :
+  (length xs=8)%nat -> 8<=c -> direct_initial xs c=Tzero.
+Proof.
+  intros L C. unfold direct_initial.
+  destruct ((0<=?c) && (c<?32)); [|reflexivity].
+  assert (N : (length xs<=Z.to_nat c)%nat).
+  { apply Nat2Z.inj_le. rewrite Z2Nat.id by lia. lia. }
+  apply nth_error_None in N. now rewrite N.
 Qed.
 
 (** The short distance kernel reduces each eight-leaf subtree to a
@@ -322,6 +347,18 @@ Proof.
   rewrite direct_initial_prefix, firstn_all2 by exact N. reflexivity.
 Qed.
 
+Theorem short_distance_one_tail_exact {A} w (prefix : list A) tail :
+  width_ok w -> (length prefix=32)%nat ->
+  distance_short_tree w (one_tail_state prefix tail) =
+  tmerge 5 (seed_feed 0 (prefix ++ tail::nil) tinitial) 0.
+Proof.
+  intros W Length. unfold distance_short_tree.
+  rewrite !distance_subtree8_exact by exact W.
+  change (tmerge 5 (one_tail_state prefix tail) 0 =
+          tmerge 5 (seed_feed 0 (prefix ++ tail::nil) tinitial) 0).
+  apply merge_pointwise. intros c. now apply one_tail_state_exact.
+Qed.
+
 (** Padding an incomplete chunk's two borrowed inputs supplies the same
     positive-zero leaves as the seeded model. A completely empty chunk
     supplies the positive-zero root of all its internal edges. *)
@@ -346,3 +383,6 @@ Print Assumptions row_packet_unique.
 Print Assumptions row_lane_projection.
 Print Assumptions short_row_packet_exact.
 Print Assumptions one_tail_row_packet_exact.
+Print Assumptions short_one_tail_exact.
+Print Assumptions eight_block_zero_residues.
+Print Assumptions short_distance_one_tail_exact.

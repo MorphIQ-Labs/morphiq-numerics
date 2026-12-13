@@ -159,8 +159,8 @@ fn subtree8<S: Simd, const PAIRS: bool, const FULL: bool>(
     im: &[f64],
     column: usize,
     columns: usize,
+    a: S::F,
 ) -> S::F {
-    let a = subtree_term::<S, PAIRS, FULL>(s, re, im, column, columns);
     if S::LANES == 8 {
         return a;
     }
@@ -191,17 +191,56 @@ fn subtree8<S: Simd, const PAIRS: bool, const FULL: bool>(
     )
 }
 
+// The only updated residue is lane zero of the first vector. Preserve every
+// other lane's original bits.
 #[inline(always)]
-fn short<S: Simd, const PAIRS: bool, const FULL: bool>(
+fn add_first_lane<S: Simd>(s: S, first: S::F, tail: f64) -> S::F {
+    s.select(s.mask_from_bits(1), s.add(first, s.splat(tail)), first)
+}
+
+#[inline(always)]
+fn short<S: Simd, const PAIRS: bool, const FULL: bool, const TAIL: bool>(
     s: S,
     re: &[f64],
     im: &[f64],
     columns: usize,
 ) -> f64 {
-    let a = subtree8::<S, PAIRS, FULL>(s, re, im, 0, columns);
-    let b = subtree8::<S, PAIRS, FULL>(s, re, im, 8, columns);
-    let c = subtree8::<S, PAIRS, FULL>(s, re, im, 16, columns);
-    let d = subtree8::<S, PAIRS, FULL>(s, re, im, 24, columns);
+    let first = subtree_term::<S, PAIRS, FULL>(s, re, im, 0, columns);
+    let first = if TAIL {
+        let (re, im) = if PAIRS {
+            (re[64], re[65])
+        } else {
+            (re[32], im[32])
+        };
+        add_first_lane(s, first, re * re + im * im)
+    } else {
+        first
+    };
+    let a = subtree8::<S, PAIRS, FULL>(s, re, im, 0, columns, first);
+    let b = subtree8::<S, PAIRS, FULL>(
+        s,
+        re,
+        im,
+        8,
+        columns,
+        subtree_term::<S, PAIRS, FULL>(s, re, im, 8, columns),
+    );
+    let c = subtree8::<S, PAIRS, FULL>(
+        s,
+        re,
+        im,
+        16,
+        columns,
+        subtree_term::<S, PAIRS, FULL>(s, re, im, 16, columns),
+    );
+    let d = subtree8::<S, PAIRS, FULL>(
+        s,
+        re,
+        im,
+        24,
+        columns,
+        subtree_term::<S, PAIRS, FULL>(s, re, im, 24, columns),
+    );
     s.horizontal_adjacent(merge4(s, a, b, c, d))
 }
 
@@ -219,8 +258,14 @@ impl WithSimd for ShortDistance<'_> {
         let (x, xt) = self.x.as_chunks::<8>();
         let (y, yt) = self.y.as_chunks::<8>();
         let (a, b, c, d) = if let ([a, b, c, d], [e, f, g, h]) = (x, y) {
+            let mut first = distance_terms(s, a, e, 0);
+            if let ([xt], [yt]) = (xt, yt) {
+                let d = xt - yt;
+                first.0 = add_first_lane(s, first.0, d * d);
+                first.1 = add_first_lane(s, first.1, yt * yt);
+            }
             (
-                distance_subtree8(s, a, e),
+                distance_subtree8_from(s, a, e, first),
                 distance_subtree8(s, b, f),
                 distance_subtree8(s, c, g),
                 distance_subtree8(s, d, h),
@@ -264,7 +309,16 @@ fn distance_adjacent<S: Simd>(s: S, a: (S::F, S::F), b: (S::F, S::F)) -> (S::F, 
 
 #[inline(always)]
 fn distance_subtree8<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8]) -> (f64, f64) {
-    let a = distance_terms(s, x, y, 0);
+    distance_subtree8_from(s, x, y, distance_terms(s, x, y, 0))
+}
+
+#[inline(always)]
+fn distance_subtree8_from<S: Simd>(
+    s: S,
+    x: &[f64; 8],
+    y: &[f64; 8],
+    a: (S::F, S::F),
+) -> (f64, f64) {
     let root = if S::LANES == 8 {
         a
     } else {
@@ -348,31 +402,37 @@ fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize
     }
 }
 
-struct ShortRow<'a, const PAIRS: bool, const FULL: bool> {
+struct ShortRow<'a, const PAIRS: bool, const FIXED: usize> {
     real: &'a [f64],
     imaginary: &'a [f64],
     columns: usize,
 }
 
-impl<const PAIRS: bool, const FULL: bool> WithSimd for ShortRow<'_, PAIRS, FULL> {
+impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIXED> {
     type Output = f64;
 
     #[inline(always)]
     fn with<S: Simd>(self, s: S) -> f64 {
+        if FIXED == 0 {
+            return short::<S, PAIRS, false, false>(s, self.real, self.imaginary, self.columns);
+        }
         // Establish the fixed span within the feature-enabled operation.
-        // Passing a dynamically sized slice across the callable boundary does
-        // not otherwise carry that length fact into the arithmetic body.
-        let real = if FULL {
-            &self.real[..if PAIRS { 64 } else { 32 }]
+        let real = &self.real[..if PAIRS { 2 * FIXED } else { FIXED }];
+        let imaginary = if PAIRS {
+            &[][..]
         } else {
-            self.real
+            &self.imaginary[..FIXED]
         };
-        let imaginary = if FULL && !PAIRS {
-            &self.imaginary[..32]
-        } else {
-            self.imaginary
-        };
-        short::<S, PAIRS, FULL>(s, real, imaginary, self.columns)
+        match FIXED {
+            8 => {
+                let first = full_terms::<S, PAIRS>(s, real, imaginary, 0);
+                let a = subtree8::<S, PAIRS, true>(s, real, imaginary, 0, 8, first);
+                let zero = s.splat(0.0);
+                s.horizontal_adjacent(merge4(s, a, zero, zero, zero))
+            }
+            33 => short::<S, PAIRS, true, true>(s, real, imaginary, FIXED),
+            _ => short::<S, PAIRS, true, false>(s, real, imaginary, FIXED),
+        }
     }
 }
 
@@ -397,13 +457,13 @@ impl<const PAIRS: bool> WithSimd for LongRow<'_, PAIRS> {
 // Each invokes vectorize *inside* the boundary, so the inline arithmetic stays
 // within the backend's target-feature envelope on dynamically selected x86.
 #[inline(never)]
-fn short_entry<S: Simd, const PAIRS: bool, const FULL: bool>(
+fn short_entry<S: Simd, const PAIRS: bool, const FIXED: usize>(
     s: S,
     real: &[f64],
     imaginary: &[f64],
     columns: usize,
 ) -> f64 {
-    s.vectorize(ShortRow::<PAIRS, FULL> {
+    s.vectorize(ShortRow::<PAIRS, FIXED> {
         real,
         imaginary,
         columns,
@@ -433,9 +493,13 @@ pub(super) fn complex<S: Simd, const PAIRS: bool>(
 ) -> f64 {
     if columns == 32 {
         // Full occupancy of one graph block, not a tuned size threshold.
-        short_entry::<S, PAIRS, true>(s, re, im, columns)
+        short_entry::<S, PAIRS, 32>(s, re, im, columns)
+    } else if !PAIRS && columns == 8 {
+        short_entry::<S, PAIRS, 8>(s, re, im, columns)
     } else if columns < 32 {
-        short_entry::<S, PAIRS, false>(s, re, im, columns)
+        short_entry::<S, PAIRS, 0>(s, re, im, columns)
+    } else if columns == 33 {
+        short_entry::<S, PAIRS, 33>(s, re, im, columns)
     } else {
         long_entry::<S, PAIRS>(s, re, im, columns)
     }

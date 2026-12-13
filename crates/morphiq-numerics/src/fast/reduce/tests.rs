@@ -356,6 +356,27 @@ fn column_packet_tail_updates_residue_zero_before_rounding_the_tree() {
 }
 
 #[test]
+fn short_row_tail_updates_only_residue_zero_before_the_merge() {
+    let mut terms = [0.0; 33];
+    let zero = [0.0; 33];
+    terms[0] = 1.0;
+    terms[1] = 1.0;
+    terms[2] = f64::from_bits(0x41a0_0000_0000_0000); // 2^27
+    terms[32] = 1.0;
+    let expected = 0x4350_0000_0000_0001; // 2^54 + 4
+    let distance = distance_energy(&zero, &terms).unwrap();
+    assert_eq!(distance.squared_distance.to_bits(), expected);
+    assert_eq!(distance.reference_energy.to_bits(), expected);
+    let re = RowBatch::row_major(&terms, 1, 33).unwrap();
+    let im = RowBatch::row_major(&zero, 1, 33).unwrap();
+    let mut out = [0.0];
+    complex_energy_rows_into(re, im, &mut out).unwrap();
+    assert_eq!(out[0].to_bits(), expected);
+    let pairs: [[f64; 2]; 33] = terms.map(|v| [v, 0.0]);
+    assert_eq!(complex_energy(&pairs).to_bits(), expected);
+}
+
+#[test]
 fn generic_logical_lookup_covers_independent_strides_and_every_tail() {
     let padding = f64::from_bits(0xfff0_0000_0000_0bad);
     for columns in 0..=97 {

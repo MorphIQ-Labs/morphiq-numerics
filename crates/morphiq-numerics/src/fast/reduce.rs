@@ -48,7 +48,7 @@ fn merge(mut partials: [f64; PARTIALS]) -> f64 {
 
 #[inline]
 fn distance_core(x: &[f64], y: &[f64]) -> EnergyPair {
-    if x.len() <= PARTIALS {
+    if x.len() <= PARTIALS + 1 {
         return morphiq_numerics_arch::dispatch(lanes::ShortDistance { x, y });
     }
     distance_core_long(x, y)
@@ -234,8 +234,8 @@ fn complex_core(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 
             // is needed for an immutable view with a known column count.
             let columns = real.columns();
             let term = |column| {
-                let re = real.value(row, column);
-                let im = imaginary.value(row, column);
+                let re = re[column * rs];
+                let im = im[column * is];
                 re * re + im * im
             };
             let mut partials =
