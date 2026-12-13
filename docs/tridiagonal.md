@@ -289,19 +289,27 @@ contact set is a final interval is expected to be admitted away from such
 near-contact rows; the library does not promise it.
 
 **Measured, not proved** (`scripts/obstacle_refusals/README.md`; each refused
-system swept again in exact rational arithmetic). On American puts and a call
-under Black–Scholes, with uniform price and log-price grids of 100 to 1600
-nodes, implicit Euler and Crank–Nicolson steps and rates from −0.5% to 5%,
-none of 4,082,400 solves was refused, and no row of an admitted solve used more
-than 0.30 of its bound; 2.2 million of them had a free row directly after a
-row at the obstacle. With an obstacle placed just below the exact unconstrained
-solution of an ill-conditioned M-matrix, 86% of the rows the rounded solve
-computed below it were refused. The refused residual is then the solve's
-relative error in units of `u`, over about 20, times `τ`: up to `3.3·10¹² τ` at
-a dominance margin of `2⁻⁴⁸`, and never refused while that error stayed within
-`12u`. So no fixed multiple of `τ` admits these problems, and the check is kept
-as it is. Non-uniform grids, variable coefficients and other operators were
-not measured; an ill-conditioned step matrix moves toward the constructed case.
+system swept again in exact rational arithmetic).
+
+- *One-sided exercise.* American puts and calls under Black–Scholes, on uniform
+  price and log-price grids and on grids stretched toward the strike, with
+  constant and two local volatilities, knock-out barriers, implicit Euler and
+  Crank–Nicolson steps, 100 to 1600 nodes: none of 5,540,400 solves was
+  refused, and no row of an admitted solve used more than 0.30 of its bound.
+- *Band exercise.* A put with dividend yield below a negative rate is exercised
+  only between two prices, a contact set the sweep does not solve: 66% of its
+  solves were refused, and every refusal confirmed was legitimate. The caller
+  needs another method for such a contract.
+- *Constructed.* With an obstacle just below the exact unconstrained solution
+  of an ill-conditioned M-matrix, 86% of the rows the rounded solve computed
+  below it were refused. The refused residual is then the solve's relative
+  error in units of `u`, over about 20, times `τ`: up to `3.3·10¹² τ` at a
+  dominance margin of `2⁻⁴⁸`, and never refused while that error stayed within
+  `12u`. So no fixed multiple of `τ` admits these problems, and the check is
+  kept as it is.
+
+Time-dependent coefficients and other operators were not measured; an
+ill-conditioned step matrix moves toward the constructed case.
 
 A nonfinite residual or relative bound is `Range`. The check costs one O(n)
 pass over the original coefficients and allocates nothing.
