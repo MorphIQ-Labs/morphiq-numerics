@@ -77,8 +77,11 @@ masking and shifting recover their original order. No hardware gather is used.
 
 `load_partial` accepts at most `LANES` values and fills unused lanes with positive
 zero. `store_partial` writes only the supplied output prefix. Both reject longer
-slices before any intrinsic access. AVX-512 uses masked memory instructions;
-other backends copy through fixed-size lane arrays. Empty prefixes are valid.
+slices before any intrinsic access. AVX2 and AVX-512 use masked memory
+instructions (`VMASKMOVPD`, masked `VMOVUPD`), whose disabled lanes neither
+read nor write memory; a full-width slice is a plain vector move. SSE2, NEON
+and the scalar backend copy through fixed-size lane arrays. Empty prefixes are
+valid.
 
 **Running a kernel.** A generic kernel implements `WithSimd` and runs through
 `Simd::vectorize` or `dispatch`. `vectorize` calls it inside a function

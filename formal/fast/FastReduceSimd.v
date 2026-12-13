@@ -212,8 +212,18 @@ Theorem column_packet_access rows n len c start w lane :
   c*rows+start+w<=(c+1)*rows.
 Proof. nia. Qed.
 
-(** Division partitions independent rows into full packets and a scalar tail.
-    Every full-packet row has exactly one (packet,lane) coordinate. *)
+(** The final packet may hold fewer rows than lanes. Its present lanes read
+    only elements of their own column, inside the checked extent; its absent
+    lanes perform no access. *)
+Theorem column_last_packet_access rows n len c start w lane :
+  0<rows -> 0<=n -> rows*n<=len -> 0<=c<n ->
+  0<w -> 0<=start<rows -> rows<start+w -> 0<=lane<rows-start ->
+  0<=c*rows+start+lane<len /  c*rows<=c*rows+start /  c*rows+start+lane<(c+1)*rows.
+Proof. nia. Qed.
+
+(** Division partitions independent rows into full packets and a final,
+    incomplete packet. Every full-packet row has exactly one (packet,lane)
+    coordinate. *)
 Theorem row_packet_partition rows w :
   0<=rows -> 0<w ->
   0<=rows/w*w<=rows /\ 0<=rows-rows/w*w<w.
@@ -249,6 +259,15 @@ Definition row_packet_tree {A} (v : Z -> Z -> tree A) lane :=
 Theorem row_lane_projection {A} (v : Z -> Z -> tree A) lane :
   row_packet_tree v lane=tmerge 5 (fun c=>v c lane) 0.
 Proof. reflexivity. Qed.
+
+(** Rows longer than one block: each lane's residues take the first 32
+    terms as seeds, then ordered additions, so the residue-quarter passes give
+    indexed_state; the quarter roots and their combination are the pointwise
+    tree. No floating-point identity is used. *)
+Theorem long_row_packet_exact {A} (rows : Z -> list A) lane :
+  row_packet_tree (fun c lane=>indexed_state (rows lane) c) lane =
+    tmerge 5 (seed_feed 0 (rows lane) tinitial) 0.
+Proof. rewrite row_lane_projection. apply indexed_graph_exact. Qed.
 
 Theorem short_row_packet_exact {A} (rows : Z -> list A) w lane :
   width_ok w -> 0<=lane<w -> (length (rows lane)<=32)%nat ->
@@ -378,6 +397,8 @@ Print Assumptions single_pair_steps_irrelevant.
 Print Assumptions single_pair_complete_extent.
 Print Assumptions single_pair_length.
 Print Assumptions column_packet_access.
+Print Assumptions column_last_packet_access.
+Print Assumptions long_row_packet_exact.
 Print Assumptions row_packet_partition.
 Print Assumptions row_packet_unique.
 Print Assumptions row_lane_projection.

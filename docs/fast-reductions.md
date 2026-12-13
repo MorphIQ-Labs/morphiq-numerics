@@ -216,16 +216,22 @@ the logical end. Infinite outputs still go through the ordered owner.
 to the original logical row and output selection.
 
 For canonical column-major components (row stride one, column stride equal
-to row count), each original matrix extent is checked independently. Through
-33 columns, full packets place independent rows in SIMD lanes. Borrowed column
-spans supply the terms. Column 33 adds to residue zero before the balanced
-merge. Four eight-column subtrees and their combination use pointwise additions
-within each row. Missing columns remain positive-zero leaves with all tree edges.
-Each row independently applies its finite-root certificate and ordered fallback.
-The final incomplete row packet and rows longer than 33 columns use the direct
-row-local route. No packing, transpose or input-sized scratch is used.
-`FastReduceSimd.v` proves the packet access, row partition, and exact projection
-of both the one-block and single-tail schedules.
+to row count), each original matrix extent is checked independently. Packets
+place independent rows in SIMD lanes; borrowed column spans supply the terms.
+The final packet may hold fewer rows than lanes: its loads are masked to the
+rows that exist, its absent lanes load positive zero, and only present lanes
+are results. Through 33 columns, column 33 adds to residue zero before the
+balanced merge, and four eight-column subtrees and their combination use
+pointwise additions within each row. Missing columns remain positive-zero
+leaves with all tree edges. A longer row accumulates residue `r` from columns
+`r, r+32, ...` in order; each quarter of the residues is one pass over its own
+columns, so its eight partial vectors stay in registers, and absent tail lanes
+retain their bits. The quarter roots are the eight-leaf subtrees, and their
+pointwise combination is the last two merge levels. Each row independently
+applies its finite-root certificate and ordered fallback. No packing,
+transpose or input-sized scratch is used.
+`FastReduceSimd.v` proves the full and final packet access, the row partition,
+and the exact projection of the one-block, single-tail and long-row schedules.
 
 Within a single 32-term block, four eight-term subtrees are scheduled early
 without changing any rounded edge. Missing leaves are positive zero and every
