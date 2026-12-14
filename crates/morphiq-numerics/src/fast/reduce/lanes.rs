@@ -436,6 +436,15 @@ impl WithSimd for ShortDistance<'_> {
 
     #[inline(always)]
     fn with<S: Simd>(self, s: S) -> Self::Output {
+        if TINY_ASSISTS
+            && S::FMA
+            && S::LANES == 4
+            && self.x.len() >= 32
+            && (leading_tiny(s, self.x) || leading_tiny(s, self.y))
+            && let Some(pair) = scaled_short_distance(s, self.x, self.y)
+        {
+            return pair;
+        }
         let (x, xt) = self.x.as_chunks::<8>();
         let (y, yt) = self.y.as_chunks::<8>();
         let (a, b, c, d) = if let ([a, b, c, d], [e, f, g, h]) = (x, y) {
@@ -473,6 +482,13 @@ impl WithSimd for ShortDistance<'_> {
             reference_energy: (a.1 + b.1) + (c.1 + d.1),
         }
     }
+}
+
+// Keep the scaled evaluator and its storage outside the ordinary short path.
+#[cold]
+#[inline(never)]
+fn scaled_short_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> Option<super::EnergyPair> {
+    s.vectorize(ScaledLongDistance { x, y })
 }
 
 /// Whether the leading vector of `values` holds a nonzero component whose
@@ -905,6 +921,14 @@ impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIX
         } else {
             &self.imaginary[..FIXED]
         };
+        if TINY_ASSISTS
+            && S::FMA
+            && S::LANES == 4
+            && FIXED >= 32
+            && (leading_tiny(s, real) || (!PAIRS && leading_tiny(s, imaginary)))
+        {
+            return scaled_long::<S, PAIRS>(s, real, imaginary, FIXED);
+        }
         match FIXED {
             8 => {
                 let first = full_terms::<S, PAIRS>(s, real, imaginary, 0);

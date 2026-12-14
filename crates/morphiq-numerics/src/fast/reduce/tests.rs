@@ -832,7 +832,30 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
                 assert_eq!(split.to_bits(), c.to_bits(), "{} split", S::NAME);
                 assert_eq!(pairs.to_bits(), c.to_bits(), "{} pairs", S::NAME);
             }
-            if S::FMA && self.re.len() > 33 {
+            if self.re.len() <= 33 {
+                let pair = lanes::ShortDistance {
+                    x: self.re,
+                    y: self.im,
+                }
+                .with(s);
+                if d.is_finite() {
+                    assert_eq!(
+                        pair.squared_distance.to_bits(),
+                        d.to_bits(),
+                        "{} short D",
+                        S::NAME
+                    );
+                }
+                if e.is_finite() {
+                    assert_eq!(
+                        pair.reference_energy.to_bits(),
+                        e.to_bits(),
+                        "{} short E",
+                        S::NAME
+                    );
+                }
+            }
+            if S::FMA && self.re.len() >= 32 {
                 let scaled = lanes::ScaledLongDistance {
                     x: self.re,
                     y: self.im,

@@ -63,7 +63,7 @@ split keeps the partials in registers on AVX2's sixteen vector registers.
 
 ### Exact units for underflowing products
 
-On x86 with FMA, long contiguous complex and distance/energy rows can evaluate
+On x86 with FMA, contiguous complex and distance/energy rows can evaluate
 this graph in units multiplied by `s = 2^52`. This avoids arithmetic on
 subnormal squares and sums. The ordinary graph remains the reference. Let
 `m = 2^-1022` and `eta = 2^-1074`. For `abs(x) < 2^-511`, define
@@ -95,7 +95,8 @@ arbitrary tree. These real-rounding theorems use the standard finite IEEE
 operation model; they do not claim that a scaled overflow is a valid result.
 
 The initial x86 hint checks the leading vector for a nonzero magnitude at or
-below `2^-511`; short rows retain ordinary evaluation. Complex rows may switch
+below `2^-511`. This hint selects long rows and AVX2 rows of 32 or 33 terms;
+other short rows retain ordinary evaluation. Complex rows may switch
 back to ordinary units after a block, using the last squared vector's mask as
 a continuation hint. That choice cannot change bits because every partial is
 unscaled exactly. Distance/energy keeps both projections scaled through their
