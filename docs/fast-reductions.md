@@ -173,6 +173,13 @@ owner. `formal/fast/FastReduceScan.v` proves the scan selection equal to the
 owner-selection entries above (`pair_scan_entry_eq`, `complex_scan_entry_eq`,
 `interleaved_scan`), so every entry theorem applies unchanged.
 
+Checked-view row scans borrow each component's minimal original row span once.
+When both component strides are one, the paired block predicate selects the
+first block containing a NaN and scans that block in real-before-imaginary
+order. `dense_paired_block_scan_exact` proves this equal to the original ordered
+scan. Other strides retain logical-column order within the borrowed spans;
+padding and neighboring rows never supply a payload.
+
 A NaN at the first reference element of `distance_energy` determines both
 outputs before tree evaluation: distance selects the first `x` value if it is
 NaN, otherwise the first `y` value; reference energy selects that `y` value.

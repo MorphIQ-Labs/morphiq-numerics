@@ -730,10 +730,17 @@ fn complex_row_fallback(
 #[cold]
 #[inline(never)]
 fn first_complex_nan(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, row: usize) -> f64 {
+    let (re, rs) = real.row_storage(row);
+    let (im, is) = imaginary.row_storage(row);
+    if rs == 1 && is == 1 {
+        // These minimal row spans have the checked common column count.
+        // The paired block scan preserves logical real-before-imaginary order.
+        return first_dense_pair_nan(re, im);
+    }
     (0..real.columns())
         .find_map(|column| {
-            let re = real.value(row, column);
-            let im = imaginary.value(row, column);
+            let re = re[column * rs];
+            let im = im[column * is];
             if re.is_nan() {
                 Some(re)
             } else if im.is_nan() {

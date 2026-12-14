@@ -25,6 +25,47 @@ fn dense_block_boundaries_preserve_the_first_original_nan_per_output() {
 }
 
 #[test]
+fn row_nan_scans_ignore_padding_and_preserve_component_precedence() {
+    let real_nan = f64::from_bits(0xfff0_0000_0000_0123);
+    let imaginary_nan = f64::from_bits(0x7ff8_0000_0000_0456);
+    let poison = f64::from_bits(0x7ff0_0000_0000_0789);
+    for columns in [8, 31, 32, 33, 65] {
+        for (rs, is) in [(1, 1), (1, 2), (2, 1), (3, 2)] {
+            let re_step = columns * rs + 5;
+            let im_step = columns * is + 7;
+            let mut re = vec![poison; 2 * re_step + (columns - 1) * rs + 1];
+            let mut im = vec![poison; 2 * im_step + (columns - 1) * is + 1];
+            for row in 0..3 {
+                for column in 0..columns {
+                    re[row * re_step + column * rs] = 2.0;
+                    im[row * im_step + column * is] = 3.0;
+                }
+            }
+            for at in [0, 7, 8, 15, 16, 31, 32, columns - 1] {
+                if at >= columns {
+                    continue;
+                }
+                let re_at = re_step + at * rs;
+                let im_at = im_step + at * is;
+                im[im_at] = imaginary_nan;
+                for expected in [imaginary_nan, real_nan] {
+                    let real = RowBatch::strided(&re, 3, columns, re_step, rs).unwrap();
+                    let imaginary = RowBatch::strided(&im, 3, columns, im_step, is).unwrap();
+                    let mut out = [0.0; 3];
+                    complex_energy_rows_into(real, imaginary, &mut out).unwrap();
+                    assert_eq!(out[0], (13 * columns) as f64);
+                    assert_eq!(out[1].to_bits(), expected.to_bits());
+                    assert_eq!(out[2], (13 * columns) as f64);
+                    re[re_at] = real_nan;
+                }
+                re[re_at] = 2.0;
+                im[im_at] = 3.0;
+            }
+        }
+    }
+}
+
+#[test]
 fn borrowed_pairs_keep_exact_targets_and_every_original_nan_position() {
     assert_eq!(complex_energy(&[]).to_bits(), 0);
     assert_eq!(complex_energy(&[[-0.0, -0.0]]).to_bits(), 0);
