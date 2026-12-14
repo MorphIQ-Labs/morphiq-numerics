@@ -265,7 +265,9 @@ near zero; it is a coverage witness, not a known library defect.
 - [tridiagonal.md](../docs/tridiagonal.md), orders up to 12: the sign and
   unpivoted admission conditions; a positive, lower-bounding dominance margin;
   factor, solve, batched and obstacle results bit for bit with the documented
-  recurrence evaluated in MPFR; admitted obstacle solves within `2 tau`; residual
+  recurrence evaluated in MPFR; admitted obstacle solves within `2 tau`; policy
+  iteration returning the sweep's bits where the sweep is admitted and otherwise
+  a vector within `2 tau` or a refusal; residual
   certificates against the exact residual; and the dominance solution-error
   bound against an 8000-bit solve. Whether a dominance or complementarity refusal
   was necessary is not judged.

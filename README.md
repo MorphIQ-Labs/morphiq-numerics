@@ -133,6 +133,8 @@ compared bit for bit with Rust; other components combine mathematical proofs
 with reviewed correspondence and independent tests. What each
 guarantee rests on — proved, computed, cited or tested — is labelled in its
 document; [docs/assurance.md](docs/assurance.md) states what every proof assumes.
+[docs/capabilities.md](docs/capabilities.md) lists every function with its
+guarantee and limits in one place.
 Sampling and cross-target digests do not replace whole-domain error proofs.
 
 Algorithms come from published mathematics or compatible licensed code with

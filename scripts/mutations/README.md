@@ -41,6 +41,7 @@ contracts:
 | Replace borrowed fast energy by ordered energy | The exact dyadic grouping witness has different bits |
 | Canonicalize borrowed energy's original NaN | Original sign/signaling payload bits are lost |
 | Return negative zero for empty borrowed energy | The required positive-zero encoding differs |
+| Accept a policy iterate without testing it against the obstacle | A vector below its obstacle is returned |
 
 Compilation failure, timeout, signal termination, zero or ignored tests, a
 different failing test and an unrelated panic do not count as kills. The named
@@ -87,7 +88,7 @@ automatically in CI or lower them merely to pass a failed gate.
 equivalent control. It survived the assigned split-tie test and the broader
 exact-product tests. Survival alone does not establish equivalence. The
 arithmetic argument is below; the control must pass its exact-product test and
-is recorded separately from the seven faults.
+is recorded separately from the nine faults.
 
 On the existing split domain, `|x| <= 2^994`, multiplying a binary64 `x` by
 `2^27` is exact and finite. Let `P = 2^27*x`. The replacement computes
