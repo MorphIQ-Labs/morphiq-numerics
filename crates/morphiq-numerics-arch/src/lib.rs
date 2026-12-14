@@ -272,6 +272,34 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
     /// Adjacent rounded sums of `a`, followed by adjacent rounded sums of `b`.
     /// For width one, returns `a + b`. No fusion or reassociation is permitted.
     fn pairwise_add(self, a: Self::F, b: Self::F) -> Self::F;
+    /// Lane `i` is `values[i * stride]`.
+    ///
+    /// # Panics
+    /// Unless `(LANES - 1) * stride < values.len()`.
+    #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> Self::F {
+        let mut a = Self::Array::default();
+        for (i, lane) in a.as_mut().iter_mut().enumerate() {
+            *lane = values[i * stride];
+        }
+        self.load(a)
+    }
+    /// The even-indexed lanes of `a`, then those of `b`, in order: the
+    /// components of a stride-two view loaded as two contiguous vectors.
+    ///
+    /// # Panics
+    /// If `LANES < 2`.
+    #[inline(always)]
+    fn even_lanes(self, a: Self::F, b: Self::F) -> Self::F {
+        assert!(Self::LANES >= 2, "even lanes need at least two lanes");
+        let (a, b, half) = (self.store(a), self.store(b), Self::LANES / 2);
+        let mut out = Self::Array::default();
+        for i in 0..half {
+            out.as_mut()[i] = a.as_ref()[2 * i];
+            out.as_mut()[half + i] = b.as_ref()[2 * i];
+        }
+        self.load(out)
+    }
 
     /// Lanes `0..LANES/2` from `low` and lanes `LANES/2..` from `high`, each a
     /// prefix of at most `LANES/2` values; remaining lanes are positive zero.

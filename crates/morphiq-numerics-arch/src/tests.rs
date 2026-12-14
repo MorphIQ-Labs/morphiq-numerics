@@ -148,6 +148,38 @@ impl WithSimd for Check<'_> {
             a.as_mut().copy_from_slice(xs);
             b.as_mut().copy_from_slice(ys);
             let (va, vb) = (s.load(a), s.load(b));
+            for stride in [0, 1, 2, 3, 7] {
+                let need = (n - 1) * stride + 1;
+                if need <= self.0.len() {
+                    let got = s.store(s.load_strided(&self.0[..need], stride));
+                    for (i, &x) in got.as_ref().iter().enumerate() {
+                        assert_eq!(
+                            x.to_bits(),
+                            self.0[i * stride].to_bits(),
+                            "{}: strided",
+                            S::NAME
+                        );
+                    }
+                    let short = &self.0[..need - 1];
+                    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        s.load_strided(short, stride)
+                    }));
+                    assert!(caught.is_err() || need == 1, "{}: strided bounds", S::NAME);
+                }
+            }
+            if n >= 2 {
+                let even = s.store(s.even_lanes(va, vb));
+                for (i, &actual) in even.as_ref().iter().enumerate() {
+                    let input = if i < n / 2 { xs } else { ys };
+                    let want = input[2 * (i % (n / 2))];
+                    assert_eq!(
+                        actual.to_bits(),
+                        want.to_bits(),
+                        "{}: even lane {i}",
+                        S::NAME
+                    );
+                }
+            }
             let pairs = s.store(s.pairwise_add(va, vb));
             for (i, &actual) in pairs.as_ref().iter().enumerate() {
                 let expected = if n == 1 {

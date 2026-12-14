@@ -93,6 +93,7 @@ impl Simd for Sse2 {
         fn store(v: __m128d) -> [f64; 2];
         fn add(a: __m128d, b: __m128d) -> __m128d;
         fn pairwise_add(a: __m128d, b: __m128d) -> __m128d;
+        fn even_lanes(a: __m128d, b: __m128d) -> __m128d;
         fn horizontal_adjacent(value: __m128d) -> f64;
         fn sub(a: __m128d, b: __m128d) -> __m128d;
         fn mul(a: __m128d, b: __m128d) -> __m128d;
@@ -213,6 +214,22 @@ impl Simd for Avx2 {
         unsafe { avx2::load_partial(values) }
     }
     #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> __m256d {
+        let fits = stride
+            .checked_mul(3)
+            .is_some_and(|last| last < values.len());
+        assert!(fits, "strided load exceeds the slice");
+        let p = values.as_ptr();
+        // SAFETY: each index i*stride, i <= 3, is at most 3*stride, which was
+        // just checked to be in bounds without overflow, so the pointer stays
+        // inside the slice. Volatile keeps four scalar loads: the vectorizer
+        // would otherwise form a gather, which is microcoded and several
+        // times slower on current Intel cores.
+        let at = |i: usize| unsafe { p.wrapping_add(i * stride).read_volatile() };
+        // SAFETY: this token establishes AVX2.
+        unsafe { avx2::from_lanes([at(0), at(1), at(2), at(3)]) }
+    }
+    #[inline(always)]
     fn store_partial(self, value: __m256d, out: &mut [f64]) {
         if let Ok(full) = <&mut [f64; 4]>::try_from(&mut *out) {
             *full = self.store(value);
@@ -231,6 +248,7 @@ impl Simd for Avx2 {
         fn store(v: __m256d) -> [f64; 4];
         fn add(a: __m256d, b: __m256d) -> __m256d;
         fn pairwise_add(a: __m256d, b: __m256d) -> __m256d;
+        fn even_lanes(a: __m256d, b: __m256d) -> __m256d;
         fn horizontal_adjacent(value: __m256d) -> f64;
         fn sub(a: __m256d, b: __m256d) -> __m256d;
         fn mul(a: __m256d, b: __m256d) -> __m256d;
@@ -323,6 +341,23 @@ impl Simd for Avx512 {
         unsafe { avx512::load_partial(values) }
     }
     #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> __m512d {
+        let fits = stride
+            .checked_mul(7)
+            .is_some_and(|last| last < values.len());
+        assert!(fits, "strided load exceeds the slice");
+        let p = values.as_ptr();
+        // SAFETY: each index i*stride, i <= 7, is at most 7*stride, which
+        // was just checked to be in bounds without overflow, so the pointer
+        // stays inside the slice. Volatile keeps eight scalar loads: the
+        // vectorizer would otherwise form a gather, which is microcoded and
+        // several times slower on current Intel cores.
+        let at = |i: usize| unsafe { p.wrapping_add(i * stride).read_volatile() };
+        let (low, high) = ([at(0), at(1), at(2), at(3)], [at(4), at(5), at(6), at(7)]);
+        // SAFETY: this token establishes AVX-512F.
+        unsafe { avx512::from_quarters(low, high) }
+    }
+    #[inline(always)]
     fn store_partial(self, value: __m512d, out: &mut [f64]) {
         // SAFETY: this token establishes AVX-512F; the helper checks the length
         // and stores only to the supplied slice elements.
@@ -352,6 +387,7 @@ impl Simd for Avx512 {
         fn store(v: __m512d) -> [f64; 8];
         fn add(a: __m512d, b: __m512d) -> __m512d;
         fn pairwise_add(a: __m512d, b: __m512d) -> __m512d;
+        fn even_lanes(a: __m512d, b: __m512d) -> __m512d;
         fn horizontal_adjacent(value: __m512d) -> f64;
         fn sub(a: __m512d, b: __m512d) -> __m512d;
         fn mul(a: __m512d, b: __m512d) -> __m512d;
@@ -455,6 +491,11 @@ mod helpers {
         pub(in super::super) fn pairwise_add(a: __m128d, b: __m128d) -> __m128d {
             // SSE2 only: HADD would incorrectly require SSE3.
             _mm_add_pd(_mm_unpacklo_pd(a, b), _mm_unpackhi_pd(a, b))
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m128d, b: __m128d) -> __m128d {
+            _mm_unpacklo_pd(a, b)
         }
         #[target_feature(enable = "sse2")]
         #[inline]
@@ -600,12 +641,12 @@ mod helpers {
             _mm256_castpd_si256, _mm256_castsi256_pd, _mm256_cmp_pd, _mm256_cmpeq_epi64,
             _mm256_div_pd, _mm256_fmadd_pd, _mm256_loadu_pd, _mm256_loadu_si256, _mm256_min_pd,
             _mm256_movemask_pd, _mm256_mul_pd, _mm256_or_pd, _mm256_or_si256, _mm256_set1_epi64x,
-            _mm256_set1_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64, _mm256_sub_pd,
-            _mm256_xor_pd,
+            _mm256_set1_pd, _mm256_setr_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64,
+            _mm256_sub_pd, _mm256_xor_pd,
         };
         use core::arch::x86_64::{
             _mm_add_sd, _mm_cvtsd_f64, _mm256_castpd256_pd128, _mm256_extractf128_pd,
-            _mm256_hadd_pd, _mm256_permute4x64_pd,
+            _mm256_hadd_pd, _mm256_permute4x64_pd, _mm256_unpacklo_pd,
         };
         use core::arch::x86_64::{_mm256_add_epi64, _mm256_sll_epi64};
         use core::arch::x86_64::{
@@ -656,6 +697,12 @@ mod helpers {
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
+        pub(in super::super) fn from_lanes(lanes: [f64; 4]) -> __m256d {
+            let [a, b, c, d] = lanes;
+            _mm256_setr_pd(a, b, c, d)
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
         pub(in super::super) fn store_partial(value: __m256d, out: &mut [f64]) {
             assert!(out.len() <= 4, "partial store exceeds lane width");
             let enables = lane_enables(out.len());
@@ -693,6 +740,12 @@ mod helpers {
         pub(in super::super) fn pairwise_add(a: __m256d, b: __m256d) -> __m256d {
             // HADD interleaves the a/b pairs across its 128-bit halves.
             _mm256_permute4x64_pd::<0xd8>(_mm256_hadd_pd(a, b))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m256d, b: __m256d) -> __m256d {
+            // UNPCKLPD gives [a0, b0, a2, b2]; the permutation restores order.
+            _mm256_permute4x64_pd::<0xd8>(_mm256_unpacklo_pd(a, b))
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
@@ -841,7 +894,8 @@ mod helpers {
             _mm512_cmp_pd_mask, _mm512_cmpeq_epi64_mask, _mm512_div_pd, _mm512_fmadd_pd,
             _mm512_loadu_pd, _mm512_loadu_si512, _mm512_mask_blend_pd, _mm512_maskz_mov_pd,
             _mm512_min_pd, _mm512_mul_pd, _mm512_or_si512, _mm512_set1_epi64, _mm512_set1_pd,
-            _mm512_srl_epi64, _mm512_storeu_pd, _mm512_sub_epi64, _mm512_sub_pd, _mm512_xor_si512,
+            _mm512_setr_pd, _mm512_srl_epi64, _mm512_storeu_pd, _mm512_sub_epi64, _mm512_sub_pd,
+            _mm512_xor_si512,
         };
         use core::arch::x86_64::{
             _mm512_add_epi64, _mm512_mask_storeu_pd, _mm512_maskz_loadu_pd, _mm512_sll_epi64,
@@ -949,6 +1003,13 @@ mod helpers {
         }
         #[target_feature(enable = "avx512f")]
         #[inline]
+        pub(in super::super) fn from_quarters(low: [f64; 4], high: [f64; 4]) -> __m512d {
+            let [a, b, c, d] = low;
+            let [e, f, g, h] = high;
+            _mm512_setr_pd(a, b, c, d, e, f, g, h)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
         pub(in super::super) fn store_partial(value: __m512d, out: &mut [f64]) {
             assert!(out.len() <= 8, "partial store exceeds lane width");
             #[allow(clippy::cast_possible_truncation)] // len <= 8, so the mask fits u8
@@ -1002,6 +1063,12 @@ mod helpers {
                 _mm512_permutex2var_pd(a, even, b),
                 _mm512_permutex2var_pd(a, odd, b),
             )
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m512d, b: __m512d) -> __m512d {
+            let even = _mm512_setr_epi64(0, 2, 4, 6, 8, 10, 12, 14);
+            _mm512_permutex2var_pd(a, even, b)
         }
         #[target_feature(enable = "avx512f")]
         #[inline]

@@ -518,19 +518,31 @@ impl WithSimd for ScaledLongDistance<'_> {
         let (yb, yt) = self.y.as_chunks::<32>();
         let (dl, el) = scaled_distance_half::<S, 0>(s, xb, yb, xt, yt);
         let (dh, eh) = scaled_distance_half::<S, 16>(s, xb, yb, xt, yt);
-        let n = 16 / S::LANES;
-        let join = |low: [S::F; 8], high: [S::F; 8]| {
-            let mut all = [s.splat(0.0); 16];
-            all[..n].copy_from_slice(&low[..n]);
-            all[n..2 * n].copy_from_slice(&high[..n]);
-            root32(s, &all) * UNSCALE
-        };
         let pair = super::EnergyPair {
-            squared_distance: join(dl, dh),
-            reference_energy: join(el, eh),
+            squared_distance: join_halves(s, dl, dh) * UNSCALE,
+            reference_energy: join_halves(s, el, eh) * UNSCALE,
         };
         (pair.squared_distance.is_finite() && pair.reference_energy.is_finite()).then_some(pair)
     }
+}
+
+/// The merge of two residue halves, each `16 / LANES` vectors.
+#[inline(always)]
+fn join_halves<S: Simd>(s: S, low: [S::F; 8], high: [S::F; 8]) -> f64 {
+    let n = 16 / S::LANES;
+    let mut all = [s.splat(0.0); 16];
+    all[..n].copy_from_slice(&low[..n]);
+    all[n..2 * n].copy_from_slice(&high[..n]);
+    root32(s, &all)
+}
+
+/// Scaled squares of one distance and one reference vector.
+#[inline(always)]
+fn scaled_distance_terms<S: Simd>(s: S, x: &[f64], y: &[f64]) -> (S::F, S::F) {
+    let (x, y) = (s.load_partial(x), s.load_partial(y));
+    let mut unused = no_lanes(s);
+    let d = square::<S, SCALED>(s, s.sub(x, y), &mut unused);
+    (d, square::<S, SCALED>(s, y, &mut unused))
 }
 
 /// Residues `LO..LO + 16` of every block, scaled: vector `k` holds residues
@@ -544,23 +556,18 @@ fn scaled_distance_half<S: Simd, const LO: usize>(
     yt: &[f64],
 ) -> ([S::F; 8], [S::F; 8]) {
     let n = 16 / S::LANES;
-    let terms = |x: &[f64], y: &[f64]| {
-        let (x, y) = (s.load_partial(x), s.load_partial(y));
-        let mut unused = no_lanes(s);
-        let d = square::<S, SCALED>(s, s.sub(x, y), &mut unused);
-        (d, square::<S, SCALED>(s, y, &mut unused))
-    };
+    let terms = scaled_distance_terms::<S>;
     let mut dist = [s.splat(0.0); 8];
     let mut ener = [s.splat(0.0); 8];
     let (first_x, first_y) = (&xb[0], &yb[0]);
     for k in 0..n {
         let at = LO + k * S::LANES;
-        (dist[k], ener[k]) = terms(&first_x[at..at + S::LANES], &first_y[at..at + S::LANES]);
+        (dist[k], ener[k]) = terms(s, &first_x[at..at + S::LANES], &first_y[at..at + S::LANES]);
     }
     for (x, y) in xb[1..].iter().zip(&yb[1..]) {
         for k in 0..n {
             let at = LO + k * S::LANES;
-            let (d, e) = terms(&x[at..at + S::LANES], &y[at..at + S::LANES]);
+            let (d, e) = terms(s, &x[at..at + S::LANES], &y[at..at + S::LANES]);
             dist[k] = s.add(dist[k], d);
             ener[k] = s.add(ener[k], e);
         }
@@ -569,7 +576,7 @@ fn scaled_distance_half<S: Simd, const LO: usize>(
         let at = LO + k * S::LANES;
         if xt.len() > at {
             let end = xt.len().min(at + S::LANES);
-            let (d, e) = terms(&xt[at..end], &yt[at..end]);
+            let (d, e) = terms(s, &xt[at..end], &yt[at..end]);
             // Absent lanes retain their old bits, not RN(old + zero).
             let present = s.mask_from_bits((1 << (end - at)) - 1);
             dist[k] = s.select(present, s.add(dist[k], d), dist[k]);
@@ -966,6 +973,113 @@ fn long_entry<S: Simd, const PAIRS: bool>(
         imaginary,
         columns,
     })
+}
+
+/// Component stride classes, fixed per row before the loop: stride one,
+/// stride two, or any other stride (including zero).
+pub(super) const UNIT: u8 = 1;
+pub(super) const TWO: u8 = 2;
+pub(super) const ANY: u8 = 0;
+
+/// `count <= LANES` components of a view with this column stride, from
+/// logical `column`, padded with `+0`.
+#[inline(always)]
+fn stride_vector<S: Simd, const KIND: u8>(
+    s: S,
+    v: &[f64],
+    stride: usize,
+    column: usize,
+    count: usize,
+) -> S::F {
+    let v = &v[column * stride..];
+    if count == S::LANES {
+        match KIND {
+            UNIT => return s.load_partial(&v[..S::LANES]),
+            // Two contiguous vectors, when the view's span holds the second.
+            TWO if v.len() >= 2 * S::LANES => {
+                let a = s.load_partial(&v[..S::LANES]);
+                return s.even_lanes(a, s.load_partial(&v[S::LANES..2 * S::LANES]));
+            }
+            _ => return s.load_strided(v, stride),
+        }
+    }
+    let mut a = S::Array::default();
+    for (i, lane) in a.as_mut().iter_mut().enumerate().take(count) {
+        *lane = v[i * stride];
+    }
+    s.load(a)
+}
+
+// A plain function, not a captured closure: a closure can be outlined into
+// baseline-feature code, as at `subtree_term`.
+#[inline(always)]
+fn strided_term<S: Simd, const RK: u8, const IK: u8>(
+    s: S,
+    (re, rs): (&[f64], usize),
+    (im, is): (&[f64], usize),
+    column: usize,
+    count: usize,
+) -> S::F {
+    let a = stride_vector::<S, RK>(s, re, rs, column, count);
+    let b = stride_vector::<S, IK>(s, im, is, column, count);
+    s.add(s.mul(a, a), s.mul(b, b))
+}
+
+/// Rows of independently strided components (not both of stride one): the
+/// 32 residues in natural placement, `32 / LANES` vectors, then the adjacent
+/// merge. Absent residues of a row shorter than 32 columns are `+0`, as in
+/// `complex_core`.
+#[inline(always)]
+pub(super) fn strided<S: Simd, const RK: u8, const IK: u8>(
+    s: S,
+    (re, rs): (&[f64], usize),
+    (im, is): (&[f64], usize),
+    columns: usize,
+) -> f64 {
+    let n = 32 / S::LANES;
+    let (blocks, tail) = (columns / 32, columns % 32);
+    let mut p = [s.splat(0.0); 16];
+    // Each vector index is spelled out so the residues stay in registers.
+    macro_rules! each {
+        ($k:ident => $body:block) => {
+            each!(@ $k $body; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+        };
+        (@ $k:ident $body:block; $($i:literal)+) => {
+            $(if $i < n {
+                let $k: usize = $i;
+                $body
+            })+
+        };
+    }
+    if blocks == 0 {
+        each!(k => {
+            let column = k * S::LANES;
+            if column < tail {
+                let count = (tail - column).min(S::LANES);
+                p[k] = strided_term::<S, RK, IK>(s, (re, rs), (im, is), column, count);
+            }
+        });
+    } else {
+        each!(k => {
+            p[k] = strided_term::<S, RK, IK>(s, (re, rs), (im, is), k * S::LANES, S::LANES);
+        });
+        for block in 1..blocks {
+            each!(k => {
+                let column = 32 * block + k * S::LANES;
+                p[k] = s.add(p[k], strided_term::<S, RK, IK>(s, (re, rs), (im, is), column, S::LANES));
+            });
+        }
+        each!(k => {
+            let column = k * S::LANES;
+            if column < tail {
+                let count = (tail - column).min(S::LANES);
+                let term = strided_term::<S, RK, IK>(s, (re, rs), (im, is), 32 * blocks + column, count);
+                // Absent lanes retain their old bits, not RN(old + zero).
+                p[k] = s.select(s.mask_from_bits((1 << count) - 1), s.add(p[k], term), p[k]);
+            }
+        });
+    }
+    root32(s, &p)
 }
 
 #[inline(always)]

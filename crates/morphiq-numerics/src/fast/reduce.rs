@@ -423,10 +423,24 @@ fn independent_complex_row<S: Simd>(
 ) -> f64 {
     let (re, rs) = real.row_storage(row);
     let (im, is) = imaginary.row_storage(row);
+    let columns = real.columns();
     if rs == 1 && is == 1 {
-        lanes::complex::<S, false>(s, re, im, real.columns())
-    } else {
+        lanes::complex::<S, false>(s, re, im, columns)
+    } else if S::LANES == 1 || columns == 0 {
         complex_core(*real, *imaginary, row)
+    } else {
+        use lanes::{ANY, TWO, UNIT};
+        let (re, im) = ((re, rs), (im, is));
+        match (rs, is) {
+            (1, 2) => lanes::strided::<S, UNIT, TWO>(s, re, im, columns),
+            (2, 1) => lanes::strided::<S, TWO, UNIT>(s, re, im, columns),
+            (2, 2) => lanes::strided::<S, TWO, TWO>(s, re, im, columns),
+            (1, _) => lanes::strided::<S, UNIT, ANY>(s, re, im, columns),
+            (_, 1) => lanes::strided::<S, ANY, UNIT>(s, re, im, columns),
+            (2, _) => lanes::strided::<S, TWO, ANY>(s, re, im, columns),
+            (_, 2) => lanes::strided::<S, ANY, TWO>(s, re, im, columns),
+            _ => lanes::strided::<S, ANY, ANY>(s, re, im, columns),
+        }
     }
 }
 

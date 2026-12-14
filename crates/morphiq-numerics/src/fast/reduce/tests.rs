@@ -739,7 +739,16 @@ fn every_layout_keeps_each_residue_in_index_order() {
         )
     };
     for columns in (1..=130).chain([257, 1023, 1025]) {
-        for (rs, is) in [(2, 3), (3, 2), (0, 5), (7, 0), (5, 9)] {
+        for (rs, is) in [
+            (2, 2),
+            (1, 2),
+            (2, 1),
+            (2, 3),
+            (3, 2),
+            (0, 5),
+            (7, 0),
+            (5, 9),
+        ] {
             let span = |stride: usize| (columns - 1) * stride + 1;
             let re: std::vec::Vec<_> = (0..span(rs)).map(|_| next()).collect();
             let im: std::vec::Vec<_> = (0..span(is)).map(|_| next()).collect();
@@ -836,7 +845,11 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
             _ => 0,
         };
         let value = f64::from_bits(sign_mantissa | (exponent << 52));
-        if (state >> 40) % 17 == 0 { 0.0 } else { value }
+        if (state >> 40).is_multiple_of(17) {
+            0.0
+        } else {
+            value
+        }
     };
     // Whole rows, rows that turn tiny after several blocks, tiny rows with a
     // single ordinary, large or subnormal component, and ordinary rows.
