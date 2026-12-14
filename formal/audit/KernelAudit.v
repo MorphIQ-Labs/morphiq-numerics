@@ -1981,6 +1981,9 @@ Print Assumptions FastReduceSimd.halves_tree_exact.
 Print Assumptions FastReduceSimd.halves_one_tail_exact.
 Print Assumptions FastReduceSimd.stride_two_deinterleave.
 Print Assumptions FastReduceSimd.strided_packet_access.
+Print Assumptions FastReduceSimd.middle_swap_involution.
+Print Assumptions FastReduceSimd.scaled_pair_restored_tree.
+Print Assumptions FastReduceSimd.scaled_pair_tail_present.
 Require FastReduceScaled.
 Print Assumptions FastReduceScaled.energy_bias_round.
 Print Assumptions FastReduceScaled.energy_scaled_square_exact.

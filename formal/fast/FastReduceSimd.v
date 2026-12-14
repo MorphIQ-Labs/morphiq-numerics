@@ -439,10 +439,51 @@ Theorem strided_packet_access start stride columns len c count lane :
   0<=start+(c+lane)*stride<len.
 Proof. intros. nia. Qed.
 
+(** Scaled native pairs at width four use the within-half pair sum, which
+    places four consecutive residues in order [0;2;1;3]. Restoring the middle
+    two lanes before merging gives the original tree. The same permutation
+    must be applied to the present-lane mask of a partial final vector. *)
+Definition middle_swap lane :=
+  if lane =? 1 then 2 else if lane =? 2 then 1 else lane.
+Definition scaled_pair_from {A} (s : tstate A) : vstate A :=
+  fun q lane => s (4*q+middle_swap lane).
+Definition restore_middle {A} (v : vstate A) : vstate A :=
+  fun q lane => v q (middle_swap lane).
+
+Theorem middle_swap_involution lane : middle_swap (middle_swap lane)=lane.
+Proof.
+  unfold middle_swap.
+  destruct (Z.eqb_spec lane 1) as [E|E]; [subst; reflexivity|].
+  destruct (Z.eqb_spec lane 2) as [F|F]; [subst; reflexivity|].
+  apply Z.eqb_neq in E,F. rewrite E,F. reflexivity.
+Qed.
+
+Theorem scaled_pair_restored_tree {A} (s : tstate A) :
+  lane_root 4 (restore_middle (scaled_pair_from s))=tmerge 5 s 0.
+Proof. reflexivity. Qed.
+
+Definition scaled_pair_tail_mask count :=
+  if count =? 1 then 1 else if count =? 2 then 5
+  else if count =? 3 then 7 else 15.
+
+Theorem scaled_pair_tail_present count lane :
+  1<=count<=4 -> 0<=lane<4 ->
+  Z.testbit (scaled_pair_tail_mask count) lane=(middle_swap lane <? count).
+Proof.
+  intros C L.
+  assert (Cases : count=1 \/ count=2 \/ count=3 \/ count=4) by lia.
+  assert (Lanes : lane=0 \/ lane=1 \/ lane=2 \/ lane=3) by lia.
+  destruct Cases as [E|[E|[E|E]]]; destruct Lanes as [F|[F|[F|F]]];
+    subst count lane; reflexivity.
+Qed.
+
 Print Assumptions halves_tree_exact.
 Print Assumptions halves_one_tail_exact.
 Print Assumptions stride_two_deinterleave.
 Print Assumptions strided_packet_access.
+Print Assumptions middle_swap_involution.
+Print Assumptions scaled_pair_restored_tree.
+Print Assumptions scaled_pair_tail_present.
 
 Print Assumptions vector_scalar_feed.
 Print Assumptions all_lengths_all_widths.

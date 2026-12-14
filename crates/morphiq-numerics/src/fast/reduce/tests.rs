@@ -804,6 +804,65 @@ fn every_layout_keeps_each_residue_in_index_order() {
 
 #[test]
 fn tiny_components_keep_the_unscaled_graph_bits() {
+    #[cfg(feature = "simd")]
+    struct Probe<'a> {
+        re: &'a [f64],
+        im: &'a [f64],
+        pairs: &'a [[f64; 2]],
+        expected: [f64; 3],
+    }
+
+    #[cfg(feature = "simd")]
+    impl WithSimd for Probe<'_> {
+        type Output = ();
+
+        #[inline(always)]
+        fn with<S: Simd>(self, s: S) {
+            let [c, d, e] = self.expected;
+            if c.is_finite() {
+                let split = SingleSplit {
+                    re: self.re,
+                    im: self.im,
+                }
+                .with(s);
+                let pairs = SinglePair {
+                    pairs: self.pairs.as_flattened(),
+                }
+                .with(s);
+                assert_eq!(split.to_bits(), c.to_bits(), "{} split", S::NAME);
+                assert_eq!(pairs.to_bits(), c.to_bits(), "{} pairs", S::NAME);
+            }
+            if S::FMA && self.re.len() > 33 {
+                let scaled = lanes::ScaledLongDistance {
+                    x: self.re,
+                    y: self.im,
+                }
+                .with(s);
+                // A small nonnegative root bounds all its partial sums. Both
+                // projections therefore fit after scaling and must be returned.
+                if d <= 1.0 && e <= 1.0 {
+                    assert!(scaled.is_some(), "{} small scaled root", S::NAME);
+                }
+                if let Some(pair) = scaled {
+                    assert_eq!(
+                        pair.squared_distance.to_bits(),
+                        d.to_bits(),
+                        "{} D",
+                        S::NAME
+                    );
+                    assert_eq!(
+                        pair.reference_energy.to_bits(),
+                        e.to_bits(),
+                        "{} E",
+                        S::NAME
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    let backends = crate::lanes::tests::backends();
     // Squares and sums below 2^-1022 round on the subnormal grid. Rows mix
     // components whose squares underflow, sit at the normal boundary, are
     // ordinary, are zero, or are large enough to overflow a scaled domain.
@@ -880,6 +939,8 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
             };
             let re: std::vec::Vec<_> = (0..columns).map(|c| next(kind(c))).collect();
             let im: std::vec::Vec<_> = (0..columns).map(|c| next(kind(c))).collect();
+            let pairs: std::vec::Vec<[f64; 2]> =
+                re.iter().zip(&im).map(|(&a, &b)| [a, b]).collect();
             let expected = graph(re.iter().zip(&im).map(|(&a, &b)| a * a + b * b));
             let mut out = [0.0];
             complex_energy_rows_into(
@@ -894,8 +955,6 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
                     expected.to_bits(),
                     "split {columns} {early}{late}"
                 );
-                let pairs: std::vec::Vec<[f64; 2]> =
-                    re.iter().zip(&im).map(|(&a, &b)| [a, b]).collect();
                 assert_eq!(
                     complex_energy(&pairs).to_bits(),
                     expected.to_bits(),
@@ -904,6 +963,15 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
             }
             let d = graph(re.iter().zip(&im).map(|(&a, &b)| (a - b) * (a - b)));
             let e = graph(im.iter().map(|&b| b * b));
+            #[cfg(feature = "simd")]
+            for backend in &backends {
+                backend.vectorize(Probe {
+                    re: &re,
+                    im: &im,
+                    pairs: &pairs,
+                    expected: [expected, d, e],
+                });
+            }
             let pair = distance_energy(&re, &im).unwrap();
             if d.is_finite() {
                 assert_eq!(

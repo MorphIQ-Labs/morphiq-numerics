@@ -231,8 +231,7 @@ impl WithSimd for Check<'_> {
                 (words(s.shl_u(ua, 128)), 20),
                 (lanes(s.splat(xs[0])), 10),
                 (words(s.splat_bits(xs[0].to_bits())), 11),
-                (lanes(s.min_ordered(va, vb)), 21),
-                (lanes(s.keep(s.lt(va, vb), va)), 22),
+                (lanes(s.keep(s.lt(va, vb), va)), 21),
             ];
             let mut wa = S::Words::default();
             for (w, x) in wa.as_mut().iter_mut().zip(xs) {
@@ -319,14 +318,13 @@ impl WithSimd for Check<'_> {
                     f64::from_bits(x.to_bits() << 63),
                     0.0,
                     0.0,
-                    if x < y { x } else { y },
                     if x < y { x } else { 0.0 },
                 ];
                 for (got, op) in &results {
                     let want = expected[*op];
                     // Bit operations are compared as words, NaN payloads included.
                     // So are the lane choices, which never compute a value.
-                    let exact = matches!(op, 4 | 5 | 7..=22);
+                    let exact = matches!(op, 4 | 5 | 7..=21);
                     let ok = if exact {
                         got.as_ref()[i].to_bits() == want.to_bits()
                     } else {

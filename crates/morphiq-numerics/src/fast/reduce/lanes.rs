@@ -184,7 +184,7 @@ const TINY: f64 = f64::from_bits(0x2000_0000_0000_0000); // 2^-511
 const PLAIN: u8 = 0;
 const SCALED: u8 = 2;
 
-// One below the encoding: +0 becomes a NaN, which min_ordered never keeps.
+// One below the encoding: +0 becomes a NaN, so the ordered comparison is false.
 #[inline(always)]
 fn below<S: Simd>(s: S, nonnegative: S::F) -> S::F {
     s.to_float(s.sub_u(s.to_bits(nonnegative), s.splat_bits(1)))

@@ -173,12 +173,6 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
     fn keep(self, m: Self::M, a: Self::F) -> Self::F {
         self.select(m, a, self.splat(0.0))
     }
-    /// `a` where `a < b`, else `b`: so `b` when either is NaN, and `b` for
-    /// zeros of either sign.
-    #[inline(always)]
-    fn min_ordered(self, a: Self::F, b: Self::F) -> Self::F {
-        self.select(self.lt(a, b), a, b)
-    }
 
     /// The encoding of `a` (`f64::to_bits`).
     fn to_bits(self, a: Self::F) -> Self::U;

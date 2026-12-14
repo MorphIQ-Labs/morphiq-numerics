@@ -108,6 +108,13 @@ in round-to-nearest produces positive zero, as does the original square graph.
 The path uses bounded stack storage; rejecting a scaled result adds one
 ordinary graph traversal and does not weaken the published error bound.
 
+At width four, scaled native-pair packets retain the pairwise-add placement
+`[0,2,1,3]` until the merge, then exchange the middle lanes once. Tail masks
+use the same placement. `scaled_pair_restored_tree` and
+`scaled_pair_tail_present` in `FastReduceSimd.v` prove the restored graph and
+present-lane mapping. The underflow witnesses exercise every available backend
+token, including tails, transitions between units and rejected scaled overflow.
+
 ### Checked component access
 
 Complex rows preserve a minimal borrowed storage span after the existing

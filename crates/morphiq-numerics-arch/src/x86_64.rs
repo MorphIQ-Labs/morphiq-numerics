@@ -108,7 +108,6 @@ impl Simd for Sse2 {
         fn mask_bits(m: Sse2Mask) -> u64;
         fn select(m: Sse2Mask, a: __m128d, b: __m128d) -> __m128d;
         fn keep(m: Sse2Mask, a: __m128d) -> __m128d;
-        fn min_ordered(a: __m128d, b: __m128d) -> __m128d;
         fn to_bits(a: __m128d) -> __m128i;
         fn to_float(a: __m128i) -> __m128d;
         fn and_u(a: __m128i, b: __m128i) -> __m128i;
@@ -263,7 +262,6 @@ impl Simd for Avx2 {
         fn mask_bits(m: Avx2Mask) -> u64;
         fn select(m: Avx2Mask, a: __m256d, b: __m256d) -> __m256d;
         fn keep(m: Avx2Mask, a: __m256d) -> __m256d;
-        fn min_ordered(a: __m256d, b: __m256d) -> __m256d;
         fn to_bits(a: __m256d) -> __m256i;
         fn to_float(a: __m256i) -> __m256d;
         fn and_u(a: __m256i, b: __m256i) -> __m256i;
@@ -398,7 +396,6 @@ impl Simd for Avx512 {
         fn le(a: __m512d, b: __m512d) -> Avx512Mask;
         fn select(m: Avx512Mask, a: __m512d, b: __m512d) -> __m512d;
         fn keep(m: Avx512Mask, a: __m512d) -> __m512d;
-        fn min_ordered(a: __m512d, b: __m512d) -> __m512d;
         fn to_bits(a: __m512d) -> __m512i;
         fn to_float(a: __m512i) -> __m512d;
         fn and_u(a: __m512i, b: __m512i) -> __m512i;
@@ -442,9 +439,9 @@ mod helpers {
         use core::arch::x86_64::{
             __m128d, __m128i, _mm_add_pd, _mm_and_pd, _mm_and_si128, _mm_andnot_pd,
             _mm_castpd_si128, _mm_castsi128_pd, _mm_cmpeq_epi32, _mm_cmple_pd, _mm_cmplt_pd,
-            _mm_cvtsi64_si128, _mm_div_pd, _mm_loadu_pd, _mm_loadu_si128, _mm_min_pd,
-            _mm_movemask_pd, _mm_mul_pd, _mm_or_pd, _mm_or_si128, _mm_set1_epi64x, _mm_set1_pd,
-            _mm_shuffle_epi32, _mm_srl_epi64, _mm_storeu_pd, _mm_sub_epi64, _mm_sub_pd, _mm_xor_pd,
+            _mm_cvtsi64_si128, _mm_div_pd, _mm_loadu_pd, _mm_loadu_si128, _mm_movemask_pd,
+            _mm_mul_pd, _mm_or_pd, _mm_or_si128, _mm_set1_epi64x, _mm_set1_pd, _mm_shuffle_epi32,
+            _mm_srl_epi64, _mm_storeu_pd, _mm_sub_epi64, _mm_sub_pd, _mm_xor_pd,
         };
         use core::arch::x86_64::{_mm_add_epi64, _mm_sll_epi64};
         use core::arch::x86_64::{_mm_add_sd, _mm_cvtsd_f64, _mm_unpackhi_pd, _mm_unpacklo_pd};
@@ -578,12 +575,6 @@ mod helpers {
         }
         #[target_feature(enable = "sse2")]
         #[inline]
-        pub(in super::super) fn min_ordered(a: __m128d, b: __m128d) -> __m128d {
-            // MINPD returns the first operand exactly when it is less.
-            _mm_min_pd(a, b)
-        }
-        #[target_feature(enable = "sse2")]
-        #[inline]
         pub(in super::super) fn to_bits(a: __m128d) -> __m128i {
             _mm_castpd_si128(a)
         }
@@ -639,7 +630,7 @@ mod helpers {
             __m256d, __m256i, _CMP_LE_OQ, _CMP_LT_OQ, _mm_cvtsi64_si128, _mm256_add_pd,
             _mm256_and_pd, _mm256_and_si256, _mm256_andnot_pd, _mm256_blendv_pd,
             _mm256_castpd_si256, _mm256_castsi256_pd, _mm256_cmp_pd, _mm256_cmpeq_epi64,
-            _mm256_div_pd, _mm256_fmadd_pd, _mm256_loadu_pd, _mm256_loadu_si256, _mm256_min_pd,
+            _mm256_div_pd, _mm256_fmadd_pd, _mm256_loadu_pd, _mm256_loadu_si256,
             _mm256_movemask_pd, _mm256_mul_pd, _mm256_or_pd, _mm256_or_si256, _mm256_set1_epi64x,
             _mm256_set1_pd, _mm256_setr_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64,
             _mm256_sub_pd, _mm256_xor_pd,
@@ -835,12 +826,6 @@ mod helpers {
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
-        pub(in super::super) fn min_ordered(a: __m256d, b: __m256d) -> __m256d {
-            // VMINPD returns the first operand exactly when it is less.
-            _mm256_min_pd(a, b)
-        }
-        #[target_feature(enable = "avx2,fma")]
-        #[inline]
         pub(in super::super) fn to_bits(a: __m256d) -> __m256i {
             _mm256_castpd_si256(a)
         }
@@ -893,9 +878,8 @@ mod helpers {
             _mm512_add_pd, _mm512_and_si512, _mm512_castpd_si512, _mm512_castsi512_pd,
             _mm512_cmp_pd_mask, _mm512_cmpeq_epi64_mask, _mm512_div_pd, _mm512_fmadd_pd,
             _mm512_loadu_pd, _mm512_loadu_si512, _mm512_mask_blend_pd, _mm512_maskz_mov_pd,
-            _mm512_min_pd, _mm512_mul_pd, _mm512_or_si512, _mm512_set1_epi64, _mm512_set1_pd,
-            _mm512_setr_pd, _mm512_srl_epi64, _mm512_storeu_pd, _mm512_sub_epi64, _mm512_sub_pd,
-            _mm512_xor_si512,
+            _mm512_mul_pd, _mm512_or_si512, _mm512_set1_epi64, _mm512_set1_pd, _mm512_setr_pd,
+            _mm512_srl_epi64, _mm512_storeu_pd, _mm512_sub_epi64, _mm512_sub_pd, _mm512_xor_si512,
         };
         use core::arch::x86_64::{
             _mm512_add_epi64, _mm512_mask_storeu_pd, _mm512_maskz_loadu_pd, _mm512_sll_epi64,
@@ -1133,12 +1117,6 @@ mod helpers {
         #[inline]
         pub(in super::super) fn keep(m: Avx512Mask, a: __m512d) -> __m512d {
             _mm512_maskz_mov_pd(m.0, a)
-        }
-        #[target_feature(enable = "avx512f")]
-        #[inline]
-        pub(in super::super) fn min_ordered(a: __m512d, b: __m512d) -> __m512d {
-            // VMINPD returns the first operand exactly when it is less.
-            _mm512_min_pd(a, b)
         }
         #[target_feature(enable = "avx512f")]
         #[inline]
