@@ -213,20 +213,24 @@ fn square<S: Simd, const MODE: u8>(s: S, x: S::F, tiny: &mut S::M) -> S::F {
 
 /// Long native-pair rows at width four keep residues `[4k, 4k+2, 4k+1,
 /// 4k+3]` in vector `k`: the per-half pairwise add of two squared vectors
-/// leaves them there, and the row restores the natural order once.
+/// leaves them there. The first merge maps them into the half placement.
 #[inline(always)]
 const fn swapped_pairs<S: Simd, const PAIRS: bool, const MODE: u8>() -> bool {
     PAIRS && MODE != PLAIN && S::LANES == 4
 }
 
-/// Exchange lanes one and two: the placement above and its inverse.
+/// First merge level for width-four long pairs. Inputs hold `[0,2,1,3]`
+/// within each four-leaf group. Join groups sixteen leaves apart, producing
+/// adjacent two-leaf roots in the half placement used by `halves_root4`.
 #[inline(always)]
-fn swap_middle<S: Simd>(s: S, v: S::F) -> S::F {
-    let a = s.store(v);
-    let mut b = a;
-    b.as_mut()[1] = a.as_ref()[2];
-    b.as_mut()[2] = a.as_ref()[1];
-    s.load(b)
+fn pair_halves_merge<S: Simd>(s: S, a: S::F, b: S::F) -> S::F {
+    let (a, b) = (s.store(a), s.store(b));
+    let (mut low, mut high) = (a, b);
+    low.as_mut()[2] = b.as_ref()[0];
+    low.as_mut()[3] = b.as_ref()[1];
+    high.as_mut()[0] = a.as_ref()[2];
+    high.as_mut()[1] = a.as_ref()[3];
+    s.add(s.load(low), s.load(high))
 }
 
 #[inline(always)]
@@ -826,26 +830,28 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
                     $p = s.select(s.mask_from_bits(present), s.add($p, term), $p);
                 }
             )+
-            if swapped_pairs::<S, PAIRS, PLAIN_SWAPPED>() {
-                $($p = swap_middle(s, $p);)+
-            }
-            let root = s.horizontal_adjacent($root);
+            let root = $root;
             if scaled { root * UNSCALE } else { root }
         }};
     }
     match S::LANES {
         2 => registers!(
-            merge4(s, merge4(s, a, b, c, d), merge4(s, e, f, g, h),
-                merge4(s, i, j, k, l), merge4(s, m, n, o, p));
+            s.horizontal_adjacent(merge4(s, merge4(s, a, b, c, d), merge4(s, e, f, g, h),
+                merge4(s, i, j, k, l), merge4(s, m, n, o, p)));
             a:0, b:1, c:2, d:3, e:4, f:5, g:6, h:7,
             i:8, j:9, k:10, l:11, m:12, n:13, o:14, p:15
         ),
         4 => registers!(
-            merge4(s, s.pairwise_add(a, b), s.pairwise_add(c, d),
-                s.pairwise_add(e, f), s.pairwise_add(g, h));
+            if PAIRS {
+                halves_root4(s, [pair_halves_merge(s, a, e), pair_halves_merge(s, b, f),
+                    pair_halves_merge(s, c, g), pair_halves_merge(s, d, h)])
+            } else {
+                s.horizontal_adjacent(merge4(s, s.pairwise_add(a, b), s.pairwise_add(c, d),
+                    s.pairwise_add(e, f), s.pairwise_add(g, h)))
+            };
             a:0, b:1, c:2, d:3, e:4, f:5, g:6, h:7
         ),
-        8 => registers!(merge4(s, a, b, c, d); a:0, b:1, c:2, d:3),
+        8 => registers!(s.horizontal_adjacent(merge4(s, a, b, c, d)); a:0, b:1, c:2, d:3),
         _ => unreachable!("scalar rows use their original borrowed kernel"),
     }
 }

@@ -334,11 +334,12 @@ these expression-tree identities for arbitrary leaves, without associativity.
 
 Long width-four native-pair rows keep `[4k, 4k+2, 4k+1, 4k+3]` in
 vector `k` in both ordinary and scaled units. Switching units preserves this
-placement. The tail uses the corresponding `[1, 5, 7, 15]` masks, and each
-vector restores natural order once before the adjacent merge. The existing
-`scaled_pair_restored_tree` and `scaled_pair_tail_present` theorems are
-polymorphic in the stored values and apply to both units; no arithmetic edge
-or operand order changes. Short-row placement is unchanged.
+placement. The tail uses the corresponding `[1, 5, 7, 15]` masks. The first
+adjacent merge pairs vectors sixteen leaves apart and places its two-leaf
+roots in the half placement; the remaining levels use `halves_root4`.
+`pair_halves_tree_exact` proves the complete tree identity, and
+`scaled_pair_tail_present` proves the masks. Both apply to either unit; no
+arithmetic edge or operand order changes. Short-row placement is unchanged.
 
 
 Independent component strides use lane packets within each row. Stride one

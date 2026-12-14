@@ -493,6 +493,18 @@ Theorem scaled_pair_restored_tree {A} (s : tstate A) :
   lane_root 4 (restore_middle (scaled_pair_from s))=tmerge 5 s 0.
 Proof. reflexivity. Qed.
 
+(** Fold lane restoration into the first adjacent merge, pairing groups
+    sixteen leaves apart. The next two levels use the half placement. *)
+Definition pair_halves_first {A} (v : vstate A) : vstate A :=
+  fun q lane =>
+    if lane <? 2 then Tadd (v q lane) (v q (lane+2))
+    else Tadd (v (q+4) (lane-2)) (v (q+4) lane).
+
+Theorem pair_halves_tree_exact {A} (s : tstate A) :
+  horizontal 2 (halves_merge 2 (pair_halves_first (scaled_pair_from s)) 0) 0 =
+  tmerge 5 s 0.
+Proof. reflexivity. Qed.
+
 Definition scaled_pair_tail_mask count :=
   if count =? 1 then 1 else if count =? 2 then 5
   else if count =? 3 then 7 else 15.
@@ -515,6 +527,7 @@ Print Assumptions strided_packet_access.
 Print Assumptions middle_swap_involution.
 Print Assumptions pair_placement_update.
 Print Assumptions pair_placement_convert.
+Print Assumptions pair_halves_tree_exact.
 Print Assumptions scaled_pair_restored_tree.
 Print Assumptions scaled_pair_tail_present.
 
