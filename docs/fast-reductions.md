@@ -367,3 +367,12 @@ extent checks justify every lookup without a padding assumption.
 Reference-source/codegen/model evidence does not establish native x86 execution,
 and neither proof nor sampled accuracy establishes speed. Performance evidence
 and qualification scope are recorded in the owning issue, not inferred here.
+
+A NaN at the first reference element of `distance_energy` determines both
+outputs before tree evaluation: distance selects the first `x` value if it is
+NaN, otherwise the first `y` value; reference energy selects that `y` value.
+Shape validation precedes this selection, and original sign, signaling bit and
+payload are preserved. `FastReduceScan.first_reference_nan_pair` proves this
+shortcut equal to the public selection model for every length and tail.
+The public checked entry wraps a private `EnergyPair` result; internal calls
+carry no shape-error tag after the equal-length check.

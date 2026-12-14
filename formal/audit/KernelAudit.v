@@ -1909,6 +1909,7 @@ Print Assumptions FastReduceScan.interleaved_scan.
 Print Assumptions FastReduceScan.dense_block_scan_exact.
 Print Assumptions FastReduceScan.dense_paired_block_scan_exact.
 Print Assumptions FastReduceScan.pair_scan_entry_eq.
+Print Assumptions FastReduceScan.first_reference_nan_pair.
 Print Assumptions FastReduceScan.complex_scan_entry_eq.
 Print Assumptions FastReduceViews.invalid_shape_preserves_output.
 Print Assumptions FastReduceViews.row_result_independent.

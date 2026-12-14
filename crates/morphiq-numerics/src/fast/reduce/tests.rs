@@ -1526,3 +1526,29 @@ fn write_fast_reduction_observations() {
     }
     output.flush().unwrap();
 }
+
+#[test]
+fn first_reference_nan_preserves_original_bits_and_shape_precedence() {
+    for n in [1, 2, 8, 31, 32, 33, 65, 257] {
+        for y_bits in [0x7ff0_0000_0000_0042, 0xfff8_0000_0000_0123] {
+            for x_bits in [
+                0_u64,
+                0x7ff0_0000_0000_0000,
+                0xfff0_0000_0000_0456,
+                0x7ff8_0000_0000_0789,
+            ] {
+                let mut x = vec![f64::NAN; n];
+                let mut y = vec![f64::NAN; n];
+                x[0] = f64::from_bits(x_bits);
+                y[0] = f64::from_bits(y_bits);
+                let pair = distance_energy(&x, &y).unwrap();
+                assert_eq!(
+                    pair.squared_distance.to_bits(),
+                    if x[0].is_nan() { x_bits } else { y_bits }
+                );
+                assert_eq!(pair.reference_energy.to_bits(), y_bits);
+                assert_eq!(distance_energy(&x, &y[..n - 1]), Err(ReductionError::Shape));
+            }
+        }
+    }
+}

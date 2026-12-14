@@ -293,3 +293,35 @@ Print Assumptions complex_scan_entry_eq.
 Print Assumptions interleaved_scan.
 Print Assumptions dense_block_scan_exact.
 Print Assumptions dense_paired_block_scan_exact.
+
+(** A leading reference NaN already determines both selected owner outputs,
+    independently of the length certificate and every later input. *)
+Theorem first_reference_nan_pair x y rest : isnan y = true ->
+  fast_pair ((x,y)::rest) = (if isnan x then x else y, y).
+Proof.
+  intros Y.
+  assert (D : finiteb (D64 ((x,y)::rest)) = false).
+  { destruct (finiteb (D64 ((x,y)::rest))) eqn:F; [|reflexivity].
+    pose proof (D64_original_finite _ F) as H.
+    inversion H as [|p ps P T]; subst.
+    pose proof (finite_not_nan y (proj2 P)). unfold isnan in Y. congruence. }
+  assert (E : finiteb (E64 (map snd ((x,y)::rest))) = false).
+  { destruct (finiteb (E64 (map snd ((x,y)::rest)))) eqn:F; [|reflexivity].
+    pose proof (E64_original_finite _ F) as H.
+    inversion H as [|p ps P T]; subst.
+    pose proof (finite_not_nan y P). unfold isnan in Y. congruence. }
+  assert (DN : distance64 ((x,y)::rest) = if isnan x then x else y).
+  { apply distance_nan.
+    - change ((isnan x || isnan y || existsb either_nan rest) = true).
+      rewrite Y. now destruct (isnan x).
+    - cbn [map fst snd first_nan]. rewrite Y. now destruct (isnan x). }
+  assert (EN : sum_squares64 (map snd ((x,y)::rest)) = y).
+  { unfold sum_squares64. apply dot_nan; [reflexivity| |].
+    - left. cbn [map snd existsb]. now rewrite Y.
+    - cbn [map snd first_nan]. now rewrite Y. }
+  unfold fast_pair, pair_entry. rewrite D, E.
+  destruct (length_ok ((x,y)::rest));
+    change (distance_energy64 ((x,y)::rest) = (if isnan x then x else y, y));
+    unfold distance_energy64; now rewrite DN, EN.
+Qed.
+Print Assumptions first_reference_nan_pair.

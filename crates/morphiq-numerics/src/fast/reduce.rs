@@ -198,6 +198,7 @@ fn ordered_pair(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
 /// # Errors
 ///
 /// [`ReductionError::Shape`] if lengths differ, before evaluation.
+#[inline]
 pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
     if x.len() != y.len() {
         return Err(ReductionError::Shape);
@@ -208,6 +209,15 @@ pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionErro
             reference_energy: 0.0,
         });
     }
+    // The first reference NaN fixes both owner results without evaluating
+    // either tree. Distance selects x before y at the same logical index.
+    // FastReduceScan.first_reference_nan_pair proves the entry equivalence.
+    if y[0].is_nan() {
+        return Ok(EnergyPair {
+            squared_distance: if x[0].is_nan() { x[0] } else { y[0] },
+            reference_energy: y[0],
+        });
+    }
     if let ([x0], [y0]) = (x, y) {
         // The two square terms are nonnegative, including +0 after underflow.
         // Adding their positive-zero siblings cannot change a non-NaN term.
@@ -216,28 +226,25 @@ pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionErro
             squared_distance: difference * difference,
             reference_energy: y0 * y0,
         };
-        return finish_distance_pair(fast, x, y);
+        return Ok(finish_distance_pair(fast, x, y));
     }
-    distance_energy_general(x, y)
+    Ok(distance_energy_general(x, y))
 }
 
 // Keep the SIMD remainder and its stack storage outside the singleton entry.
+// The public entry has checked equal lengths; private results carry no error tag.
 #[inline(never)]
-fn distance_energy_general(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
+fn distance_energy_general(x: &[f64], y: &[f64]) -> EnergyPair {
     if !supported_length(x.len()) {
-        return ordered_pair(x, y);
+        return ordered_pair(x, y).expect("equal lengths checked by the public entry");
     }
     finish_distance_pair(distance_core(x, y), x, y)
 }
 
 #[inline(always)]
-fn finish_distance_pair(
-    fast: EnergyPair,
-    x: &[f64],
-    y: &[f64],
-) -> Result<EnergyPair, ReductionError> {
+fn finish_distance_pair(fast: EnergyPair, x: &[f64], y: &[f64]) -> EnergyPair {
     if fast.squared_distance.is_finite() && fast.reference_energy.is_finite() {
-        return Ok(fast);
+        return fast;
     }
     pair_fallback(fast, x, y)
 }
@@ -254,7 +261,7 @@ fn finish_distance_pair(
 /// ordered value, and one evaluation serves both outputs.
 #[cold]
 #[inline(never)]
-fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
+fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> EnergyPair {
     let mut pair = fast;
     if fast.squared_distance.is_nan() {
         pair.squared_distance = first_dense_pair_nan(x, y);
@@ -265,7 +272,7 @@ fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> Result<EnergyPair, R
     let distance_infinite = fast.squared_distance.is_infinite();
     let energy_infinite = fast.reference_energy.is_infinite();
     if distance_infinite || energy_infinite {
-        let ordered = ordered_pair(x, y)?;
+        let ordered = ordered_pair(x, y).expect("equal lengths checked by the public entry");
         if distance_infinite {
             pair.squared_distance = ordered.squared_distance;
         }
@@ -273,7 +280,7 @@ fn pair_fallback(fast: EnergyPair, x: &[f64], y: &[f64]) -> Result<EnergyPair, R
             pair.reference_energy = ordered.reference_energy;
         }
     }
-    Ok(pair)
+    pair
 }
 
 fn complex_core(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 {
