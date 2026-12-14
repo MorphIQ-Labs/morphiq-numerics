@@ -218,7 +218,8 @@ Proof. nia. Qed.
 Theorem column_last_packet_access rows n len c start w lane :
   0<rows -> 0<=n -> rows*n<=len -> 0<=c<n ->
   0<w -> 0<=start<rows -> rows<start+w -> 0<=lane<rows-start ->
-  0<=c*rows+start+lane<len /  c*rows<=c*rows+start /  c*rows+start+lane<(c+1)*rows.
+  0<=c*rows+start+lane<len /\
+  c*rows<=c*rows+start /\ c*rows+start+lane<(c+1)*rows.
 Proof. nia. Qed.
 
 (** Division partitions independent rows into full packets and a final,
@@ -385,6 +386,63 @@ Theorem short_distance_padding :
   distance_term64 (zero, zero) = zero /\
   fmul zero zero = zero /\ fadd zero zero = zero.
 Proof. repeat split; reflexivity. Qed.
+
+(** Width-four half placement: vector q contains residues
+    [2q; 2q+1; 2q+16; 2q+17]. Each half-pairwise instruction adds the
+    adjacent pair of the first vector, then that of the second vector,
+    independently in each 128-bit half. These are expression trees, so this
+    proof preserves operand order without assuming associativity. *)
+Definition halves_from {A} (s : tstate A) : vstate A :=
+  fun q lane => s (2*q + lane mod 2 + 16*(lane/2)).
+Fixpoint halves_merge {A} levels (v : vstate A) q lane : tree A :=
+  match levels with
+  | O => v q lane
+  | S k =>
+      let input_q := 2*q + lane mod 2 in
+      let input_lane := 2*(lane/2) in
+      Tadd (halves_merge k v input_q input_lane)
+           (halves_merge k v input_q (input_lane+1))
+  end.
+Definition halves_root {A} (v : vstate A) : tree A :=
+  horizontal 2 (halves_merge 3 v 0) 0.
+
+Theorem halves_tree_exact {A} (s : tstate A) :
+  halves_root (halves_from s) = tmerge 5 s 0.
+Proof. reflexivity. Qed.
+
+Theorem halves_one_tail_exact {A} (prefix : list A) tail :
+  (length prefix=32)%nat ->
+  halves_root (halves_from (one_tail_state prefix tail)) =
+  tmerge 5 (seed_feed 0 (prefix ++ tail::nil) tinitial) 0.
+Proof.
+  intros Length. rewrite halves_tree_exact.
+  apply merge_pointwise. intros c. now apply one_tail_state_exact.
+Qed.
+
+(** The three load classes used by independently strided rows all read the
+    same logical component. The stride-two path loads two full vectors only
+    when both lie in the original span; otherwise the generic checked load
+    reads precisely the live components, including the last one. *)
+Theorem stride_two_deinterleave w lane :
+  (w=2 \/ w=4 \/ w=8) -> 0<=lane<w ->
+  (if lane <? w/2 then 2*lane else w+2*(lane-w/2)) = 2*lane.
+Proof.
+  intros W L.
+  assert (Even : w=2*(w/2)) by (destruct W as [W|[W|W]]; subst w; reflexivity).
+  destruct (lane <? w/2); [reflexivity|lia].
+Qed.
+
+Theorem strided_packet_access start stride columns len c count lane :
+  0<=start -> 0<=stride -> 0<columns ->
+  start+(columns-1)*stride<len ->
+  0<=c -> 0<count -> c+count<=columns -> 0<=lane<count ->
+  0<=start+(c+lane)*stride<len.
+Proof. intros. nia. Qed.
+
+Print Assumptions halves_tree_exact.
+Print Assumptions halves_one_tail_exact.
+Print Assumptions stride_two_deinterleave.
+Print Assumptions strided_packet_access.
 
 Print Assumptions vector_scalar_feed.
 Print Assumptions all_lengths_all_widths.

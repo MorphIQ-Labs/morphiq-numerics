@@ -19,8 +19,10 @@ C term: RN(RN(re[i]²) + RN(im[i]²))
 Initialize 32 positive-zero partials. Logical term `i` is added to partial
 `i mod 32`, in logical input order. Merge adjacent partials in levels with
 strides 1, 2, 4, 8 and 16. Tail terms enter their residues before merging.
-Products and additions round separately; there is no FMA, compensation,
-rescaling, serial post-merge tail or feature-dependent grouping.
+Products and additions round separately in this graph. The x86 underflow path
+below evaluates the same rounded graph in scaled units using specified FMAs;
+it does not change any rounded edge. There is no compensation, serial
+post-merge tail or feature-dependent grouping.
 
 The implementation seeds each populated partial directly from its first term,
 then adds subsequent terms. Unpopulated residues remain positive zero.
@@ -58,6 +60,55 @@ Distance rows longer than 33 terms accumulate the blocks after the first in
 two passes, residues 0-15 and then 16-31, so 16 partials per output are live
 in each; every residue keeps its index order, so the passes change no bits. The
 split keeps the partials in registers on AVX2's sixteen vector registers.
+
+### Exact units for underflowing products
+
+On x86 with FMA, long contiguous complex and distance/energy rows can evaluate
+this graph in units multiplied by `s = 2^52`. This avoids arithmetic on
+subnormal squares and sums. The ordinary graph remains the reference. Let
+`m = 2^-1022` and `eta = 2^-1074`. For `abs(x) < 2^-511`, define
+
+```text
+f = RN(x*x + m)               // one specified FMA
+q = RN(f*2^52 - 2^-970)       // one specified FMA
+```
+
+The exact square is in `[0,m)`. Translation by `m` moves its rounding grid to
+the normal binade `[m,2m)` without changing the grid spacing `eta`. The offset
+is `m/eta = 2^52`, an even integer, so ties-to-even is preserved:
+`f = RN(x*x) + m`. The second FMA produces exactly `2^52 * RN(x*x)`.
+For other components both bias terms are zero, giving the same scaled result
+when finite. The constants are exact powers of two: the threshold is the
+square root of the normal boundary; the scale is the minimum power of two
+that makes `eta` normal; and `2^-970 = m*2^52` is the corresponding bias.
+
+Scaling by `2^52` preserves the precision and represents every binary64
+value on a normal-or-zero grid when finite. For binary64 `a,b`, separately
+rounded addition satisfies `RN(s*a+s*b) = s*RN(a+b)` while the scaled
+computation stays finite. This follows from exact subnormal addition and
+power-of-two invariance of normal rounding. Induction applies it to every
+seeded residue, complex pair addition and merge subtree. Multiplying a scaled
+partial by `2^-52` recovers the original value exactly, including subnormals.
+The Coq module `FastReduceScaled.v` proves bias translation, the square and
+complex-term identities, scaled addition and evaluation/unscaling of an
+arbitrary tree. These real-rounding theorems use the standard finite IEEE
+operation model; they do not claim that a scaled overflow is a valid result.
+
+The initial x86 hint checks the leading vector for a nonzero magnitude at or
+below `2^-511`; short rows retain ordinary evaluation. Complex rows may switch
+back to ordinary units after a block, using the last squared vector's mask as
+a continuation hint. That choice cannot change bits because every partial is
+unscaled exactly. Distance/energy keeps both projections scaled through their
+merges. All squared terms and partial sums are nonnegative: overflow or a NaN
+cannot become a finite root through the remaining additions or final scale.
+A nonfinite scaled root therefore rejects that evaluation and recomputes the
+ordinary graph. The existing per-output ordered fallback and original-input
+NaN selection then apply unchanged. Exact cancellation of the positive bias
+in round-to-nearest produces positive zero, as does the original square graph.
+The path uses bounded stack storage; rejecting a scaled result adds one
+ordinary graph traversal and does not weaken the published error bound.
+
+### Checked component access
 
 Complex rows preserve a minimal borrowed storage span after the existing
 checked-view validation. Component strides 1 and 2 use complete logical
@@ -249,6 +300,24 @@ residue. `FastReduceSimd.v` proves the seeded state and the corresponding
 short schedules agree for each supported width. The generic strided path
 indexes the previously checked per-row spans. `FastReduceAccess.span_lookup`
 relates each such access to the original logical element.
+
+At width four, 32- and 33-column complex rows place residues
+`[2k, 2k+1, 2k+16, 2k+17]` in vector `k`. Three levels of per-half adjacent
+addition produce the four eight-leaf roots in their original order; the final
+horizontal merge preserves every operand and edge. A 33rd term updates only
+lane zero of vector zero. `halves_tree_exact` and `halves_one_tail_exact` prove
+these expression-tree identities for arbitrary leaves, without associativity.
+
+Independent component strides use lane packets within each row. Stride one
+loads contiguously; stride two selects the even lanes of two contiguous loads
+only when both loads fit the original span. Other strides, and minimal final
+spans, use checked scalar loads assembled into a vector. Zero strides repeat
+the same logical element. The stride classes are selected once per row.
+`stride_two_deinterleave` and `strided_packet_access` establish the logical
+indices and bounds; the existing seeded vector-feed and adjacent-tree theorems
+establish the reduction order. Debug builds outline the stride variants to
+bound their unoptimized stack frames; optimized builds inline them into the
+backend feature envelope.
 
 The short subtree's full/partial term selection is a named always-inlined
 generic function, not a captured arithmetic callback: it must remain inside

@@ -1977,6 +1977,17 @@ Print Assumptions FastReduceSimd.eight_block_zero_residues.
 Print Assumptions FastReduceSimd.short_distance_one_tail_exact.
 Print Assumptions FastReduceSimd.short_distance_schedule_exact.
 Print Assumptions FastReduceSimd.short_distance_padding.
+Print Assumptions FastReduceSimd.halves_tree_exact.
+Print Assumptions FastReduceSimd.halves_one_tail_exact.
+Print Assumptions FastReduceSimd.stride_two_deinterleave.
+Print Assumptions FastReduceSimd.strided_packet_access.
+Require FastReduceScaled.
+Print Assumptions FastReduceScaled.energy_bias_round.
+Print Assumptions FastReduceScaled.energy_scaled_square_exact.
+Print Assumptions FastReduceScaled.energy_scaled_add.
+Print Assumptions FastReduceScaled.energy_unscale_exact.
+Print Assumptions FastReduceScaled.energy_scaled_complex.
+Print Assumptions FastReduceScaled.energy_scaled_tree_unscale.
 
 Require FastReduceIndexed.
 Print Assumptions FastReduceIndexed.indexed_state_exact.

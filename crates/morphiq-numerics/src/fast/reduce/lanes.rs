@@ -2,7 +2,8 @@
 //!
 //! The representation is selected once by the checked row owner. `PAIRS`
 //! denotes a real-owned 2*n slice, not adjacent independent component borrows.
-//! Every operation below is a separate rounded multiply or add.
+//! The graph has separately rounded products and additions. The scaled path
+//! uses the exact FMA identities derived in `docs/fast-reductions.md`.
 
 use morphiq_numerics_arch::{Simd, WithSimd};
 
@@ -171,7 +172,7 @@ impl ColumnPacket<'_, '_> {
 // Subnormal products and sums take a microcode assist on Intel x86 cores.
 // A block holding a tiny nonzero component is evaluated with every value scaled
 // by 2^52: products and sums then stay normal, and each scaled value is exactly
-// 2^52 times the unscaled one (prototype; derivation pending).
+// 2^52 times the unscaled one; see FastReduceScaled.v and the derivation.
 pub(super) const TINY_ASSISTS: bool = cfg!(target_arch = "x86_64");
 const SCALED_GRID: f64 = f64::from_bits(0x0350_0000_0000_0000); // 2^-970
 const UNSCALE: f64 = f64::from_bits(0x3cb0_0000_0000_0000); // 2^-52
@@ -191,7 +192,7 @@ fn below<S: Simd>(s: S, nonnegative: S::F) -> S::F {
 
 /// `x*x` rounded, or in the scaled domain `2^52 * RN(x*x)`: there a square
 /// below 2^-1022 rounds on its subnormal grid through the fused addend.
-/// Lanes whose square is below 2^-1022 are added to `tiny`.
+/// `tiny` records which lanes of this vector are below the square boundary.
 #[inline(always)]
 fn square<S: Simd, const MODE: u8>(s: S, x: S::F, tiny: &mut S::M) -> S::F {
     if MODE != SCALED {
@@ -730,8 +731,9 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
 
     macro_rules! registers {
         ($root:expr; $($p:ident: $index:literal),+) => {{
-            // A row that starts with a tiny component is evaluated in the
-            // scaled domain while its blocks keep holding one.
+            // The last squared vector of each block supplies the continuation
+            // hint. Switching units is exact for every partial, independently
+            // of whether other vectors contain tiny values.
             let mut scaled = START_SCALED;
             let mut tiny = no_lanes(s);
             $(let mut $p = if scaled {
@@ -1029,7 +1031,11 @@ fn strided_term<S: Simd, const RK: u8, const IK: u8>(
 /// 32 residues in natural placement, `32 / LANES` vectors, then the adjacent
 /// merge. Absent residues of a row shorter than 32 columns are `+0`, as in
 /// `complex_core`.
-#[inline(always)]
+// Optimized builds inline the lane operations into the feature envelope.
+// Without optimization, inlining all eight stride variants into the caller
+// also combines their temporary stack slots and exceeds ordinary thread stacks.
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
 pub(super) fn strided<S: Simd, const RK: u8, const IK: u8>(
     s: S,
     (re, rs): (&[f64], usize),
