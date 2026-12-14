@@ -89,7 +89,11 @@ impl WithSimd for Check<'_> {
                 let (h, j) = (i / half * half, i % half);
                 let src = if j < half / 2 { self.0 } else { self.1 };
                 let k = h + 2 * (j % (half / 2));
-                assert!(same(x, src[k] + src[k + 1]), "{}: pairwise add of halves", S::NAME);
+                assert!(
+                    same(x, src[k] + src[k + 1]),
+                    "{}: pairwise add of halves",
+                    S::NAME
+                );
             }
         }
         let oversized = std::vec![0.0; n + 1];
@@ -195,6 +199,8 @@ impl WithSimd for Check<'_> {
                 (words(s.shl_u(ua, 128)), 20),
                 (lanes(s.splat(xs[0])), 10),
                 (words(s.splat_bits(xs[0].to_bits())), 11),
+                (lanes(s.min_ordered(va, vb)), 21),
+                (lanes(s.keep(s.lt(va, vb), va)), 22),
             ];
             let mut wa = S::Words::default();
             for (w, x) in wa.as_mut().iter_mut().zip(xs) {
@@ -281,11 +287,14 @@ impl WithSimd for Check<'_> {
                     f64::from_bits(x.to_bits() << 63),
                     0.0,
                     0.0,
+                    if x < y { x } else { y },
+                    if x < y { x } else { 0.0 },
                 ];
                 for (got, op) in &results {
                     let want = expected[*op];
                     // Bit operations are compared as words, NaN payloads included.
-                    let exact = matches!(op, 4 | 5 | 7..=20);
+                    // So are the lane choices, which never compute a value.
+                    let exact = matches!(op, 4 | 5 | 7..=22);
                     let ok = if exact {
                         got.as_ref()[i].to_bits() == want.to_bits()
                     } else {

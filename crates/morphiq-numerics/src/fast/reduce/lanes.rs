@@ -168,17 +168,99 @@ impl ColumnPacket<'_, '_> {
     }
 }
 
+// Subnormal products and sums take a microcode assist on Intel x86 cores.
+// A block holding a tiny nonzero component is evaluated with every value scaled
+// by 2^52: products and sums then stay normal, and each scaled value is exactly
+// 2^52 times the unscaled one (prototype; derivation pending).
+pub(super) const TINY_ASSISTS: bool = cfg!(target_arch = "x86_64");
+const SCALED_GRID: f64 = f64::from_bits(0x0350_0000_0000_0000); // 2^-970
+const UNSCALE: f64 = f64::from_bits(0x3cb0_0000_0000_0000); // 2^-52
+const RESCALE: f64 = f64::from_bits(0x4330_0000_0000_0000); // 2^52
+const MIN_NORMAL: f64 = f64::MIN_POSITIVE;
+const TINY: f64 = f64::from_bits(0x2000_0000_0000_0000); // 2^-511
+
+/// Plain products, or products in the scaled domain.
+const PLAIN: u8 = 0;
+const SCALED: u8 = 2;
+
+// One below the encoding: +0 becomes a NaN, which min_ordered never keeps.
+#[inline(always)]
+fn below<S: Simd>(s: S, nonnegative: S::F) -> S::F {
+    s.to_float(s.sub_u(s.to_bits(nonnegative), s.splat_bits(1)))
+}
+
+/// `x*x` rounded, or in the scaled domain `2^52 * RN(x*x)`: there a square
+/// below 2^-1022 rounds on its subnormal grid through the fused addend.
+/// Lanes whose square is below 2^-1022 are added to `tiny`.
+#[inline(always)]
+fn square<S: Simd, const MODE: u8>(s: S, x: S::F, tiny: &mut S::M) -> S::F {
+    if MODE != SCALED {
+        return s.mul(x, x);
+    }
+    // Below the boundary: f = 2^-1022 + RN(x*x) exactly, on its normal
+    // binade's grid, and 2^52 * f - 2^-970 = 2^52 * RN(x*x) exactly.
+    // Elsewhere both addends are zero: 2^52 * RN(x*x).
+    let below_boundary = s.lt(s.abs(x), s.splat(TINY));
+    *tiny = below_boundary;
+    let f = s.mul_add(x, x, s.keep(below_boundary, s.splat(MIN_NORMAL)));
+    let f = f.expect("tiny path requires FMA");
+    let bias = s.keep(below_boundary, s.splat(-SCALED_GRID));
+    s.mul_add(f, s.splat(RESCALE), bias)
+        .expect("tiny path requires FMA")
+}
+
+/// Scaled native-pair rows at width four keep residues `[4k, 4k+2, 4k+1,
+/// 4k+3]` in vector `k`: the per-half pairwise add of two squared vectors
+/// leaves them there, and the row restores the natural order once.
+#[inline(always)]
+const fn swapped_pairs<S: Simd, const PAIRS: bool, const MODE: u8>() -> bool {
+    PAIRS && MODE == SCALED && S::LANES == 4
+}
+
+/// Exchange lanes one and two: the placement above and its inverse.
+#[inline(always)]
+fn swap_middle<S: Simd>(s: S, v: S::F) -> S::F {
+    let a = s.store(v);
+    let mut b = a;
+    b.as_mut()[1] = a.as_ref()[2];
+    b.as_mut()[2] = a.as_ref()[1];
+    s.load(b)
+}
+
+#[inline(always)]
+fn no_lanes<S: Simd>(s: S) -> S::M {
+    s.lt(s.splat(1.0), s.splat(0.0))
+}
+
 #[inline(always)]
 fn full_terms<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], column: usize) -> S::F {
+    let mut unused = no_lanes(s);
+    full_terms_in::<S, PAIRS, PLAIN>(s, re, im, column, &mut unused)
+}
+
+#[inline(always)]
+fn full_terms_in<S: Simd, const PAIRS: bool, const MODE: u8>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    column: usize,
+    tiny: &mut S::M,
+) -> S::F {
     if PAIRS {
         let start = 2 * column;
         let a = s.load_partial(&re[start..start + S::LANES]);
         let b = s.load_partial(&re[start + S::LANES..start + 2 * S::LANES]);
-        s.pairwise_add(s.mul(a, a), s.mul(b, b))
+        let (a, b) = (square::<S, MODE>(s, a, tiny), square::<S, MODE>(s, b, tiny));
+        if swapped_pairs::<S, PAIRS, MODE>() {
+            s.pairwise_add_halves(a, b)
+        } else {
+            s.pairwise_add(a, b)
+        }
     } else {
         let a = s.load_partial(&re[column..column + S::LANES]);
         let b = s.load_partial(&im[column..column + S::LANES]);
-        s.add(s.mul(a, a), s.mul(b, b))
+        let (a, b) = (square::<S, MODE>(s, a, tiny), square::<S, MODE>(s, b, tiny));
+        s.add(a, b)
     }
 }
 
@@ -190,23 +272,39 @@ fn partial_terms<S: Simd, const PAIRS: bool>(
     column: usize,
     columns: usize,
 ) -> S::F {
+    partial_terms_in::<S, PAIRS, PLAIN>(s, re, im, column, columns)
+}
+
+#[inline(always)]
+fn partial_terms_in<S: Simd, const PAIRS: bool, const MODE: u8>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    column: usize,
+    columns: usize,
+) -> S::F {
+    let mut unused = no_lanes(s);
     if column >= columns {
         return s.splat(0.0);
     }
     let count = (columns - column).min(S::LANES);
     if count == S::LANES {
-        return full_terms::<S, PAIRS>(s, re, im, column);
+        return full_terms_in::<S, PAIRS, MODE>(s, re, im, column, &mut unused);
     }
     if PAIRS {
         let values = &re[2 * column..2 * (column + count)];
         let split = values.len().min(S::LANES);
-        let a = s.load_partial(&values[..split]);
-        let b = s.load_partial(&values[split..]);
-        s.pairwise_add(s.mul(a, a), s.mul(b, b))
+        let a = square::<S, MODE>(s, s.load_partial(&values[..split]), &mut unused);
+        let b = square::<S, MODE>(s, s.load_partial(&values[split..]), &mut unused);
+        if swapped_pairs::<S, PAIRS, MODE>() {
+            s.pairwise_add_halves(a, b)
+        } else {
+            s.pairwise_add(a, b)
+        }
     } else {
-        let a = s.load_partial(&re[column..column + count]);
-        let b = s.load_partial(&im[column..column + count]);
-        s.add(s.mul(a, a), s.mul(b, b))
+        let a = square::<S, MODE>(s, s.load_partial(&re[column..column + count]), &mut unused);
+        let b = square::<S, MODE>(s, s.load_partial(&im[column..column + count]), &mut unused);
+        s.add(a, b)
     }
 }
 
@@ -376,6 +474,136 @@ impl WithSimd for ShortDistance<'_> {
     }
 }
 
+/// Whether the leading vector of `values` holds a nonzero component whose
+/// square is below 2^-1022.
+#[inline(always)]
+pub(super) fn leading_tiny<S: Simd>(s: S, values: &[f64]) -> bool {
+    let v = s.load_partial(&values[..values.len().min(S::LANES)]);
+    s.mask_bits(s.lt(below(s, s.abs(v)), s.splat(TINY))) != 0
+}
+
+/// Whether either row's leading vector holds a tiny nonzero component.
+pub(super) struct LeadingTiny<'a> {
+    pub(super) x: &'a [f64],
+    pub(super) y: &'a [f64],
+}
+
+impl WithSimd for LeadingTiny<'_> {
+    type Output = bool;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> bool {
+        S::FMA && (leading_tiny(s, self.x) || leading_tiny(s, self.y))
+    }
+}
+
+/// Long distance rows in the scaled domain: the residues and merge of
+/// `distance_core_long`, with every square and sum `2^52` times the
+/// unscaled one. `None` when the scaled domain overflowed or a value is NaN:
+/// the unscaled graph then decides.
+pub(super) struct ScaledLongDistance<'a> {
+    pub(super) x: &'a [f64],
+    pub(super) y: &'a [f64],
+}
+
+impl WithSimd for ScaledLongDistance<'_> {
+    type Output = Option<super::EnergyPair>;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> Self::Output {
+        if !S::FMA || S::LANES < 2 {
+            return None;
+        }
+        let (xb, xt) = self.x.as_chunks::<32>();
+        let (yb, yt) = self.y.as_chunks::<32>();
+        let (dl, el) = scaled_distance_half::<S, 0>(s, xb, yb, xt, yt);
+        let (dh, eh) = scaled_distance_half::<S, 16>(s, xb, yb, xt, yt);
+        let n = 16 / S::LANES;
+        let join = |low: [S::F; 8], high: [S::F; 8]| {
+            let mut all = [s.splat(0.0); 16];
+            all[..n].copy_from_slice(&low[..n]);
+            all[n..2 * n].copy_from_slice(&high[..n]);
+            root32(s, &all) * UNSCALE
+        };
+        let pair = super::EnergyPair {
+            squared_distance: join(dl, dh),
+            reference_energy: join(el, eh),
+        };
+        (pair.squared_distance.is_finite() && pair.reference_energy.is_finite()).then_some(pair)
+    }
+}
+
+/// Residues `LO..LO + 16` of every block, scaled: vector `k` holds residues
+/// `LO + k*LANES ..`. Only the leading `16 / LANES` entries are used.
+#[inline(always)]
+fn scaled_distance_half<S: Simd, const LO: usize>(
+    s: S,
+    xb: &[[f64; 32]],
+    yb: &[[f64; 32]],
+    xt: &[f64],
+    yt: &[f64],
+) -> ([S::F; 8], [S::F; 8]) {
+    let n = 16 / S::LANES;
+    let terms = |x: &[f64], y: &[f64]| {
+        let (x, y) = (s.load_partial(x), s.load_partial(y));
+        let mut unused = no_lanes(s);
+        let d = square::<S, SCALED>(s, s.sub(x, y), &mut unused);
+        (d, square::<S, SCALED>(s, y, &mut unused))
+    };
+    let mut dist = [s.splat(0.0); 8];
+    let mut ener = [s.splat(0.0); 8];
+    let (first_x, first_y) = (&xb[0], &yb[0]);
+    for k in 0..n {
+        let at = LO + k * S::LANES;
+        (dist[k], ener[k]) = terms(&first_x[at..at + S::LANES], &first_y[at..at + S::LANES]);
+    }
+    for (x, y) in xb[1..].iter().zip(&yb[1..]) {
+        for k in 0..n {
+            let at = LO + k * S::LANES;
+            let (d, e) = terms(&x[at..at + S::LANES], &y[at..at + S::LANES]);
+            dist[k] = s.add(dist[k], d);
+            ener[k] = s.add(ener[k], e);
+        }
+    }
+    for k in 0..n {
+        let at = LO + k * S::LANES;
+        if xt.len() > at {
+            let end = xt.len().min(at + S::LANES);
+            let (d, e) = terms(&xt[at..end], &yt[at..end]);
+            // Absent lanes retain their old bits, not RN(old + zero).
+            let present = s.mask_from_bits((1 << (end - at)) - 1);
+            dist[k] = s.select(present, s.add(dist[k], d), dist[k]);
+            ener[k] = s.select(present, s.add(ener[k], e), ener[k]);
+        }
+    }
+    (dist, ener)
+}
+
+/// The adjacent merge of 32 residues held in natural order in
+/// `32 / LANES` vectors, as in the long complex rows.
+#[inline(always)]
+fn root32<S: Simd>(s: S, v: &[S::F; 16]) -> f64 {
+    let root = match S::LANES {
+        2 => merge4(
+            s,
+            merge4(s, v[0], v[1], v[2], v[3]),
+            merge4(s, v[4], v[5], v[6], v[7]),
+            merge4(s, v[8], v[9], v[10], v[11]),
+            merge4(s, v[12], v[13], v[14], v[15]),
+        ),
+        4 => merge4(
+            s,
+            s.pairwise_add(v[0], v[1]),
+            s.pairwise_add(v[2], v[3]),
+            s.pairwise_add(v[4], v[5]),
+            s.pairwise_add(v[6], v[7]),
+        ),
+        8 => merge4(s, v[0], v[1], v[2], v[3]),
+        _ => unreachable!("scalar rows use their original borrowed kernel"),
+    };
+    s.horizontal_adjacent(root)
+}
+
 #[inline(always)]
 fn distance_terms<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8], start: usize) -> (S::F, S::F) {
     let x = s.load_partial(&x[start..start + S::LANES]);
@@ -433,7 +661,55 @@ fn distance_subtree8_from<S: Simd>(
 /// expresses the same register schedule at the three supported vector widths.
 #[inline(always)]
 fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize) -> f64 {
-    let mut re_blocks = re.chunks_exact(if PAIRS { 64 } else { 32 });
+    if TINY_ASSISTS && S::FMA && (leading_tiny(s, re) || (!PAIRS && leading_tiny(s, im))) {
+        return scaled_long::<S, PAIRS>(s, re, im, columns);
+    }
+    long_in::<S, PAIRS, false>(s, re, im, columns)
+}
+
+/// A long row that starts with a tiny component, kept out of the ordinary
+/// path's code; vectorize re-enters the backend's features.
+#[cold]
+#[inline(never)]
+fn scaled_long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize) -> f64 {
+    s.vectorize(ScaledLongRow::<PAIRS> {
+        real: re,
+        imaginary: im,
+        columns,
+    })
+}
+
+struct ScaledLongRow<'a, const PAIRS: bool> {
+    real: &'a [f64],
+    imaginary: &'a [f64],
+    columns: usize,
+}
+
+impl<const PAIRS: bool> WithSimd for ScaledLongRow<'_, PAIRS> {
+    type Output = f64;
+
+    #[inline(always)]
+    fn with<S: Simd>(self, s: S) -> f64 {
+        let (re, im, columns) = (self.real, self.imaginary, self.columns);
+        let value = long_in::<S, PAIRS, true>(s, re, im, columns);
+        if value.is_finite() {
+            value
+        } else {
+            // An overflow of the scaled domain: the unscaled graph decides.
+            long_in::<S, PAIRS, false>(s, re, im, columns)
+        }
+    }
+}
+
+#[inline(always)]
+fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
+    s: S,
+    re: &[f64],
+    im: &[f64],
+    columns: usize,
+) -> f64 {
+    let width = if PAIRS { 64 } else { 32 };
+    let mut re_blocks = re.chunks_exact(width);
     let (im_blocks, tail_im) = im.as_chunks::<32>();
     let mut im_blocks = im_blocks.iter();
     let first_re = re_blocks.next().expect("long row has a full block");
@@ -447,24 +723,71 @@ fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize
 
     macro_rules! registers {
         ($root:expr; $($p:ident: $index:literal),+) => {{
-            $(let mut $p = full_terms::<S, PAIRS>(s, first_re, first_im, $index * S::LANES);)+
-            for re in re_blocks {
-                let im = if PAIRS { &[][..] } else {
-                    im_blocks.next().expect("equal component lengths")
-                };
-                $($p = s.add($p, full_terms::<S, PAIRS>(s, re, im, $index * S::LANES));)+
+            // A row that starts with a tiny component is evaluated in the
+            // scaled domain while its blocks keep holding one.
+            let mut scaled = START_SCALED;
+            let mut tiny = no_lanes(s);
+            $(let mut $p = if scaled {
+                full_terms_in::<S, PAIRS, SCALED>(s, first_re, first_im, $index * S::LANES, &mut tiny)
+            } else {
+                full_terms_in::<S, PAIRS, PLAIN>(s, first_re, first_im, $index * S::LANES, &mut tiny)
+            };)+
+            if scaled {
+                for re in &mut re_blocks {
+                    let im = if PAIRS { &[][..] } else {
+                        im_blocks.next().expect("equal component lengths")
+                    };
+                    let mut tiny = no_lanes(s);
+                    $($p = s.add($p, full_terms_in::<S, PAIRS, SCALED>(
+                        s, re, im, $index * S::LANES, &mut tiny,
+                    ));)+
+                    if s.mask_bits(tiny) == 0 {
+                        // Exact: every scaled value is a multiple of 2^-1022.
+                        scaled = false;
+                        $($p = s.mul($p, s.splat(UNSCALE));)+
+                        if swapped_pairs::<S, PAIRS, SCALED>() {
+                            $($p = swap_middle(s, $p);)+
+                        }
+                        break;
+                    }
+                }
+            }
+            if !scaled {
+                for re in &mut re_blocks {
+                    let im = if PAIRS { &[][..] } else {
+                        im_blocks.next().expect("equal component lengths")
+                    };
+                    $($p = s.add($p, full_terms_in::<S, PAIRS, PLAIN>(
+                        s, re, im, $index * S::LANES, &mut tiny,
+                    ));)+
+                }
             }
             $(
                 if tail_columns > $index * S::LANES {
                     let count = (tail_columns - $index * S::LANES).min(S::LANES);
-                    let term = partial_terms::<S, PAIRS>(
-                        s, tail_re, tail_im, $index * S::LANES, tail_columns,
-                    );
+                    let term = if scaled {
+                        partial_terms_in::<S, PAIRS, SCALED>(
+                            s, tail_re, tail_im, $index * S::LANES, tail_columns,
+                        )
+                    } else {
+                        partial_terms_in::<S, PAIRS, PLAIN>(
+                            s, tail_re, tail_im, $index * S::LANES, tail_columns,
+                        )
+                    };
                     // Absent lanes retain their old bits, not RN(old + zero).
-                    $p = s.select(s.mask_from_bits((1 << count) - 1), s.add($p, term), $p);
+                    let present = if scaled && swapped_pairs::<S, PAIRS, SCALED>() {
+                        [0b0001, 0b0101, 0b0111, 0b1111][count - 1]
+                    } else {
+                        (1 << count) - 1
+                    };
+                    $p = s.select(s.mask_from_bits(present), s.add($p, term), $p);
                 }
             )+
-            s.horizontal_adjacent($root)
+            if scaled && swapped_pairs::<S, PAIRS, SCALED>() {
+                $($p = swap_middle(s, $p);)+
+            }
+            let root = s.horizontal_adjacent($root);
+            if scaled { root * UNSCALE } else { root }
         }};
     }
     match S::LANES {

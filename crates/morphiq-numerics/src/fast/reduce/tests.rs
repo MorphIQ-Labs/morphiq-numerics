@@ -794,6 +794,123 @@ fn every_layout_keeps_each_residue_in_index_order() {
 }
 
 #[test]
+fn tiny_components_keep_the_unscaled_graph_bits() {
+    // Squares and sums below 2^-1022 round on the subnormal grid. Rows mix
+    // components whose squares underflow, sit at the normal boundary, are
+    // ordinary, are zero, or are large enough to overflow a scaled domain.
+    fn graph(terms: impl Iterator<Item = f64>) -> f64 {
+        let mut partials = [0.0_f64; 32];
+        let mut seeded = [false; 32];
+        for (i, term) in terms.enumerate() {
+            let r = i % 32;
+            partials[r] = if seeded[r] { partials[r] + term } else { term };
+            seeded[r] = true;
+        }
+        let mut width = 32;
+        while width > 1 {
+            width /= 2;
+            for k in 0..width {
+                partials[k] = partials[2 * k] + partials[2 * k + 1];
+            }
+        }
+        partials[0]
+    }
+    let mut state = 0x0378_0007_0011_0013_u64;
+    let mut next = |kind: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let sign_mantissa = state & ((1_u64 << 63) | ((1_u64 << 52) - 1));
+        let exponent = match kind {
+            // Squares below, at and just above the normal boundary.
+            0 => 470 + (state >> 52) % 60,
+            // Squares whose sums stay subnormal: every rounding is visible.
+            4 => 483 + (state >> 52) % 18,
+            // Squares on both sides of 2^-1022, near it.
+            5 => 508 + (state >> 52) % 6,
+            // Ordinary magnitudes.
+            1 => 1000 + (state >> 52) % 40,
+            // Squares that overflow 2^52 times their value but not their own.
+            2 => 1023 + 487 + (state >> 52) % 24,
+            // Subnormal components.
+            _ => 0,
+        };
+        let value = f64::from_bits(sign_mantissa | (exponent << 52));
+        if (state >> 40) % 17 == 0 { 0.0 } else { value }
+    };
+    // Whole rows, rows that turn tiny after several blocks, tiny rows with a
+    // single ordinary, large or subnormal component, and ordinary rows.
+    let shapes: [(u64, u64, usize); 10] = [
+        (0, 0, 0),
+        (4, 4, 0),
+        (5, 5, 0),
+        (1, 4, 70),
+        (1, 0, 70),
+        (0, 1, 40),
+        (4, 1, 40),
+        (0, 2, 90),
+        (4, 3, 5),
+        (1, 1, 0),
+    ];
+    for columns in (1..=70).chain([95, 96, 97, 257, 1025, 4096]) {
+        for &(early, late, switch) in &shapes {
+            let kind = |c: usize| {
+                if early != late && c == switch {
+                    late
+                } else if c < switch || switch == 0 {
+                    early
+                } else if late == 4 {
+                    4
+                } else {
+                    late.min(1)
+                }
+            };
+            let re: std::vec::Vec<_> = (0..columns).map(|c| next(kind(c))).collect();
+            let im: std::vec::Vec<_> = (0..columns).map(|c| next(kind(c))).collect();
+            let expected = graph(re.iter().zip(&im).map(|(&a, &b)| a * a + b * b));
+            let mut out = [0.0];
+            complex_energy_rows_into(
+                RowBatch::row_major(&re, 1, columns).unwrap(),
+                RowBatch::row_major(&im, 1, columns).unwrap(),
+                &mut out,
+            )
+            .unwrap();
+            if expected.is_finite() {
+                assert_eq!(
+                    out[0].to_bits(),
+                    expected.to_bits(),
+                    "split {columns} {early}{late}"
+                );
+                let pairs: std::vec::Vec<[f64; 2]> =
+                    re.iter().zip(&im).map(|(&a, &b)| [a, b]).collect();
+                assert_eq!(
+                    complex_energy(&pairs).to_bits(),
+                    expected.to_bits(),
+                    "pairs {columns} {early}{late}"
+                );
+            }
+            let d = graph(re.iter().zip(&im).map(|(&a, &b)| (a - b) * (a - b)));
+            let e = graph(im.iter().map(|&b| b * b));
+            let pair = distance_energy(&re, &im).unwrap();
+            if d.is_finite() {
+                assert_eq!(
+                    pair.squared_distance.to_bits(),
+                    d.to_bits(),
+                    "distance {columns}"
+                );
+            }
+            if e.is_finite() {
+                assert_eq!(
+                    pair.reference_energy.to_bits(),
+                    e.to_bits(),
+                    "energy {columns}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn singleton_distance_preserves_independent_outputs_and_special_bits() {
     let smallest_square_root = f64::from_bits(0x1e60_0000_0000_0000); // 2^-537
     let tiny = f64::from_bits(0x1e50_0000_0000_0000); // 2^-538

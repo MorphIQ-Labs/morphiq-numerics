@@ -79,8 +79,24 @@ fn accumulate_half<const LO: usize>(
     (distance, energy)
 }
 
-#[inline(never)]
+#[inline]
 fn distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
+    if lanes::TINY_ASSISTS && morphiq_numerics_arch::dispatch(lanes::LeadingTiny { x, y }) {
+        return scaled_distance_core_long(x, y);
+    }
+    distance_core_long_plain(x, y)
+}
+
+/// A long row that starts with a tiny component (`lanes::ScaledLongDistance`).
+#[cold]
+#[inline(never)]
+fn scaled_distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
+    morphiq_numerics_arch::dispatch(lanes::ScaledLongDistance { x, y })
+        .unwrap_or_else(|| distance_core_long_plain(x, y))
+}
+
+#[inline(never)]
+fn distance_core_long_plain(x: &[f64], y: &[f64]) -> EnergyPair {
     let (xb, xt) = x.as_chunks::<PARTIALS>();
     let (yb, yt) = y.as_chunks::<PARTIALS>();
     let (mut distance, mut energy) = if let Some((x, y)) = xb.first().zip(yb.first()) {
