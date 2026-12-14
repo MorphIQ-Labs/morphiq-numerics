@@ -466,19 +466,24 @@ impl WithSimd for ShortDistance<'_> {
         } else {
             // Only the chunk containing the logical end needs a padded load.
             // Subsequent chunks are all +0, including all their internal sums.
-            let mut roots = [(s.splat(0.0), s.splat(0.0)); 4];
+            let mut roots = [(0.0, 0.0); 4];
             for (root, (x, y)) in roots.iter_mut().zip(x.iter().zip(y)) {
-                *root = distance_subtree8(s, x, y);
+                let v = distance_subtree8(s, x, y);
+                *root = (s.horizontal_adjacent(v.0), s.horizontal_adjacent(v.1));
             }
             if !xt.is_empty() {
                 let mut x_tail = [0.0; 8];
                 let mut y_tail = [0.0; 8];
                 x_tail[..xt.len()].copy_from_slice(xt);
                 y_tail[..yt.len()].copy_from_slice(yt);
-                roots[x.len()] = distance_subtree8(s, &x_tail, &y_tail);
+                let v = distance_subtree8(s, &x_tail, &y_tail);
+                roots[x.len()] = (s.horizontal_adjacent(v.0), s.horizontal_adjacent(v.1));
             }
             let [a, b, c, d] = roots;
-            (a, b, c, d)
+            return super::EnergyPair {
+                squared_distance: (a.0 + b.0) + (c.0 + d.0),
+                reference_energy: (a.1 + b.1) + (c.1 + d.1),
+            };
         };
         super::EnergyPair {
             squared_distance: s.horizontal_adjacent(merge4(s, a.0, b.0, c.0, d.0)),
@@ -883,28 +888,47 @@ fn halves_root<S: Simd>(s: S, t: [S::F; 8]) -> f64 {
     s.horizontal_adjacent(s.pairwise_add_halves(w0, w1))
 }
 
+/// One distance/energy packet in the width-four half placement.
+#[inline(always)]
+fn halves_distance_terms<S: Simd>(s: S, x: &[f64], y: &[f64], k: usize) -> (S::F, S::F) {
+    let x = s.load_halves(&x[2 * k..2 * k + 2], &x[2 * k + 16..2 * k + 18]);
+    let y = s.load_halves(&y[2 * k..2 * k + 2], &y[2 * k + 16..2 * k + 18]);
+    let d = s.sub(x, y);
+    (s.mul(d, d), s.mul(y, y))
+}
+
 /// Two projections in the same width-four half placement as complex rows.
-/// Keep all tree levels in vectors until the final horizontal merge.
+/// Merge adjacent packets immediately: eight live subtrees fit alongside
+/// term-formation temporaries in AVX2's sixteen vector registers.
 #[inline(always)]
 fn halves_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> super::EnergyPair {
-    let mut distance = [s.splat(0.0); 8];
-    let mut energy = [s.splat(0.0); 8];
-    for k in 0..8 {
-        let x = s.load_halves(&x[2 * k..2 * k + 2], &x[2 * k + 16..2 * k + 18]);
-        let y = s.load_halves(&y[2 * k..2 * k + 2], &y[2 * k + 16..2 * k + 18]);
-        let d = s.sub(x, y);
-        distance[k] = s.mul(d, d);
-        energy[k] = s.mul(y, y);
-    }
-    if let (Some(&x), Some(&y)) = (x.get(32), y.get(32)) {
-        let d = x - y;
-        distance[0] = add_first_lane(s, distance[0], d * d);
-        energy[0] = add_first_lane(s, energy[0], y * y);
+    let mut distance = [s.splat(0.0); 4];
+    let mut energy = [s.splat(0.0); 4];
+    for k in 0..4 {
+        let (mut d0, mut e0) = halves_distance_terms(s, x, y, 2 * k);
+        if k == 0
+            && let (Some(&x), Some(&y)) = (x.get(32), y.get(32))
+        {
+            let d = x - y;
+            d0 = add_first_lane(s, d0, d * d);
+            e0 = add_first_lane(s, e0, y * y);
+        }
+        let (d1, e1) = halves_distance_terms(s, x, y, 2 * k + 1);
+        distance[k] = s.pairwise_add_halves(d0, d1);
+        energy[k] = s.pairwise_add_halves(e0, e1);
     }
     super::EnergyPair {
-        squared_distance: halves_root(s, distance),
-        reference_energy: halves_root(s, energy),
+        squared_distance: halves_root4(s, distance),
+        reference_energy: halves_root4(s, energy),
     }
+}
+
+#[inline(always)]
+fn halves_root4<S: Simd>(s: S, v: [S::F; 4]) -> f64 {
+    s.horizontal_adjacent(s.pairwise_add_halves(
+        s.pairwise_add_halves(v[0], v[1]),
+        s.pairwise_add_halves(v[2], v[3]),
+    ))
 }
 
 /// One full 32-column block in the halves placement, from the block's start.

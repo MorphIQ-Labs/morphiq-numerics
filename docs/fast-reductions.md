@@ -309,7 +309,7 @@ short schedules agree for each supported width. The generic strided path
 indexes the previously checked per-row spans. `FastReduceAccess.span_lookup`
 relates each such access to the original logical element.
 
-Short distance/energy subtrees remain in lanes through the final vector merge,
+Distance/energy subtrees for 32/33-term rows remain in lanes through the final vector merge,
 with one horizontal reduction per output. Full 32/33-term width-four rows use
 the same half placement as complex rows below, independently for each output.
 `distance_vector_matches_scalar` and `distance_halves_matches_scalar` prove
