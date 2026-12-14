@@ -505,6 +505,18 @@ Theorem pair_halves_tree_exact {A} (s : tstate A) :
   tmerge 5 s 0.
 Proof. reflexivity. Qed.
 
+(** Natural four-leaf groups use the ordinary pairwise add at the same
+    first merge. Its output already has the required half placement. *)
+Definition natural_halves_first {A} (v : vstate A) : vstate A :=
+  fun q lane =>
+    if lane <? 2 then Tadd (v q (2*lane)) (v q (2*lane+1))
+    else Tadd (v (q+4) (2*(lane-2))) (v (q+4) (2*(lane-2)+1)).
+
+Theorem natural_halves_tree_exact {A} (s : tstate A) :
+  horizontal 2 (halves_merge 2 (natural_halves_first (vfrom 4 s)) 0) 0 =
+  tmerge 5 s 0.
+Proof. reflexivity. Qed.
+
 Definition scaled_pair_tail_mask count :=
   if count =? 1 then 1 else if count =? 2 then 5
   else if count =? 3 then 7 else 15.
@@ -528,6 +540,7 @@ Print Assumptions middle_swap_involution.
 Print Assumptions pair_placement_update.
 Print Assumptions pair_placement_convert.
 Print Assumptions pair_halves_tree_exact.
+Print Assumptions natural_halves_tree_exact.
 Print Assumptions scaled_pair_restored_tree.
 Print Assumptions scaled_pair_tail_present.
 

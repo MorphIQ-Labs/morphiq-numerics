@@ -317,10 +317,11 @@ merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
 
 Contiguous eight-column split and native-pair rows use one fully occupied
-eight-term subtree and the positive-zero roots of the other three. For 33
-columns, contiguous split and native-pair paths retain the short subtree
-schedule and update only residue zero with the last term. The short distance schedule applies the
-same update to both outputs. The masked vector update preserves every other
+eight-term subtree and the positive-zero roots of the other three. At 33
+columns, contiguous split and native-pair paths update only residue zero
+with the last term. Width four uses the contiguous seeded schedule described
+below; other widths retain the short subtree schedule. The short distance
+schedule applies the same update to both outputs. The masked vector update preserves every other
 residue. `FastReduceSimd.v` proves the seeded state and the corresponding
 short schedules agree for each supported width. The generic strided path
 indexes the previously checked per-row spans. `FastReduceAccess.span_lookup`
@@ -328,26 +329,31 @@ relates each such access to the original logical element.
 
 Distance/energy subtrees for 32/33-term rows remain in lanes through the final vector merge,
 with one horizontal reduction per output. Full 32/33-term width-four rows use
-the same half placement as complex rows below, independently for each output.
+the half placement described below, independently for each output.
 `distance_vector_matches_scalar` and `distance_halves_matches_scalar` prove
 equality to the scalar subtree schedule, including operand order.
 
-At width four, 32- and 33-column complex rows place residues
-`[2k, 2k+1, 2k+16, 2k+17]` in vector `k`. Three levels of per-half adjacent
-addition produce the four eight-leaf roots in their original order; the final
-horizontal merge preserves every operand and edge. A 33rd term updates only
-lane zero of vector zero. `halves_tree_exact` and `halves_one_tail_exact` prove
-these expression-tree identities for arbitrary leaves, without associativity.
+At width four, full 32/33-column complex rows use the same contiguous
+loads and seeded residue placement as longer rows. A 33rd term updates only
+residue zero before merging. This avoids constructing each vector from two
+separated half-width loads. Short distance/energy rows retain the half-width
+placement `[2k, 2k+1, 2k+16, 2k+17]`; `halves_tree_exact` and
+`halves_one_tail_exact` prove its expression-tree identities for arbitrary
+leaves, without associativity.
 
-Long width-four native-pair rows keep `[4k, 4k+2, 4k+1, 4k+3]` in
-vector `k` in both ordinary and scaled units. Switching units preserves this
+Width-four native-pair rows of at least 32 columns keep
+`[4k, 4k+2, 4k+1, 4k+3]` in vector `k` in both ordinary and scaled units. Switching units preserves this
 placement. The tail uses the corresponding `[1, 5, 7, 15]` masks. The first
 adjacent merge pairs vectors sixteen leaves apart and places its two-leaf
 roots in the half placement; the remaining levels use `halves_root4`.
 `pair_halves_tree_exact` proves the complete tree identity, and
 `scaled_pair_tail_present` proves the masks. Both apply to either unit; no
-arithmetic edge or operand order changes. Short-row placement is unchanged.
-
+arithmetic edge or operand order changes. Split rows retain natural residue
+placement while accumulating, then their first adjacent merge also joins
+vectors sixteen leaves apart into the same half placement.
+`natural_halves_tree_exact` proves that merge's exact expression tree. These
+identities apply to arbitrary accumulated leaves, including the masked tail
+update; the existing seeded-state proofs establish those leaves.
 
 Independent component strides use lane packets within each row. Stride one
 loads contiguously; stride two selects the even lanes of two contiguous loads

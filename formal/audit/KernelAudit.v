@@ -1988,6 +1988,7 @@ Print Assumptions FastReduceSimd.middle_swap_involution.
 Print Assumptions FastReduceSimd.pair_placement_update.
 Print Assumptions FastReduceSimd.pair_placement_convert.
 Print Assumptions FastReduceSimd.pair_halves_tree_exact.
+Print Assumptions FastReduceSimd.natural_halves_tree_exact.
 Print Assumptions FastReduceSimd.scaled_pair_restored_tree.
 Print Assumptions FastReduceSimd.scaled_pair_tail_present.
 Require FastReduceScaled.
