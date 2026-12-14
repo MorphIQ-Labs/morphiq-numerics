@@ -309,6 +309,12 @@ short schedules agree for each supported width. The generic strided path
 indexes the previously checked per-row spans. `FastReduceAccess.span_lookup`
 relates each such access to the original logical element.
 
+Short distance/energy subtrees remain in lanes through the final vector merge,
+with one horizontal reduction per output. Full 32/33-term width-four rows use
+the same half placement as complex rows below, independently for each output.
+`distance_vector_matches_scalar` and `distance_halves_matches_scalar` prove
+equality to the scalar subtree schedule, including operand order.
+
 At width four, 32- and 33-column complex rows place residues
 `[2k, 2k+1, 2k+16, 2k+17]` in vector `k`. Three levels of per-half adjacent
 addition produce the four eight-leaf roots in their original order; the final

@@ -1979,6 +1979,8 @@ Print Assumptions FastReduceSimd.short_distance_schedule_exact.
 Print Assumptions FastReduceSimd.short_distance_padding.
 Print Assumptions FastReduceSimd.halves_tree_exact.
 Print Assumptions FastReduceSimd.halves_one_tail_exact.
+Print Assumptions FastReduceSimd.distance_vector_matches_scalar.
+Print Assumptions FastReduceSimd.distance_halves_matches_scalar.
 Print Assumptions FastReduceSimd.stride_two_deinterleave.
 Print Assumptions FastReduceSimd.strided_packet_access.
 Print Assumptions FastReduceSimd.middle_swap_involution.

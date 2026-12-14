@@ -440,10 +440,13 @@ impl WithSimd for ShortDistance<'_> {
             && S::FMA
             && S::LANES == 4
             && self.x.len() >= 32
-            && (leading_tiny(s, self.x) || leading_tiny(s, self.y))
+            && leading_tiny_rows::<S, false>(s, self.x, self.y)
             && let Some(pair) = scaled_short_distance(s, self.x, self.y)
         {
             return pair;
+        }
+        if S::LANES == 4 && self.x.len() >= 32 {
+            return halves_distance(s, self.x, self.y);
         }
         let (x, xt) = self.x.as_chunks::<8>();
         let (y, yt) = self.y.as_chunks::<8>();
@@ -463,7 +466,7 @@ impl WithSimd for ShortDistance<'_> {
         } else {
             // Only the chunk containing the logical end needs a padded load.
             // Subsequent chunks are all +0, including all their internal sums.
-            let mut roots = [(0.0, 0.0); 4];
+            let mut roots = [(s.splat(0.0), s.splat(0.0)); 4];
             for (root, (x, y)) in roots.iter_mut().zip(x.iter().zip(y)) {
                 *root = distance_subtree8(s, x, y);
             }
@@ -478,8 +481,8 @@ impl WithSimd for ShortDistance<'_> {
             (a, b, c, d)
         };
         super::EnergyPair {
-            squared_distance: (a.0 + b.0) + (c.0 + d.0),
-            reference_energy: (a.1 + b.1) + (c.1 + d.1),
+            squared_distance: s.horizontal_adjacent(merge4(s, a.0, b.0, c.0, d.0)),
+            reference_energy: s.horizontal_adjacent(merge4(s, a.1, b.1, c.1, d.1)),
         }
     }
 }
@@ -494,9 +497,21 @@ fn scaled_short_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> Option<super::E
 /// Whether the leading vector of `values` holds a nonzero component whose
 /// square is below 2^-1022.
 #[inline(always)]
-pub(super) fn leading_tiny<S: Simd>(s: S, values: &[f64]) -> bool {
+fn leading_tiny_mask<S: Simd>(s: S, values: &[f64]) -> S::M {
     let v = s.load_partial(&values[..values.len().min(S::LANES)]);
-    s.mask_bits(s.lt(below(s, s.abs(v)), s.splat(TINY))) != 0
+    s.lt(below(s, s.abs(v)), s.splat(TINY))
+}
+
+// Combine the two hints in lanes before one scalar branch.
+#[inline(always)]
+fn leading_tiny_rows<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64]) -> bool {
+    let re = leading_tiny_mask(s, re);
+    let any = if PAIRS {
+        re
+    } else {
+        s.or_m(re, leading_tiny_mask(s, im))
+    };
+    s.mask_bits(any) != 0
 }
 
 /// Whether either row's leading vector holds a tiny nonzero component.
@@ -510,7 +525,7 @@ impl WithSimd for LeadingTiny<'_> {
 
     #[inline(always)]
     fn with<S: Simd>(self, s: S) -> bool {
-        S::FMA && (leading_tiny(s, self.x) || leading_tiny(s, self.y))
+        S::FMA && leading_tiny_rows::<S, false>(s, self.x, self.y)
     }
 }
 
@@ -642,7 +657,7 @@ fn distance_adjacent<S: Simd>(s: S, a: (S::F, S::F), b: (S::F, S::F)) -> (S::F, 
 }
 
 #[inline(always)]
-fn distance_subtree8<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8]) -> (f64, f64) {
+fn distance_subtree8<S: Simd>(s: S, x: &[f64; 8], y: &[f64; 8]) -> (S::F, S::F) {
     distance_subtree8_from(s, x, y, distance_terms(s, x, y, 0))
 }
 
@@ -652,8 +667,8 @@ fn distance_subtree8_from<S: Simd>(
     x: &[f64; 8],
     y: &[f64; 8],
     a: (S::F, S::F),
-) -> (f64, f64) {
-    let root = if S::LANES == 8 {
+) -> (S::F, S::F) {
+    if S::LANES == 8 {
         a
     } else {
         let b = distance_terms(s, x, y, S::LANES);
@@ -676,8 +691,7 @@ fn distance_subtree8_from<S: Simd>(
                 distance_adjacent(s, abcd, distance_adjacent(s, ef, gh))
             }
         }
-    };
-    (s.horizontal_adjacent(root.0), s.horizontal_adjacent(root.1))
+    }
 }
 
 /// Full blocks seed/update named vector registers. There is no partial array
@@ -685,7 +699,7 @@ fn distance_subtree8_from<S: Simd>(
 /// expresses the same register schedule at the three supported vector widths.
 #[inline(always)]
 fn long<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64], columns: usize) -> f64 {
-    if TINY_ASSISTS && S::FMA && (leading_tiny(s, re) || (!PAIRS && leading_tiny(s, im))) {
+    if TINY_ASSISTS && S::FMA && leading_tiny_rows::<S, PAIRS>(s, re, im) {
         return scaled_long::<S, PAIRS>(s, re, im, columns);
     }
     long_in::<S, PAIRS, false>(s, re, im, columns)
@@ -869,6 +883,30 @@ fn halves_root<S: Simd>(s: S, t: [S::F; 8]) -> f64 {
     s.horizontal_adjacent(s.pairwise_add_halves(w0, w1))
 }
 
+/// Two projections in the same width-four half placement as complex rows.
+/// Keep all tree levels in vectors until the final horizontal merge.
+#[inline(always)]
+fn halves_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> super::EnergyPair {
+    let mut distance = [s.splat(0.0); 8];
+    let mut energy = [s.splat(0.0); 8];
+    for k in 0..8 {
+        let x = s.load_halves(&x[2 * k..2 * k + 2], &x[2 * k + 16..2 * k + 18]);
+        let y = s.load_halves(&y[2 * k..2 * k + 2], &y[2 * k + 16..2 * k + 18]);
+        let d = s.sub(x, y);
+        distance[k] = s.mul(d, d);
+        energy[k] = s.mul(y, y);
+    }
+    if let (Some(&x), Some(&y)) = (x.get(32), y.get(32)) {
+        let d = x - y;
+        distance[0] = add_first_lane(s, distance[0], d * d);
+        energy[0] = add_first_lane(s, energy[0], y * y);
+    }
+    super::EnergyPair {
+        squared_distance: halves_root(s, distance),
+        reference_energy: halves_root(s, energy),
+    }
+}
+
 /// One full 32-column block in the halves placement, from the block's start.
 #[inline(always)]
 fn halves_block<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64]) -> [S::F; 8] {
@@ -925,7 +963,7 @@ impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIX
             && S::FMA
             && S::LANES == 4
             && FIXED >= 32
-            && (leading_tiny(s, real) || (!PAIRS && leading_tiny(s, imaginary)))
+            && leading_tiny_rows::<S, PAIRS>(s, real, imaginary)
         {
             return scaled_long::<S, PAIRS>(s, real, imaginary, FIXED);
         }

@@ -323,8 +323,8 @@ Proof.
   apply nth_error_None in N. now rewrite N.
 Qed.
 
-(** The short distance kernel reduces each eight-leaf subtree to a
-    scalar before the last two levels. This schedule holds for either
+(** A scalar reference schedule reduces each eight-leaf subtree before
+    the last two levels. This schedule holds for either
     projection, with no assumption about the term's value or rounding. *)
 Definition distance_subtree8 {A} w (s : tstate A) start : tree A :=
   let v := vfrom w (fun i => s (start+i)) in
@@ -417,6 +417,25 @@ Theorem halves_one_tail_exact {A} (prefix : list A) tail :
 Proof.
   intros Length. rewrite halves_tree_exact.
   apply merge_pointwise. intros c. now apply one_tail_state_exact.
+Qed.
+
+(** Keeping the short distance subtrees in lanes through the last merge
+    gives precisely the scalar reference tree. Width-four full blocks can
+    instead use the half placement; its leaves and operand order agree too. *)
+Theorem distance_vector_matches_scalar {A} w (s : tstate A) :
+  width_ok w -> short_root w (vfrom w s) = distance_short_tree w s.
+Proof.
+  intros W. rewrite short_schedule_all_widths, adjacent_tree_all_widths by exact W.
+  unfold distance_short_tree. rewrite !distance_subtree8_exact by exact W.
+  reflexivity.
+Qed.
+
+Theorem distance_halves_matches_scalar {A} (s : tstate A) :
+  halves_root (halves_from s) = distance_short_tree 4 s.
+Proof.
+  rewrite halves_tree_exact. unfold distance_short_tree.
+  rewrite !distance_subtree8_exact by (unfold width_ok; auto).
+  reflexivity.
 Qed.
 
 (** The three load classes used by independently strided rows all read the
