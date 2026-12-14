@@ -173,6 +173,16 @@ owner. `formal/fast/FastReduceScan.v` proves the scan selection equal to the
 owner-selection entries above (`pair_scan_entry_eq`, `complex_scan_entry_eq`,
 `interleaved_scan`), so every entry theorem applies unchanged.
 
+A NaN at the first reference element of `distance_energy` determines both
+outputs before tree evaluation: distance selects the first `x` value if it is
+NaN, otherwise the first `y` value; reference energy selects that `y` value.
+Shape validation precedes this selection, and original sign, signaling bit and
+payload are preserved. `FastReduceScan.first_reference_nan_pair` proves this
+shortcut equal to the public selection model for every length and tail.
+The public checked entry wraps a private `EnergyPair` result; internal calls
+carry no shape-error tag after the equal-length check.
+
+
 The fast-scoped `EnergyPair` is intentionally distinct from the ordered
 `reduce::EnergyPair`: certified reference energy does **not** promise
 `reduce::sum_squares(y)`'s bits.
@@ -322,6 +332,15 @@ horizontal merge preserves every operand and edge. A 33rd term updates only
 lane zero of vector zero. `halves_tree_exact` and `halves_one_tail_exact` prove
 these expression-tree identities for arbitrary leaves, without associativity.
 
+Long width-four native-pair rows keep `[4k, 4k+2, 4k+1, 4k+3]` in
+vector `k` in both ordinary and scaled units. Switching units preserves this
+placement. The tail uses the corresponding `[1, 5, 7, 15]` masks, and each
+vector restores natural order once before the adjacent merge. The existing
+`scaled_pair_restored_tree` and `scaled_pair_tail_present` theorems are
+polymorphic in the stored values and apply to both units; no arithmetic edge
+or operand order changes. Short-row placement is unchanged.
+
+
 Independent component strides use lane packets within each row. Stride one
 loads contiguously; stride two selects the even lanes of two contiguous loads
 only when both loads fit the original span. Other strides, and minimal final
@@ -346,20 +365,19 @@ compile time they stay outlined. With runtime detection (x86-64 with `std`)
 an outlined entry is compiled for the baseline ISA, so each row would leave
 the batch's AVX2 or AVX-512F envelope and re-enter it through a thunk. There
 they inline into the caller, which already runs inside the selected backend.
-On the i9-10920X this took 7x32 split rows with mixed fallbacks from 1.06 to
-0.91 of the pinned OpenBLAS time and removed their per-process variation.
 Distance/reference energy uses four adjacent eight-leaf subtrees for lengths
 through 32. The distance and reference-energy lanes form their separate rounded
-terms from the same pair of input loads. Each subtree reduces to two scalar
-roots before the last two levels. For a partial row, only its incomplete chunk
+terms from the same pair of input loads. Below 32 terms, each subtree reduces
+to two scalar roots before the last two levels; the full 32/33-term schedules
+retain vector roots as described above. For a partial row, only its incomplete chunk
 uses two eight-element inputs padded with positive zeros. Wholly absent chunks
 supply positive-zero roots, the exact result of all their zero-leaf additions.
 Longer rows use the seeded residue accumulators. The Coq results
 `short_distance_schedule_exact` and `short_distance_padding` in
 `FastReduceSimd.v` establish the same tree for either projection at all lane
 widths and the exact bits of the padded leaves and zero-only roots.
-Generic component strides use direct checked logical-column lookup, including
-zero strides. The first 32 present terms seed their residues, absent seeds stay
+The scalar fallback for component strides uses direct checked logical-column
+lookup, including zero strides. The first 32 present terms seed their residues, absent seeds stay
 positive zero, and later columns update `column % 32` in order. No cycling
 producer or zip truncation is part of that access rule. The indexed-prefix
 correspondence is proved in `formal/fast/FastReduceIndexed.v`; original view
@@ -367,12 +385,3 @@ extent checks justify every lookup without a padding assumption.
 Reference-source/codegen/model evidence does not establish native x86 execution,
 and neither proof nor sampled accuracy establishes speed. Performance evidence
 and qualification scope are recorded in the owning issue, not inferred here.
-
-A NaN at the first reference element of `distance_energy` determines both
-outputs before tree evaluation: distance selects the first `x` value if it is
-NaN, otherwise the first `y` value; reference energy selects that `y` value.
-Shape validation precedes this selection, and original sign, signaling bit and
-payload are preserved. `FastReduceScan.first_reference_nan_pair` proves this
-shortcut equal to the public selection model for every length and tail.
-The public checked entry wraps a private `EnergyPair` result; internal calls
-carry no shape-error tag after the equal-length check.

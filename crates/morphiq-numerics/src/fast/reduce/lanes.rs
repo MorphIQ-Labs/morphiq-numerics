@@ -182,6 +182,7 @@ const TINY: f64 = f64::from_bits(0x2000_0000_0000_0000); // 2^-511
 
 /// Plain products, or products in the scaled domain.
 const PLAIN: u8 = 0;
+const PLAIN_SWAPPED: u8 = 1;
 const SCALED: u8 = 2;
 
 // One below the encoding: +0 becomes a NaN, so the ordered comparison is false.
@@ -210,12 +211,12 @@ fn square<S: Simd, const MODE: u8>(s: S, x: S::F, tiny: &mut S::M) -> S::F {
         .expect("tiny path requires FMA")
 }
 
-/// Scaled native-pair rows at width four keep residues `[4k, 4k+2, 4k+1,
+/// Long native-pair rows at width four keep residues `[4k, 4k+2, 4k+1,
 /// 4k+3]` in vector `k`: the per-half pairwise add of two squared vectors
 /// leaves them there, and the row restores the natural order once.
 #[inline(always)]
 const fn swapped_pairs<S: Simd, const PAIRS: bool, const MODE: u8>() -> bool {
-    PAIRS && MODE == SCALED && S::LANES == 4
+    PAIRS && MODE != PLAIN && S::LANES == 4
 }
 
 /// Exchange lanes one and two: the placement above and its inverse.
@@ -774,7 +775,7 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
             $(let mut $p = if scaled {
                 full_terms_in::<S, PAIRS, SCALED>(s, first_re, first_im, $index * S::LANES, &mut tiny)
             } else {
-                full_terms_in::<S, PAIRS, PLAIN>(s, first_re, first_im, $index * S::LANES, &mut tiny)
+                full_terms_in::<S, PAIRS, PLAIN_SWAPPED>(s, first_re, first_im, $index * S::LANES, &mut tiny)
             };)+
             if scaled {
                 for re in &mut re_blocks {
@@ -789,9 +790,7 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
                         // Exact: every scaled value is a multiple of 2^-1022.
                         scaled = false;
                         $($p = s.mul($p, s.splat(UNSCALE));)+
-                        if swapped_pairs::<S, PAIRS, SCALED>() {
-                            $($p = swap_middle(s, $p);)+
-                        }
+                        // Both units use the same residue placement.
                         break;
                     }
                 }
@@ -801,7 +800,7 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
                     let im = if PAIRS { &[][..] } else {
                         im_blocks.next().expect("equal component lengths")
                     };
-                    $($p = s.add($p, full_terms_in::<S, PAIRS, PLAIN>(
+                    $($p = s.add($p, full_terms_in::<S, PAIRS, PLAIN_SWAPPED>(
                         s, re, im, $index * S::LANES, &mut tiny,
                     ));)+
                 }
@@ -814,12 +813,12 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
                             s, tail_re, tail_im, $index * S::LANES, tail_columns,
                         )
                     } else {
-                        partial_terms_in::<S, PAIRS, PLAIN>(
+                        partial_terms_in::<S, PAIRS, PLAIN_SWAPPED>(
                             s, tail_re, tail_im, $index * S::LANES, tail_columns,
                         )
                     };
                     // Absent lanes retain their old bits, not RN(old + zero).
-                    let present = if scaled && swapped_pairs::<S, PAIRS, SCALED>() {
+                    let present = if swapped_pairs::<S, PAIRS, PLAIN_SWAPPED>() {
                         [0b0001, 0b0101, 0b0111, 0b1111][count - 1]
                     } else {
                         (1 << count) - 1
@@ -827,7 +826,7 @@ fn long_in<S: Simd, const PAIRS: bool, const START_SCALED: bool>(
                     $p = s.select(s.mask_from_bits(present), s.add($p, term), $p);
                 }
             )+
-            if scaled && swapped_pairs::<S, PAIRS, SCALED>() {
+            if swapped_pairs::<S, PAIRS, PLAIN_SWAPPED>() {
                 $($p = swap_middle(s, $p);)+
             }
             let root = s.horizontal_adjacent($root);

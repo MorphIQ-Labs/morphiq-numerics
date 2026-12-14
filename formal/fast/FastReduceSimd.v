@@ -458,7 +458,7 @@ Theorem strided_packet_access start stride columns len c count lane :
   0<=start+(c+lane)*stride<len.
 Proof. intros. nia. Qed.
 
-(** Scaled native pairs at width four use the within-half pair sum, which
+(** Long native pairs in either unit at width four use the within-half pair sum, which
     places four consecutive residues in order [0;2;1;3]. Restoring the middle
     two lanes before merging gives the original tree. The same permutation
     must be applied to the present-lane mask of a partial final vector. *)
@@ -476,6 +476,18 @@ Proof.
   destruct (Z.eqb_spec lane 2) as [F|F]; [subst; reflexivity|].
   apply Z.eqb_neq in E,F. rewrite E,F. reflexivity.
 Qed.
+
+(** Independent residue updates commute with this placement, with no
+    assumption on the arithmetic operation or its values. *)
+Theorem pair_placement_update {A} (op : tree A -> tree A -> tree A) (s t : tstate A) q lane :
+  op (scaled_pair_from s q lane) (scaled_pair_from t q lane) =
+  scaled_pair_from (fun i => op (s i) (t i)) q lane.
+Proof. reflexivity. Qed.
+
+Theorem pair_placement_convert {A B} (convert : tree A -> tree B) (s : tstate A) q lane :
+  convert (scaled_pair_from s q lane) =
+  scaled_pair_from (fun i => convert (s i)) q lane.
+Proof. reflexivity. Qed.
 
 Theorem scaled_pair_restored_tree {A} (s : tstate A) :
   lane_root 4 (restore_middle (scaled_pair_from s))=tmerge 5 s 0.
@@ -501,6 +513,8 @@ Print Assumptions halves_one_tail_exact.
 Print Assumptions stride_two_deinterleave.
 Print Assumptions strided_packet_access.
 Print Assumptions middle_swap_involution.
+Print Assumptions pair_placement_update.
+Print Assumptions pair_placement_convert.
 Print Assumptions scaled_pair_restored_tree.
 Print Assumptions scaled_pair_tail_present.
 

@@ -1985,6 +1985,8 @@ Print Assumptions FastReduceSimd.distance_halves_matches_scalar.
 Print Assumptions FastReduceSimd.stride_two_deinterleave.
 Print Assumptions FastReduceSimd.strided_packet_access.
 Print Assumptions FastReduceSimd.middle_swap_involution.
+Print Assumptions FastReduceSimd.pair_placement_update.
+Print Assumptions FastReduceSimd.pair_placement_convert.
 Print Assumptions FastReduceSimd.scaled_pair_restored_tree.
 Print Assumptions FastReduceSimd.scaled_pair_tail_present.
 Require FastReduceScaled.
