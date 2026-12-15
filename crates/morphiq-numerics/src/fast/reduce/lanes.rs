@@ -35,6 +35,14 @@ impl ColumnTerms<'_, '_> {
     }
 
     #[inline(always)]
+    fn skip_columns(&mut self, count: usize) {
+        self.real.nth(count - 1).expect("checked column span");
+        self.imaginary
+            .nth(count - 1)
+            .expect("equal checked column counts");
+    }
+
+    #[inline(always)]
     fn first_residue<S: Simd>(&mut self, s: S) -> S::F {
         let first = self.next(s);
         if self.real.len() == super::PARTIALS {
@@ -61,6 +69,19 @@ fn column_subtree8<S: Simd>(s: S, first: S::F, terms: &mut ColumnTerms<'_, '_>) 
     s.add(left, s.add(ef, gh))
 }
 
+// The remainder of chunks_exact_mut has strictly fewer rows than a full
+// packet. For two lanes this fixes the final load width at one element.
+#[inline(always)]
+fn column_packet_end<S: Simd, const LAST: bool>(row: usize, rows: usize) -> usize {
+    if LAST {
+        let remaining = rows.checked_sub(row).expect("valid final packet");
+        assert!(remaining > 0 && remaining < S::LANES);
+        if S::LANES == 2 { row + 1 } else { rows }
+    } else {
+        row.checked_add(S::LANES).expect("full row packet")
+    }
+}
+
 /// One packet of independent rows from `row`: `S::LANES` rows, or with
 /// `LAST` the rows that remain. All additions are pointwise: unlike the
 /// within-row kernels, this path never horizontally combines lanes. Lanes past
@@ -72,14 +93,9 @@ pub(super) fn column_rows<S: Simd, const LAST: bool>(
     imaginary: crate::reduce::ColumnMajorRows<'_>,
     row: usize,
 ) -> S::F {
-    let end = if LAST {
-        real.rows()
-    } else {
-        row.checked_add(S::LANES).expect("full row packet")
-    };
+    let end = column_packet_end::<S, LAST>(row, real.rows());
     // Carry the packet bound into the arithmetic's feature-enabled body.
     // These are packet checks, not revalidation of each logical element.
-    assert!(row < end && end - row <= S::LANES);
     assert!(end <= real.rows() && end <= imaginary.rows());
     let mut terms = ColumnTerms {
         real: real.columns(),
@@ -105,25 +121,17 @@ pub(super) fn column_rows_long<S: Simd, const LAST: bool>(
     imaginary: crate::reduce::ColumnMajorRows<'_>,
     row: usize,
 ) -> S::F {
-    let end = if LAST {
-        real.rows()
-    } else {
-        row.checked_add(S::LANES).expect("full row packet")
-    };
-    assert!(row < end && end - row <= S::LANES);
-    assert!(end <= real.rows() && end <= imaginary.rows());
     let packet = ColumnPacket {
         real,
         imaginary,
         row,
-        end,
     };
     let columns = real.column_count();
     assert!(columns == imaginary.column_count() && columns > super::PARTIALS);
-    let a = packet.quarter(s, 0, columns);
-    let b = packet.quarter(s, 8, columns);
-    let c = packet.quarter(s, 16, columns);
-    let d = packet.quarter(s, 24, columns);
+    let a = packet.quarter::<S, LAST>(s, 0, columns);
+    let b = packet.quarter::<S, LAST>(s, 8, columns);
+    let c = packet.quarter::<S, LAST>(s, 16, columns);
+    let d = packet.quarter::<S, LAST>(s, 24, columns);
     s.add(s.add(a, b), s.add(c, d))
 }
 
@@ -132,36 +140,46 @@ struct ColumnPacket<'a, 'b> {
     real: crate::reduce::ColumnMajorRows<'a>,
     imaginary: crate::reduce::ColumnMajorRows<'b>,
     row: usize,
-    end: usize,
 }
 
 impl ColumnPacket<'_, '_> {
-    #[inline(always)]
-    fn term<S: Simd>(self, s: S, column: usize) -> S::F {
-        let re = s.load_partial(&self.real.column(column)[self.row..self.end]);
-        let im = s.load_partial(&self.imaginary.column(column)[self.row..self.end]);
-        s.add(s.mul(re, re), s.mul(im, im))
-    }
-
     /// The eight-leaf subtree root of residues `lo..lo + 8`. Plain loops, not
     /// array-builder closures: a closure can be outlined into baseline code.
-    #[inline(always)]
-    fn quarter<S: Simd>(self, s: S, lo: usize, columns: usize) -> S::F {
+    // Share one eight-residue loop across the four NEON quarters. Runtime
+    // x86 selection needs the body inside the caller's target-feature boundary.
+    #[cfg_attr(target_arch = "aarch64", inline(never))]
+    #[cfg_attr(not(target_arch = "aarch64"), inline(always))]
+    fn quarter<S: Simd, const LAST: bool>(self, s: S, lo: usize, columns: usize) -> S::F {
+        let end = column_packet_end::<S, LAST>(self.row, self.real.rows());
+        assert!(end <= self.real.rows() && end <= self.imaginary.rows());
         const P: usize = super::PARTIALS;
-        let mut p = [s.splat(0.0); 8];
-        for (i, partial) in p.iter_mut().enumerate() {
-            *partial = self.term(s, lo + i);
+        let mut terms = ColumnTerms {
+            real: self.real.columns(),
+            imaginary: self.imaginary.columns(),
+            row: self.row,
+            end,
+        };
+        // Each visit consumes eight consecutive columns. Skip the other
+        // three quarters before each subsequent visit (column_quarter_visit).
+        if lo != 0 {
+            terms.skip_columns(lo);
         }
-        for block in 1..columns / P {
-            for (i, partial) in p.iter_mut().enumerate() {
-                *partial = s.add(*partial, self.term(s, block * P + lo + i));
+        let mut p = [s.splat(0.0); 8];
+        for partial in &mut p {
+            *partial = terms.next(s);
+        }
+        for _ in 1..columns / P {
+            terms.skip_columns(P - 8);
+            for partial in &mut p {
+                *partial = s.add(*partial, terms.next(s));
             }
         }
-        // Absent tail residues retain their partials' bits, not RN(old + zero).
-        let (start, tail) = (columns / P * P + lo, columns % P);
-        for (i, partial) in p.iter_mut().enumerate() {
-            if lo + i < tail {
-                *partial = s.add(*partial, self.term(s, start + i));
+        // Absent tail residues retain their partials' bits.
+        let tail = (columns % P).saturating_sub(lo).min(8);
+        if tail != 0 {
+            terms.skip_columns(P - 8);
+            for partial in &mut p[..tail] {
+                *partial = s.add(*partial, terms.next(s));
             }
         }
         let left = s.add(s.add(p[0], p[1]), s.add(p[2], p[3]));

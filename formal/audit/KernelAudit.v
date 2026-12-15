@@ -1967,6 +1967,7 @@ Print Assumptions FastReduceSimd.single_pair_complete_extent.
 Print Assumptions FastReduceSimd.single_pair_length.
 Print Assumptions FastReduceSimd.column_packet_access.
 Print Assumptions FastReduceSimd.column_last_packet_access.
+Print Assumptions FastReduceSimd.column_quarter_visit.
 Print Assumptions FastReduceSimd.long_row_packet_exact.
 Print Assumptions FastReduceSimd.row_packet_partition.
 Print Assumptions FastReduceSimd.row_packet_unique.

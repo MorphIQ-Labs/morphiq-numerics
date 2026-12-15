@@ -80,12 +80,6 @@ impl<'a> ColumnMajorRows<'a> {
         self.columns
     }
 
-    /// Every row's element of one logical column, `column < column_count()`.
-    #[inline]
-    pub(crate) fn column(self, column: usize) -> &'a [f64] {
-        &self.data[column * self.rows..][..self.rows]
-    }
-
     #[inline]
     pub(crate) fn view(self) -> RowBatch<'a> {
         RowBatch {

@@ -261,6 +261,17 @@ Theorem row_lane_projection {A} (v : Z -> Z -> tree A) lane :
   row_packet_tree v lane=tmerge 5 (fun c=>v c lane) 0.
 Proof. reflexivity. Qed.
 
+(** Each quarter consumes eight columns and skips 24 to reach the
+    same residue in the next block. Its final prefix contains exactly the
+    columns still present, including the case of an empty prefix. *)
+Theorem column_quarter_visit blocks tail lo i :
+  0 < blocks -> 0 <= tail < 32 -> 0 <= lo <= 24 -> 0 <= i < 8 ->
+  32 * (blocks - 1) + lo + 8 + 24 = 32 * blocks + lo /\
+  0 <= 32 * (blocks - 1) + lo + i < 32 * blocks /\
+  (i < Z.min 8 (Z.max 0 (tail - lo)) <->
+   32 * blocks + lo + i < 32 * blocks + tail).
+Proof. lia. Qed.
+
 (** Rows longer than one block: each lane's residues take the first 32
     terms as seeds, then ordered additions, so the residue-quarter passes give
     indexed_state; the quarter roots and their combination are the pointwise
@@ -556,6 +567,7 @@ Print Assumptions single_pair_complete_extent.
 Print Assumptions single_pair_length.
 Print Assumptions column_packet_access.
 Print Assumptions column_last_packet_access.
+Print Assumptions column_quarter_visit.
 Print Assumptions long_row_packet_exact.
 Print Assumptions row_packet_partition.
 Print Assumptions row_packet_unique.

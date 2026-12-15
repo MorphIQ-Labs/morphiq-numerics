@@ -213,15 +213,22 @@ fn every_required_backend_executes_the_fast_complex_graph() {
                             pairs,
                             out: &mut actual,
                         });
-                    } else if columns <= PARTIALS
-                        && let Some((real, imaginary)) =
-                            real.column_major_rows().zip(imaginary.column_major_rows())
+                    } else if let Some((real, imaginary)) =
+                        real.column_major_rows().zip(imaginary.column_major_rows())
                     {
-                        backend.vectorize(ColumnRows {
-                            real,
-                            imaginary,
-                            out: &mut actual,
-                        });
+                        if columns > PARTIALS + 1 {
+                            backend.vectorize(ColumnRows::<true> {
+                                real,
+                                imaginary,
+                                out: &mut actual,
+                            });
+                        } else {
+                            backend.vectorize(ColumnRows::<false> {
+                                real,
+                                imaginary,
+                                out: &mut actual,
+                            });
+                        }
                     } else {
                         backend.vectorize(ComplexRows {
                             real: &real,
@@ -326,7 +333,7 @@ fn whole_pair_capability_checks_every_row_and_original_partner_extent() {
 fn column_packets_keep_independent_origins_tails_and_exceptional_peers() {
     // Exact integer energies are independent witnesses; the separately rounded
     // midpoint pair and original NaN bits cover non-integer/exceptional results.
-    for columns in 0..=33 {
+    for columns in (0..=34).chain([63, 64, 65]) {
         for rows in 0..=17 {
             let mut real = vec![17.0; 3 + rows * columns + 5];
             let mut imaginary = vec![19.0; 7 + rows * columns + 2];

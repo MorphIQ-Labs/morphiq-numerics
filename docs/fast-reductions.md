@@ -296,13 +296,22 @@ to row count), each original matrix extent is checked independently. Packets
 place independent rows in SIMD lanes; borrowed column spans supply the terms.
 The final packet may hold fewer rows than lanes: its loads are masked to the
 rows that exist, its absent lanes load positive zero, and only present lanes
-are results. Through 33 columns, column 33 adds to residue zero before the
+are results. The nonempty remainder of a packet of width $w$ has between
+one and $w-1$ rows. At width two the final load therefore reads exactly one
+element, even for the last column of a minimally sized input. The dispatcher
+selects the short or long loop once per batch so that short packets need no
+long-row offset calculations.
+
+Through 33 columns, column 33 adds to residue zero before the
 balanced merge, and four eight-column subtrees and their combination use
 pointwise additions within each row. Missing columns remain positive-zero
 leaves with all tree edges. A longer row accumulates residue `r` from columns
 `r, r+32, ...` in order; each quarter of the residues is one pass over its own
-columns, so its eight partial vectors stay in registers, and absent tail lanes
-retain their bits. The quarter roots are the eight-leaf subtrees, and their
+columns. Starting at offset `lo` in {0, 8, 16, 24}, each visit consumes
+eight columns and skips 24 before the next visit, advancing the original
+column iterators by exactly 32. A tail of `t` columns updates just the first
+`min(8, max(0, t - lo))` partials, leaving all others untouched. This is
+`column_quarter_visit` in `FastReduceSimd.v`. The quarter roots are the eight-leaf subtrees, and their
 pointwise combination is the last two merge levels. Each row independently
 applies its finite-root certificate and ordered fallback. No packing,
 transpose or input-sized scratch is used.

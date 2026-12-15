@@ -528,7 +528,12 @@ fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f6
         }
         if let Some((real, imaginary)) = real.column_major_rows().zip(imaginary.column_major_rows())
         {
-            run_column_rows(real, imaginary, out);
+            // Keep long-row column offsets out of the short packet loop.
+            if real.column_count() > PARTIALS + 1 {
+                run_column_rows::<true>(real, imaginary, out);
+            } else {
+                run_column_rows::<false>(real, imaginary, out);
+            }
             return;
         }
     }
@@ -753,21 +758,25 @@ fn first_complex_nan(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, row: usize) 
 }
 
 #[inline(never)]
-fn run_column_rows(real: ColumnMajorRows<'_>, imaginary: ColumnMajorRows<'_>, out: &mut [f64]) {
-    morphiq_numerics_arch::dispatch(ColumnRows {
+fn run_column_rows<const LONG: bool>(
+    real: ColumnMajorRows<'_>,
+    imaginary: ColumnMajorRows<'_>,
+    out: &mut [f64],
+) {
+    morphiq_numerics_arch::dispatch(ColumnRows::<LONG> {
         real,
         imaginary,
         out,
     });
 }
 
-struct ColumnRows<'a, 'b, 'o> {
+struct ColumnRows<'a, 'b, 'o, const LONG: bool> {
     real: ColumnMajorRows<'a>,
     imaginary: ColumnMajorRows<'b>,
     out: &'o mut [f64],
 }
 
-impl WithSimd for ColumnRows<'_, '_, '_> {
+impl<const LONG: bool> WithSimd for ColumnRows<'_, '_, '_, LONG> {
     type Output = ();
 
     #[inline(always)]
@@ -775,12 +784,11 @@ impl WithSimd for ColumnRows<'_, '_, '_> {
         let real = self.real.view();
         let imaginary = self.imaginary.view();
         let rows = self.out.len();
-        let long = real.columns() > PARTIALS + 1;
         let mut packets = self.out.chunks_exact_mut(S::LANES);
         for (packet, out) in packets.by_ref().enumerate() {
             let row = packet * S::LANES;
             // This body is already inside dispatch's feature envelope.
-            let fast = if long {
+            let fast = if LONG {
                 lanes::column_rows_long::<S, false>(s, self.real, self.imaginary, row)
             } else {
                 lanes::column_rows::<S, false>(s, self.real, self.imaginary, row)
@@ -792,7 +800,7 @@ impl WithSimd for ColumnRows<'_, '_, '_> {
         let out = packets.into_remainder();
         if !out.is_empty() {
             let row = rows - out.len();
-            let fast = if long {
+            let fast = if LONG {
                 lanes::column_rows_long::<S, true>(s, self.real, self.imaginary, row)
             } else {
                 lanes::column_rows::<S, true>(s, self.real, self.imaginary, row)
