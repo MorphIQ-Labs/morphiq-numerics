@@ -126,22 +126,24 @@ Definition sound (a : matrix) (ps cs rhs obstacle x : list f64) : Prop :=
 
 Lemma policy_loop_sound a ps cs rhs obstacle : shaped a = true -> finite_matrix a = true ->
   factor a = inr (ps, cs) -> all_finite rhs = true -> all_finite obstacle = true ->
-  forall fuel count refused flags x k,
-  policy_loop fuel count refused a ps cs rhs obstacle flags = inr (x, k) ->
+  forall fuel count refused flags released x k,
+  policy_loop fuel count refused a ps cs rhs obstacle flags released = inr (x, k) ->
   sound a ps cs rhs obstacle x.
 Proof.
-  intros Sh Fm Fa Fr Fg. induction fuel as [| fuel IH]; intros count refused flags x k H; [discriminate |].
+  intros Sh Fm Fa Fr Fg. induction fuel as [| fuel IH]; intros count refused flags released x k H; [discriminate |].
   cbn [policy_loop] in H.
   destruct (policy_solve a flags rhs obstacle) as [e | y] eqn:Ps; cbn [bind] in H; [discriminate |].
   assert (Next : forall row,
-    (let? next := collect (next_flag a ps cs rhs obstacle y) (seq 0 (order a)) in
-     if same_flags next (contacts y obstacle (order a)) then inl (TdNotComplementary row)
-     else policy_loop fuel (S count) row a ps cs rhs obstacle next) = inr (x, k) ->
+    (let? takes := collect (next_flag a ps cs rhs obstacle y) (seq 0 (order a)) in
+     let next := next_policy takes flags released (order a) in
+     if same_flags next flags then inl (TdNotComplementary row)
+     else policy_loop fuel (S count) row a ps cs rhs obstacle next
+            (next_releases flags next released (order a))) = inr (x, k) ->
     sound a ps cs rhs obstacle x).
-  { intros row N. destruct (collect (next_flag a ps cs rhs obstacle y) (seq 0 (order a))) as [e | next];
-      cbn [bind] in N; [discriminate |].
-    destruct (same_flags next (contacts y obstacle (order a))); [discriminate |].
-    exact (IH _ _ _ _ _ N). }
+  { intros row N. destruct (collect (next_flag a ps cs rhs obstacle y) (seq 0 (order a))) as [e | takes];
+      cbn [bind] in N; [discriminate |]. cbv zeta in N.
+    destruct (same_flags _ flags); [discriminate |].
+    exact (IH _ _ _ _ _ _ N). }
   destruct (check_rows (check_row a ps cs rhs obstacle y) (seq 0 (order a))) as [e | []] eqn:Ch.
   - destruct e; try discriminate. exact (Next _ H).
   - destruct (first_below y obstacle (order a)) as [row |] eqn:Below; [exact (Next _ H) |].
@@ -168,7 +170,7 @@ Proof.
   destruct (solve_obstacle_parts _ _ _ _ _ _ _ So) as [_ [_ [Fr [Fg _]]]].
   destruct verdict as [e | []].
   - destruct e; try discriminate.
-    exact (policy_loop_sound a ps cs rhs obstacle Sh Fm Fa Fr Fg _ _ _ _ _ _ H).
+    exact (policy_loop_sound a ps cs rhs obstacle Sh Fm Fa Fr Fg _ _ _ _ _ _ _ H).
   - injection H as <- <-. intros i Hi.
     destruct (proj2 (sweep_above _ _ _ _ _ _ _ Sh Fa So) i Hi) as [F A].
     split; [exact F |]. split; [exact A |].

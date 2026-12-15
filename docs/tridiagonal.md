@@ -350,24 +350,43 @@ fault, which returns the sweep unchecked, must fail the enumeration test.
 
 `solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)`, on
 every factor type, serves contact sets the sweep does not solve: an interior
-block of rows, or several. It takes workspace for one more set of factors (`n`
-pivots, `n − 1` normalized upper coefficients) and allocates nothing.
+block of rows, or several. It takes workspace of `n` entries for the policy, one
+state per row, and `n − 1` for the policy solve's normalized upper coefficients,
+and allocates nothing.
 
 1. Run the sweep. If its result is admitted, return it with a count of 0: the
    bits are `solve_obstacle_into`'s (`policy_keeps_sweep`).
-2. Otherwise take as policy the rows the sweep left at their obstacle, and
-   repeat, at most 64 times:
+2. Otherwise take as policy the rows the sweep left at their obstacle, with no
+   row released, and repeat, at most `max(64, 6n + 1)` times:
    - **Policy solve.** Solve the system whose policy rows are replaced by
      `x = obstacle`, that is by the row `(0, 1, 0)` with the obstacle as
      right-hand side, with the factor and substitution steps of the unmodified
-     kernel in the workspace. A policy row's value is its obstacle.
+     kernel. A policy row's value is its obstacle.
    - **Acceptance.** If the iterate is at or above the obstacle on every row
      and passes the complementarity check above, on the original matrix and
      its factors, return it with the number of policy solves so far.
    - **Next policy.** A row at its obstacle stays unless its residual is below
-     `−τ`; any other row enters if it is below its obstacle. If no row changes,
-     stop.
+     `−τ`; any other row enters if it is below its obstacle, unless it has been
+     released three times. A policy row that does not stay is released. If the
+     policy does not change, stop.
 3. Otherwise return `NotComplementary` at the last iterate's first failing row.
+
+**Why a row is released at most three times.** In exact arithmetic policy
+iteration on an M-matrix only raises the iterate (`x^{k+1} ≥ x^k`): every policy
+solution lies below the solution, and each change of policy moves it up. A
+released row therefore stays at or above its obstacle and is never taken again,
+so the limit never acts. In binary64 a row that the solution passes within
+rounding of its obstacle can be released, fall just below its obstacle and be
+taken again, and the policy can cycle. With the limit each row changes state at
+most six times, so the policy stops changing within `6n + 1` policy solves,
+which is the loop's limit. The count of three is measured, not derived
+(`release_limit_measurement`, an ignored test run by hand). On random
+near-degenerate M-matrix systems (orders 3 to 42; obstacles within 16 to 10⁵
+ulps of the computed unconstrained solution; dominance margins from 10⁻⁹ to
+10⁻³; six families, 739,123 systems that reached policy iteration), allowing one
+release refused 1.6 to 3.5 times as many systems as unlimited releases in five
+families and 3% more in the loosest; two releases refused 0.2% to 26% more;
+three refused within three systems of unlimited in every family.
 
 An unrepresentable step or a zero pivot in a policy solve is `Range`. On
 `Range` or `NotComplementary` the output and workspace hold no result.
