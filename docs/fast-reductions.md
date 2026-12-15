@@ -284,8 +284,12 @@ the same scalar graph, finite certificate and original-pair fallback apply.
 Minimal component spans and independent strides remain valid and use their
 borrowed routes, including the existing row-local pair capability where valid.
 Unit-stride components retain separate lane squares and addition.
-A single row with unit column stride in both views borrows each logical prefix
-once. Those same checked slices feed its grouped arithmetic and, for a NaN
+After validating the shapes and admitting the length, the public entry
+borrows each logical prefix once for a single row with unit column stride
+in both views. This case is disjoint from native pairs, which require
+stride two. On AArch64 the entry is inlined so that a caller can pass these
+slices directly to the selected kernel without a batch dispatch call.
+Those same checked slices feed its grouped arithmetic and, for a NaN
 root, its in-order real-before-imaginary scan. The scan excludes padding past
 the logical end. Infinite outputs still go through the ordered owner.
 `FastReduceViews.borrowed_split_scan_entry_equivalent` establishes equivalence

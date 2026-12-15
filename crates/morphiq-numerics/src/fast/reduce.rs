@@ -477,7 +477,8 @@ fn independent_complex_row<S: Simd>(
 // Keep the checked facade visible to Rust callers so already-constructed view
 // values need not cross another aggregate ABI. Arithmetic and independent
 // adaptation retain their own callable boundaries below this facade.
-#[inline]
+#[cfg_attr(target_arch = "aarch64", inline(always))]
+#[cfg_attr(not(target_arch = "aarch64"), inline)]
 pub fn complex_energy_rows_into(
     real: RowBatch<'_>,
     imaginary: RowBatch<'_>,
@@ -493,33 +494,36 @@ pub fn complex_energy_rows_into(
         out.fill(0.0);
         return Ok(());
     }
+    // Keep a single contiguous result beside the public shape checks.
+    // Unit column strides exclude the stride-two native-pair capability.
+    if let [value] = out
+        && supported_length(real.columns())
+        && let Some((re, im)) = real
+            .first_contiguous_row()
+            .zip(imaginary.first_contiguous_row())
+    {
+        let fast = morphiq_numerics_arch::dispatch(SingleSplit { re, im });
+        *value = if fast.is_finite() {
+            fast
+        } else if fast.is_nan() {
+            first_split_nan(re, im)
+        } else {
+            ordered_complex_row(&real, &imaginary, 0)
+        };
+        return Ok(());
+    }
     run_complex_rows(&real, &imaginary, out);
     Ok(())
 }
 
-// Keep the facade genuinely thin after monomorphization: the dispatch and row
-// loop stay callable, while the checked facade can borrow the caller's original
-// view values directly. No aggregate view packet or vector ABI crosses here.
+// The remaining layouts borrow the checked views. Keep pair and column
+// planning out of the single contiguous path.
 #[inline(never)]
 fn run_complex_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut [f64]) {
     if supported_length(real.columns()) {
         if let [value] = out {
             if let Some(pairs) = real.native_pair_row(*imaginary, 0) {
                 *value = run_single_pair(pairs);
-                return;
-            }
-            if let Some((re, im)) = real
-                .first_contiguous_row()
-                .zip(imaginary.first_contiguous_row())
-            {
-                let fast = morphiq_numerics_arch::dispatch(SingleSplit { re, im });
-                *value = if fast.is_finite() {
-                    fast
-                } else if fast.is_nan() {
-                    first_split_nan(re, im)
-                } else {
-                    ordered_complex_row(real, imaginary, 0)
-                };
                 return;
             }
         } else if let Some(pairs) = real.native_pair_rows(*imaginary) {

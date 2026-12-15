@@ -93,6 +93,22 @@ fn borrowed_pairs_keep_exact_targets_and_every_original_nan_position() {
 }
 
 #[test]
+fn single_contiguous_row_rounds_each_tiny_square_before_adding() {
+    // (2^-537)^2 is one minimum subnormal. Each (2^-538)^2 rounds
+    // to zero, even though 32 such terms would sum exactly to eight units.
+    let real = [f64::from_bits((1023 - 537) << 52); 32];
+    let imag = [f64::from_bits((1023 - 538) << 52); 32];
+    let mut out = [f64::NAN];
+    complex_energy_rows_into(
+        RowBatch::row_major(&real, 1, 32).unwrap(),
+        RowBatch::row_major(&imag, 1, 32).unwrap(),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0].to_bits(), 32);
+}
+
+#[test]
 fn single_contiguous_row_uses_only_its_original_components() {
     let real_nan = f64::from_bits(0xfff0_0000_0000_0123);
     let imaginary_nan = f64::from_bits(0x7ff8_0000_0000_0456);
