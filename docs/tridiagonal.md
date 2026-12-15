@@ -380,6 +380,21 @@ sweep's guarantee. The proof rests on the check alone (`checked_sound`: any
 finite vector that passes it meets the `2τ` conditions), so it does not depend
 on how the iterate was reached.
 
+**Proved: on a Z-matrix only a pinned row is refused**
+(`formal/ln/TridiagonalPolicySuccess.v`). For a matrix whose off-diagonals are
+nonpositive and whose every row has `|l| + |u| ≤ d` (`z_row`; with strict
+dominance, an M-matrix), the check passes a policy solve's iterate, or reports
+`Range`, on every row the policy leaves free (`policy_free_row`). So where it
+refuses an iterate, the refused row is pinned (`policy_refusal_pinned`), and
+the loop rejects an iterate only for a pinned row whose residual is below `−τ`
+or a free row below its obstacle: only where the policy is wrong. The iterate
+is solved with the pinned system's factors but checked with the original's.
+On a free row of a Z-matrix both factorizations give `|L||U|` equal to the
+row's `|A|` up to rounding: on a free row the pinned `m[i]` is at most
+`(1 + 3u)` times the original's and the pinned underflow scale at most about
+twice the original's (`pinned_M`, `pinned_S`), so the solve's residual,
+`5.01u m` plus underflow, stays inside the original's `τ` (`free_row_admitted`).
+
 **Not proved: that an iterate is accepted.** In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:
 Howard's algorithm for a monotone linear complementarity problem). In binary64
@@ -684,4 +699,5 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | error indices, one-row and empty admission, `min_abs_pivot`, buffers on failure | tested | unit tests | — |
 | how often the obstacle check refuses a problem the exact sweep solves | tested | the measurement under Obstacle solves; no rate is promised | — |
 | a vector returned by policy iteration is at or above the obstacle and within `2τ` of complementarity; the sweep's bits where the sweep is admitted | proved | `TridiagonalPolicy.policy_sound`, `checked_sound`, `policy_keeps_sweep` | — |
+| on a Z-matrix, the check refuses a policy iterate only on a row the policy pins | proved | `TridiagonalPolicySuccess.policy_free_row`, `policy_refusal_pinned` | nonpositive off-diagonals, `\|l\| + \|u\| ≤ d` |
 | policy iteration returns a vector | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |
