@@ -275,6 +275,9 @@ and the real owner's checked extent `(rows-1)*row_stride + 2*n`. Thus every
 row's full pair span is borrowed from that original owner, including overlapping,
 broadcast and padded rows. The matched executor carries that single span, not
 two arbitrary views. Its ordered fallback reads the same original pair row.
+On AArch64 the pair loop is inlined into the layout dispatcher, keeping the
+checked span and row step local while the individual row kernels remain
+separate. The per-row access checks and the finite-root test still apply.
 Exactly one logical row instead uses the existing row-local pair capability
 at row zero and passes just that full original pair span to the selected
 short/long executor. Row strides need not agree in this case: both row offsets

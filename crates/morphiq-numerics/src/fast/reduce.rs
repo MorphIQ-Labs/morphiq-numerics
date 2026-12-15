@@ -619,7 +619,11 @@ fn run_independent_rows(real: &RowBatch<'_>, imaginary: &RowBatch<'_>, out: &mut
     });
 }
 
-#[inline(never)]
+// On NEON the selected lane type is fixed. Keep the checked pair span
+// and step in the driver's registers instead of passing a batch descriptor
+// through another call before the loop. The row kernels stay outlined.
+#[cfg_attr(target_arch = "aarch64", inline(always))]
+#[cfg_attr(not(target_arch = "aarch64"), inline(never))]
 fn run_pair_rows(pairs: NativePairRows<'_>, out: &mut [f64]) {
     morphiq_numerics_arch::dispatch(PairRows { pairs, out });
 }
