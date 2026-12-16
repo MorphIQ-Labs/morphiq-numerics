@@ -844,18 +844,27 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
 
 impl Refusal {
     fn json(&self) -> String {
+        // Missing measurements (NaN) and unbounded ratios (for example, a
+        // minimum over no nondegenerate rows) are not JSON numbers.
+        let metric = |v: f64| {
+            if v.is_finite() {
+                format!("{v:e}")
+            } else {
+                "null".into()
+            }
+        };
         format!(
-            "\"row\":{},\"order\":{},\"excess\":{:e},\"refused_in_contact\":{},\
+            "\"row\":{},\"order\":{},\"excess\":{},\"refused_in_contact\":{},\
              \"predecessor_in_contact\":{},\"exact_solves\":{},\"exact_bad_row\":{},\
              \"exact_contact_rows\":{},\"exact_contact_is_final_interval\":{},\
-             \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
-             \"forward_error\":{:e},\"solution_scale\":{:e},\"fallback_admitted\":{},\
-             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e},\
-             \"domain_ratio\":{:e},\"domain_ratio_nondegenerate\":{:e},\"barrier_check\":\"{}\",\
+             \"falsely_raised\":{},\"gap_before\":{},\"obstacle_before\":{},\
+             \"forward_error\":{},\"solution_scale\":{},\"fallback_admitted\":{},\
+             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{},\
+             \"domain_ratio\":{},\"domain_ratio_nondegenerate\":{},\"barrier_check\":\"{}\",\
              \"barrier_obstruction_row\":{}",
             self.row,
             self.order,
-            self.excess,
+            metric(self.excess),
             self.refused_in_contact,
             self.predecessor_in_contact,
             self.exact_solves,
@@ -864,21 +873,20 @@ impl Refusal {
             self.exact_contact_rows,
             self.exact_contact_is_final_interval,
             self.falsely_raised,
-            self.gap_before,
-            self.obstacle_before,
-            self.forward_error,
-            self.solution_scale,
+            metric(self.gap_before),
+            metric(self.obstacle_before),
+            metric(self.forward_error),
+            metric(self.solution_scale),
             self.fallback.admitted,
             self.fallback.iterations,
             self.fallback_exact,
-            self.fallback_error,
-            self.domain_ratio,
-            self.domain_ratio_nondegenerate,
+            metric(self.fallback_error),
+            metric(self.domain_ratio),
+            metric(self.domain_ratio_nondegenerate),
             self.barrier_check,
             self.barrier_obstruction_row
                 .map_or("null".to_string(), |i| i.to_string()),
         )
-        .replace("NaN", "null")
     }
 }
 
@@ -1980,6 +1988,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unbounded_refusal_metrics_are_json_null_not_infinity_tokens() {
+        let mut r = witness();
+        r.domain_ratio_nondegenerate = f64::INFINITY;
+        r.domain_ratio = f64::NEG_INFINITY;
+        r.fallback_error = f64::NAN;
+        let obj: serde_json::Value = serde_json::from_str(&format!("{{{}}}", r.json())).unwrap();
+        for key in [
+            "domain_ratio_nondegenerate",
+            "domain_ratio",
+            "fallback_error",
+        ] {
+            assert_eq!(obj.get(key), Some(&serde_json::Value::Null));
+        }
+    }
 
     #[test]
     #[ignore = "replay two 1,600-row grids with exact classification"]
