@@ -414,10 +414,50 @@ row's `|A|` up to rounding: on a free row the pinned `m[i]` is at most
 twice the original's (`pinned_M`, `pinned_S`), so the solve's residual,
 `5.01u m` plus underflow, stays inside the original's `τ` (`free_row_admitted`).
 
-**Not proved: that an iterate is accepted.** In exact arithmetic policy
+**Proved: success on a nondegenerate M-matrix problem**
+(`formal/ln/TridiagonalPolicyDomain.v`, `policy_succeeds`). Let the matrix be a
+strictly dominant Z-matrix, with margin `μ[i] = d[i] − |l[i]| − |u[i]| > 0` and
+row size `s[i] = |l[i]| + d[i] + |u[i]|`, and let `x*` be the exact solution of
+the obstacle problem with residual `r* = A x* − rhs`. Write
+
+    R(s, X) = 6u s X + 20η (1 + s)(1 + X)
+    T[i]    = 40u s[i] X + 20u |rhs[i]| + 50η (1 + s[i])(1 + X)
+
+with `u` and `η` as above. Take any `X` and `E` with, on every row,
+
+- `|g[i]| ≤ X` and `|rhs[i]| + R(s[i], X) ≤ μ[i] X`, which bounds every
+  policy solve's values by `X` (`iterate_bounded`), and
+- `R(s[i], X) ≤ μ[i] E`, which bounds how far a policy solve can lie above `x*`
+  (`error_above`).
+
+If every row of `x*` is clear of degeneracy, either at its obstacle with
+`r*[i] > (|l[i]| + |u[i]|) E + R(s[i], X)`, or above it with
+`x*[i] − g[i] > E` and `μ[i] (x*[i] − g[i]) > T[i]`, then
+`solve_obstacle_policy_into` returns a vector, or `Range` if an intermediate
+value overflows. With `policy_sound` that vector carries the `2τ` guarantee.
+The smallest `X` is about `max(‖g‖, max |rhs[i]| / μ[i])`, and `E` about
+`6u κ X` with `κ = max s[i] / μ[i]`. So a row above its obstacle needs a gap of
+roughly `40u κ X`, and a row in contact a residual of roughly `6u κ X` times
+its off-diagonal size.
+
+The proof follows the policy, not exact arithmetic:
+
+- The check passes every free row of an iterate (`policy_free_row`).
+- A row of the exact contact set that the policy holds keeps a positive
+  residual, and one it leaves free falls below its obstacle (`contact_held`,
+  `contact_taken`). From the first policy solve on, the policy holds the
+  contact set and never releases a row of it.
+- While the policy holds more, the row where the iterate lies lowest relative
+  to `x*` is one the solution leaves free, and its residual is below the
+  check's bound (`release_exists`), so it is released.
+- At the contact set the iterate is accepted (`accepted_free`).
+- Each change of policy lowers a measure that the loop's limit of `6n + 1`
+  exceeds (`step_lowers`, `loop_succeeds`).
+
+Outside this domain success is not promised. In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:
 Howard's algorithm for a monotone linear complementarity problem). In binary64
-that is tested and measured only:
+that is tested and measured:
 
 - Tests compare it with enumeration of every contact set on 4,000 random
   M-matrix systems of orders 1–9 whose obstacles meet the solution on interior
@@ -719,4 +759,5 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | how often the obstacle check refuses a problem the exact sweep solves | tested | the measurement under Obstacle solves; no rate is promised | — |
 | a vector returned by policy iteration is at or above the obstacle and within `2τ` of complementarity; the sweep's bits where the sweep is admitted | proved | `TridiagonalPolicy.policy_sound`, `checked_sound`, `policy_keeps_sweep` | — |
 | on a Z-matrix, the check refuses a policy iterate only on a row the policy pins | proved | `TridiagonalPolicySuccess.policy_free_row`, `policy_refusal_pinned` | nonpositive off-diagonals, `\|l\| + \|u\| ≤ d` |
-| policy iteration returns a vector | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |
+| policy iteration returns a vector (or `Range`) when the exact solution is clear of degeneracy | proved | `TridiagonalPolicyDomain.policy_succeeds`, `loop_succeeds`, `release_exists`, `error_above` | strictly dominant Z-matrix; the margins under Policy iteration |
+| policy iteration returns a vector elsewhere | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |
