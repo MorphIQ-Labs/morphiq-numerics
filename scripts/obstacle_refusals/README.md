@@ -125,8 +125,10 @@ satisfy `(A D)[i] ≥ T[i] + r[i]`. A designated contact has `y[i] = g[i]`
 and needs `r[i] > R[i] + |l[i]| U[i−1] + |u[i]| U[i+1]` (omit absent
 neighbours). Elsewhere `y[i] − D[i] ≥ g[i]` suffices at an unchanged policy.
 A zero floor can use the sign of the Thomas recurrence instead of a strict
-gap: the RHS and obstacle must be nonnegative through the prefix, with a
-nonnegative right boundary (`y[k] ≥ D[k]`, or the end of the system).
+gap: every floor in the prefix must be nonnegative, and each RHS must be
+nonnegative or round to zero when divided by the original computed pivot.
+The right boundary must still be nonnegative (`y[k] ≥ D[k]`, or the end of
+the system).
 Its residual and couplings are still checked. `pass` means the harness found
 witnesses to the theorem's inequalities. Coq checks the implication to a
 solution or `Range`, not the Rust witness checker or the corpus counts.
@@ -137,7 +139,8 @@ entry per *confirmed* sweep refusal, not in the per-run totals.
 `barrier_obstruction_row` distinguishes a failure to find witnesses from
 evidence that none exist under this theorem. For a reported row `j`, use
 `X0 = max |g|`, a lower bound on every admissible `X`. A negative `rhs[j]`
-rules out prefix protection and `(A g − rhs)[j] ≤ R(s[j], X0)` rules out
+whose binary64 quotient by the original pivot is nonzero rules out prefix
+protection, and `(A g − rhs)[j] ≤ R(s[j], X0)` rules out
 designating `j` as a contact. For the remaining gap alternative the checker
 constructs a vector `v` at or above `g` except at `j`, where it is one
 binary64 step below. It checks `A v ≥ rhs − T(X0)` on every row using dyadic
@@ -145,10 +148,10 @@ arithmetic. Any proposed `y−D` is at most `v` on designated contacts; on
 the other rows `A(y−D) ≤ rhs − T(X) ≤ A v`. The discrete comparison principle
 forces `y[j]−D[j] ≤ v[j] < g[j]`, contradicting the gap. Coq proves this
 implication (`barrier_witness_obstruction`); `null` makes no exclusion claim.
-Replay the two affected grids with:
+Replay the two grids that require the rounded prefix condition with:
 
 ```sh
-cargo test --release --locked -p morphiq-numerics-reference --bin obstacle-refusals six_solved_band_put_cases_exclude_the_row_local_certificate -- --ignored
+cargo test --release --locked -p morphiq-numerics-reference --bin obstacle-refusals rounded_prefix_certifies_the_six_subnormal_band_put_cases -- --ignored
 ```
 
 `price` steps one American option with `solve_obstacle_policy_into`, each step

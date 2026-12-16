@@ -478,8 +478,10 @@ The following inequalities suffice:
   `r[i] > R[i] + |l[i]| U[i−1] + |u[i]| U[i+1]` (omit absent neighbours).
 - On every other row, `(A D)[i] ≥ T[i] + r[i]` and `y[i] − D[i] ≥ g[i]`.
   The latter gap check is unnecessary for a zero floor in a prefix `[0,k)`
-  where both the RHS and obstacle are nonnegative. If `0 < k < n`, the right
-  boundary must satisfy `y[k] − D[k] ≥ 0` too.
+  where the obstacle is nonnegative and each RHS is either nonnegative or
+  rounds to zero when divided by its **original computed pivot** (binary64,
+  nearest, ties to even). If `0 < k < n`, the right boundary must satisfy
+  `y[k] − D[k] ≥ 0` too.
 
 `U` bounds every finite policy iterate above by `y + U`. In particular the
 loop takes each designated contact on a policy update and never releases it.
@@ -494,20 +496,27 @@ bounded loop returns a vector or `Range`; a returned vector has the same `2τ`
 guarantee. This argument does not require the policy to equal an exact contact
 set.
 
-The [reference harness](../scripts/obstacle_refusals/README.md) checked these
-witness inequalities with exact dyadic arithmetic on 76,643 of the 76,649
-confirmed band-put refusals. All six others, at order 1,600, are outside
-this sufficient domain, not just missed by the witness search. At row 1
-(zero-based), the obstacle is zero and the RHS is `−3η`. The RHS excludes
-that row from the nonnegative prefix. Even with all neighbours at their
-floors its contact residual is too small; leaving it out of the designated
-contact set instead makes the required lower gap impossible. The harness
-checks a separate comparison vector for this last inequality
-(`TridiagonalPolicyBarrier.barrier_witness_obstruction`). This rules out
-these witnesses, not a solution: all six solves succeeded and passed the
-exact `2τ` check. The harness uses the returned vector as a
-proposal for `y`; the theorem does not assume that `y` solves the problem.
-Neither the theorem nor the experiment rules out `Range` for all inputs.
+Why the original pivot suffices: pinning a row sets its normalized upper to
+zero. On a subsequent free row, a larger (less negative) previous normalized
+upper gives a larger or equal pivot, since the lower coefficient is
+nonpositive. Dividing the nonpositive upper by that pivot keeps its normalized
+upper at least the original's. These inequalities survive each separate
+rounding (`free_pivot_lower`). With a nonnegative previous forward value the
+rounded numerator is at least the representable RHS. If that RHS is negative
+but its quotient by the original pivot rounds to `−0`, the new numerator and
+the free pivot cannot produce a negative nonzero forward value. A pinned row
+instead uses the nonnegative obstacle. This tests the pivot, not the diagonal,
+and does not treat a negative subnormal result as zero.
+
+The [reference harness](../scripts/obstacle_refusals/README.md) found
+witnesses on all 76,649 confirmed band-put refusals. Six order-1,600 cases
+needed the rounded prefix condition: at row 1 (zero-based), the obstacle is
+zero and the RHS is `−3η`. Dividing by the original pivot (about 7.22) rounds
+to `−0`. The harness uses the returned vector to propose `y`, checks the
+barrier inequalities with exact dyadic arithmetic, and tests the prefix
+division in binary64. Coq proves the implication from those conditions, not
+the harness or a success rate for other systems. Neither the theorem nor the
+experiment rules out `Range` on all inputs.
 
 Outside the proved domains success is not promised. In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:

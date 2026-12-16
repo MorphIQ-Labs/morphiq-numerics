@@ -565,6 +565,13 @@ fn barrier_bounds(s: &Dy, abs_b: &Dy, x: &Dy) -> (Dy, Dy) {
     (rho, tau2)
 }
 
+// The original computed pivot bounds every free policy pivot from below.
+// For a negative RHS, test the actual binary64 division (including ties to
+// signed zero), not a tolerance or the quotient by the unfactored diagonal.
+fn prefix_rhs(b: f64, pivot: f64) -> bool {
+    b >= 0.0 || b / pivot == 0.0
+}
+
 // See #437. For a witness y >= g, bound all finite policy iterates above by
 // y + upper_error. At a refused iterate with no policy change, bound them
 // below by y - lower_error. A zero floor needs no lower-error margin when the
@@ -578,7 +585,8 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
     let prefix = rhs
         .iter()
         .zip(g)
-        .take_while(|(b, g)| **b >= 0.0 && **g >= 0.0)
+        .zip(&system.pivots)
+        .take_while(|&((&b, &g), &p)| prefix_rhs(b, p) && g >= 0.0)
         .count();
     let mut rows = Vec::with_capacity(y.len());
     let mut scale = 1.0_f64;
@@ -745,12 +753,12 @@ fn barrier_obstruction_row(a: &Factored, b: &[f64], g: &[f64], proposal: &[f64])
         {
             return None;
         }
-        // With a negative RHS this row cannot use the prefix exception.
+        // If even the rounded quotient is negative, prefix protection fails.
         // If even A*g-b misses the strict contact margin, it must instead
         // carry a lower gap. The dipped comparison vector rules that out.
         let dip = g[i].next_down();
         if obstruction.is_none()
-            && rhs < 0.0
+            && !prefix_rhs(rhs, a.pivots[i])
             && dip.is_finite()
             && exact_row_residual(a, b, g, i, g[i]).sub(&rho).sign() <= 0
             && exact_row_residual(a, b, proposal, i, dip).add(&t).sign() >= 0
@@ -1975,7 +1983,7 @@ mod tests {
 
     #[test]
     #[ignore = "replay two 1,600-row grids with exact classification"]
-    fn six_solved_band_put_cases_exclude_the_row_local_certificate() {
+    fn rounded_prefix_certifies_the_six_subnormal_band_put_cases() {
         let all = extension_matrix(false);
         for id in [2759, 2783] {
             let p = &all[id];
@@ -1984,19 +1992,15 @@ mod tests {
             for (expected, (step, r)) in results.confirmed.iter().enumerate() {
                 assert_eq!(*step, expected);
                 assert!(r.fallback.admitted && r.fallback_exact);
-                assert_eq!(r.barrier_check, if *step == 0 { "pass" } else { "contact" });
-                assert_eq!(
-                    r.barrier_obstruction_row,
-                    (*step != 0).then_some(1),
-                    "run {id}, step {step}"
-                );
+                assert_eq!(r.barrier_check, "pass", "run {id}, step {step}");
+                assert_eq!(r.barrier_obstruction_row, None);
             }
         }
     }
 
     #[test]
     fn excluding_a_witness_needs_all_rows_not_just_a_weak_contact() {
-        let a = Factored::new(vec![0.0], vec![2.0; 2], vec![0.0]).unwrap();
+        let a = Factored::new(vec![0.0], vec![1.0; 2], vec![0.0]).unwrap();
         let tiny = f64::from_bits(1);
         let zero = [0.0; 2];
         assert_eq!(
@@ -2010,7 +2014,7 @@ mod tests {
             None
         );
         assert_eq!(
-            barrier_obstruction_row(&a, &[-tiny, 1.0], &zero, &[0.0, 0.5]),
+            barrier_obstruction_row(&a, &[-tiny, 1.0], &zero, &[0.0, 1.0]),
             Some(0)
         );
         // Negative zero does not exclude a prefix. An ordinary negative RHS
@@ -2039,11 +2043,18 @@ mod tests {
             barrier_check(&a, &[0.0; 2], &[0.0, tiny], &[0.0, tiny]),
             "contact"
         );
-        // Nor does it follow from one row's RHS being nonnegative.
+        // At row 0 -η/2 is an exact tie and rounds to -0. At row 1 the
+        // diagonal is also 2, but the pivot is 1.5: -η/1.5 stays negative.
         assert_eq!(
             barrier_check(&a, &[-tiny, 0.0], &[0.0; 2], &[0.0; 2]),
+            "pass"
+        );
+        assert_eq!(
+            barrier_check(&a, &[0.0, -tiny], &[0.0; 2], &[0.0; 2]),
             "contact"
         );
+        assert!(!prefix_rhs(-tiny, 2.0_f64.next_down()));
+        assert!(!prefix_rhs(-f64::MAX, tiny));
     }
 
     #[test]

@@ -1906,6 +1906,7 @@ Print Assumptions TridiagonalPolicyDomain.step_lowers.
 Print Assumptions TridiagonalPolicyDomain.loop_succeeds.
 Print Assumptions TridiagonalPolicyDomain.policy_succeeds.
 Require TridiagonalPolicyBarrier.
+Print Assumptions TridiagonalPolicyBarrier.free_pivot_lower.
 Print Assumptions TridiagonalPolicyBarrier.policy_prefix_sign.
 Print Assumptions TridiagonalPolicyBarrier.barrier_policy_succeeds.
 Print Assumptions TridiagonalPolicyBarrier.barrier_witness_obstruction.
