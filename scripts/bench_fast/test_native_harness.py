@@ -45,6 +45,22 @@ class CalibrationClockResolution(unittest.TestCase):
         self.assertEqual(pilots, sorted(pilots))
         self.assertEqual(self.records[-1][0], 'calibration-confirmation')
 
+    def test_slowly_warming_cost_reaches_the_pilot_minimum(self):
+        # Each call is 0.05% cheaper than the last, as on the M5 Pro where every
+        # pilot after the first short one landed at 99.75-99.99 ms (#378).
+        calls = [0]
+
+        def measure(count):
+            calls[0] += 1
+            return int(count * 32.0 * 0.9995 ** calls[0])
+
+        count = self.protocol.calibrate(measure, self.record)
+        pilots = [(n, elapsed) for kind, n, elapsed in self.records if kind == 'calibration-pilot']
+        self.assertEqual(len(pilots), 6)  # The short attempt, then one long attempt.
+        self.assertGreaterEqual(min(elapsed for _, elapsed in pilots[3:]), self.protocol.PILOT_MINIMUM_NS)
+        self.assertEqual(self.records[-1][0], 'calibration-confirmation')
+        self.assertGreaterEqual(count, self.records[-1][1])
+
     def test_stopped_clock_fails_after_bounded_work_with_all_readings_retained(self):
         with self.assertRaises(RuntimeError):
             self.protocol.calibrate(lambda count: 0, self.record)
