@@ -410,6 +410,9 @@ struct Refusal {
     // the theorem needs).
     domain_ratio: f64,
     domain_ratio_nondegenerate: f64,
+    // Input inequalities checked in exact dyadic arithmetic, using the returned
+    // vector only to propose a witness. This is a paper criterion, not a gate.
+    barrier_check: &'static str,
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +531,92 @@ fn domain_ratio(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> 
         })
 }
 
+// See #437. For a witness y >= g, bound all finite policy iterates above by
+// y + upper_error. At a refused iterate with no policy change, bound them
+// below by y - lower_error. A zero floor needs no lower-error margin when the
+// Thomas recurrence preserves nonnegativity. Do not omit a row merely because
+// it is near a tie. All comparisons below are exact; floats propose bounds.
+fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'static str {
+    let f = Dy::from_f64;
+    let one = Dy::one();
+    let u = f(f64::EPSILON / 2.0);
+    let eta = f(f64::from_bits(1));
+    let nonnegative = rhs.iter().chain(g).all(|&v| v >= 0.0);
+    let mut rows = Vec::with_capacity(y.len());
+    let mut scale = 1.0_f64;
+    for (i, &b) in rhs.iter().enumerate() {
+        let l = i.checked_sub(1).map_or(0.0, |j| system.lower[j]);
+        let v = system.upper.get(i).copied().unwrap_or(0.0);
+        if l > 0.0 || v > 0.0 || y[i] < g[i] {
+            return "shape-or-witness";
+        }
+        let off = f(-l).add(&f(-v));
+        let d = f(system.diagonal[i]);
+        let m = d.sub(&off);
+        if m.sign() <= 0 {
+            return "dominance";
+        }
+        let s = d.add(&off);
+        let mut r = d.mul(&f(y[i])).sub(&f(b));
+        if i > 0 {
+            r = r.add(&f(l).mul(&f(y[i - 1])));
+        }
+        if i + 1 < y.len() {
+            r = r.add(&f(v).mul(&f(y[i + 1])));
+        }
+        let abs_b = f(b.abs());
+        scale = scale.max(g[i].abs()).max(ratio_trunc(&abs_b, &m));
+        rows.push((m, s, off, abs_b, r));
+    }
+    // Slack in the proposal is not a numerical tolerance. If any inequality
+    // fails, this certificate says nothing about the solver's outcome.
+    let scale = 2.0 * scale;
+    if !scale.is_finite() {
+        return "scale";
+    }
+    let x = f(scale);
+    let mut errors = Vec::with_capacity(rows.len());
+    let (mut upper, mut lower) = (0.0_f64, 0.0_f64);
+    for (i, (m, s, _, b, r)) in rows.iter().enumerate() {
+        let relative = u.mul(s).mul(&x);
+        let underflow = eta.mul(&one.add(s)).mul(&one.add(&x));
+        let rho = f(6.0).mul(&relative).add(&f(20.0).mul(&underflow));
+        let tau2 = f(40.0)
+            .mul(&relative)
+            .add(&f(20.0).mul(&u).mul(b))
+            .add(&f(50.0).mul(&underflow));
+        if m.mul(&x).sub(&b.add(&rho)).sign() < 0 {
+            return "scale";
+        }
+        let up = rho.sub(r);
+        let down = tau2.add(r); // tau2 >= rho
+        let held = g[i] == y[i] && !(nonnegative && g[i] == 0.0);
+        upper = upper.max(ratio_trunc(&up, m));
+        if !held {
+            lower = lower.max(ratio_trunc(&down, m));
+        }
+        errors.push((rho, up, down, held));
+    }
+    let (upper, lower) = (upper.next_up(), lower.next_up());
+    if !upper.is_finite() || !lower.is_finite() {
+        return "error-scale";
+    }
+    let (upper, lower) = (f(upper), f(lower));
+    for (i, ((m, _, off, _, r), (rho, up, down, held))) in rows.iter().zip(errors).enumerate() {
+        if m.mul(&upper).sub(&up).sign() < 0 || (!held && m.mul(&lower).sub(&down).sign() < 0) {
+            return "error-scale";
+        }
+        if held {
+            if r.sub(&off.mul(&upper).add(&rho)).sign() <= 0 {
+                return "contact";
+            }
+        } else if !(nonnegative && g[i] == 0.0) && f(y[i]).sub(&f(g[i])).sub(&lower).sign() < 0 {
+            return "gap";
+        }
+    }
+    "pass"
+}
+
 fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: usize) -> Refusal {
     assert_eq!(
         system.first_refused(rhs, obstacle, out),
@@ -587,6 +676,11 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         fallback_error,
         domain_ratio: domain.0,
         domain_ratio_nondegenerate: domain.1,
+        barrier_check: if fallback.admitted {
+            barrier_check(system, rhs, obstacle, &repaired)
+        } else {
+            "no-witness"
+        },
     }
 }
 
@@ -599,7 +693,7 @@ impl Refusal {
              \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
              \"forward_error\":{:e},\"solution_scale\":{:e},\"fallback_admitted\":{},\
              \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e},\
-             \"domain_ratio\":{:e},\"domain_ratio_nondegenerate\":{:e}",
+             \"domain_ratio\":{:e},\"domain_ratio_nondegenerate\":{:e},\"barrier_check\":\"{}\"",
             self.row,
             self.order,
             self.excess,
@@ -621,6 +715,7 @@ impl Refusal {
             self.fallback_error,
             self.domain_ratio,
             self.domain_ratio_nondegenerate,
+            self.barrier_check,
         )
         .replace("NaN", "null")
     }
@@ -1724,6 +1819,38 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_floor_needs_no_positive_gap_but_its_neighbours_still_count() {
+        let a = Factored::new(vec![-1.0], vec![2.0, 2.0], vec![-1.0]).unwrap();
+        // Exactly tied at zero, including a negative zero in the input.
+        assert_eq!(
+            barrier_check(&a, &[-0.0, 0.0], &[0.0; 2], &[0.0; 2]),
+            "pass"
+        );
+        // Sign protection does not apply to a tiny positive obstacle.
+        let tiny = f64::from_bits(1);
+        assert_eq!(
+            barrier_check(&a, &[0.0; 2], &[0.0, tiny], &[0.0, tiny]),
+            "contact"
+        );
+        // Nor does it follow from one row's RHS being nonnegative.
+        assert_eq!(
+            barrier_check(&a, &[-tiny, 0.0], &[0.0; 2], &[0.0; 2]),
+            "contact"
+        );
+    }
+
+    #[test]
+    fn a_barrier_witness_need_not_be_a_solution() {
+        let a = Factored::new(vec![], vec![2.0], vec![]).unwrap();
+        // Exact solution 1, witness 1.125. No call to the obstacle solver.
+        assert_eq!(barrier_check(&a, &[2.0], &[0.5], &[1.125]), "pass");
+        assert_eq!(
+            barrier_check(&a, &[2.0], &[0.5], &[0.25]),
+            "shape-or-witness"
+        );
+    }
 
     #[test]
     fn the_exact_sweep_solves_a_two_row_problem_by_hand() {

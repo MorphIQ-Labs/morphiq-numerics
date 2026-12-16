@@ -114,6 +114,18 @@ for the exact solution, so a ratio near 1 is not decisive.
 `domain_ratio_nondegenerate` is the same over the rows that are not degenerate
 both ways, with gap and residual each within twice the need.
 
+`barrier_check` tests the [paper criterion on #437](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/437#issuecomment-7772022130).
+Unlike the ratios, it uses the returned vector only to propose a feasible
+witness `y`. Exact dyadic comparisons check its residual and the proposed
+upper and lower error bounds against the original input bits. When the whole
+right-hand side and obstacle are nonnegative, a zero-floor row uses the sign
+of the Thomas recurrence instead of a strict gap; its residual and couplings
+are still checked. `pass` means those inequalities hold, not that the paper
+criterion has been machine-checked or that `Range` is impossible. Other values
+name the first failed condition, or `no-witness` if the fallback refused.
+For the band-put packet, count this field in `extension-refusals.jsonl`, one
+entry per *confirmed* sweep refusal, not in the per-run totals.
+
 `price` steps one American option with `solve_obstacle_policy_into`, each step
 continuing from the returned solution, and prints the value at the strike and
 how many steps needed policy solves (`--rate`, `--dividend`, `--volatility`,
