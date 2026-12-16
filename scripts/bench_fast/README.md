@@ -152,8 +152,11 @@ retains every pilot, targets 600 ms per timed sample, and only increases counts.
 Short warmups or pilots can return zero when they span no clock tick (including
 empty slices on macOS). Calibration records those observations and doubles the
 pilot count when its fastest pilot is zero, within the existing ten-attempt
-limit. Negative readings, a zero confirmation after sufficiently long pilots,
-or failure to reach the pilot-duration floor still stop calibration. This does
+limit. The three pilots must each last at least 100 ms. A shorter fastest pilot
+grows the count toward 125 ms rather than exactly 100 ms, so a per-call cost
+that keeps falling slightly while the code warms cannot hold every later pilot
+just under the floor. Negative readings, a zero confirmation after sufficiently
+long pilots, or failure to reach the pilot-duration floor still stop calibration. This does
 not admit zero-duration performance samples or change the timer implementation.
 Every accepted timed sample must be at least 250 ms. Each cell has ten independent
 processes, two paired rounds per process, alternating comparison order and
