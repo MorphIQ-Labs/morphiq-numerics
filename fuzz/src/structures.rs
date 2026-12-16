@@ -457,7 +457,10 @@ macro_rules! solves {
                 }
             }
             (Ok(solves), Err(Error::NotComplementary(_))) => {
-                assert!((1..=64).contains(&solves), "policy solves {solves}");
+                assert!(
+                    (1..=64.max(6 * n + 1)).contains(&solves),
+                    "policy solves {solves}"
+                );
                 check_complementarity($a, $p, $c, $rhs, $obstacle, &policy);
             }
             (Err(Error::NotComplementary(_)), Err(Error::NotComplementary(_))) => (),

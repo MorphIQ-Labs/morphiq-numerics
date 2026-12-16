@@ -3,6 +3,11 @@ import math
 
 MINIMUM_NS = 250_000_000
 TARGET_NS = 600_000_000
+PILOT_MINIMUM_NS = 100_000_000
+# A short pilot grows toward this duration, above the acceptance minimum, so a
+# per-call cost that keeps falling slightly (warming) cannot hold every later
+# pilot just under the minimum until the bounded search gives up.
+PILOT_GROWTH_NS = 125_000_000
 PROCESSES = 10
 ROUNDS = 2
 T9_ONE_SIDED_95 = 1.8331129326536335
@@ -32,14 +37,14 @@ def calibrate(measure, record, target_ns=TARGET_NS):
                 raise ValueError('Timer returned negative elapsed time')
             pilots.append(elapsed)
         fastest = min(pilots)
-        if fastest >= 100_000_000:
+        if fastest >= PILOT_MINIMUM_NS:
             count = max(count, math.ceil(count*target_ns/fastest))
             elapsed = measure(count)
             record('calibration-confirmation', count, elapsed)
             if elapsed <= 0:
                 raise ValueError('Timer returned nonpositive confirmation')
             return max(count, math.ceil(count*target_ns/elapsed))
-        count = count*2 if fastest == 0 else max(count+1, math.ceil(count*100_000_000/fastest))
+        count = count*2 if fastest == 0 else max(count+1, math.ceil(count*PILOT_GROWTH_NS/fastest))
         if count > 2**63-1:
             raise ValueError('Calibration iteration count overflows timer interface')
     raise RuntimeError('Calibration did not reach stable pilot duration; retain output and investigate')

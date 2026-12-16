@@ -386,7 +386,12 @@ ulps of the computed unconstrained solution; dominance margins from 10⁻⁹ to
 10⁻³; six families, 739,123 systems that reached policy iteration), allowing one
 release refused 1.6 to 3.5 times as many systems as unlimited releases in five
 families and 3% more in the loosest; two releases refused 0.2% to 26% more;
-three refused within three systems of unlimited in every family.
+three differed in total refusals by at most three per family. Those are net
+counts. Paired by input against the previous 64-solve implementation, eight
+previous successes became `NotComplementary` and seven previous refusals
+became successes across the six families. Neither change occurred in the
+76,649 confirmed band-put cases. The one-solve `policy-cost` timing below
+does not measure repeated policy updates.
 
 An unrepresentable step or a zero pivot in a policy solve is `Range`. On
 `Range` or `NotComplementary` the output and workspace hold no result.
@@ -403,16 +408,18 @@ on how the iterate was reached.
 (`formal/ln/TridiagonalPolicySuccess.v`). For a matrix whose off-diagonals are
 nonpositive and whose every row has `|l| + |u| ≤ d` (`z_row`; with strict
 dominance, an M-matrix), the check passes a policy solve's iterate, or reports
-`Range`, on every row the policy leaves free (`policy_free_row`). So where it
-refuses an iterate, the refused row is pinned (`policy_refusal_pinned`), and
-the loop rejects an iterate only for a pinned row whose residual is below `−τ`
-or a free row below its obstacle: only where the policy is wrong. The iterate
-is solved with the pinned system's factors but checked with the original's.
-On a free row of a Z-matrix both factorizations give `|L||U|` equal to the
-row's `|A|` up to rounding: on a free row the pinned `m[i]` is at most
-`(1 + 3u)` times the original's and the pinned underflow scale at most about
-twice the original's (`pinned_M`, `pinned_S`), so the solve's residual,
-`5.01u m` plus underflow, stays inside the original's `τ` (`free_row_admitted`).
+`Range`, on every row the policy leaves free (`policy_free_row`). Only a
+pinned row can therefore fail the residual check (`policy_refusal_pinned`).
+The separate obstacle check can reject a rounded iterate even if the policy
+is the exact contact set: in the 41-row example above the exact all-free
+solution is above its obstacle, but the computed all-free solution is below it.
+
+The iterate uses the pinned factors; the check uses the original factors.
+For a free row, `pinned_M` proves
+`(1 − u) M_p ≤ (1 + u) M_o + h (4 S_o + S_p)`, where `M` is the factored
+magnitude `m[i]`, `S` is the underflow scale product, `p` and `o` denote
+pinned and original factors, and `h = η/2`. With `pinned_S`, this bounds the
+free row's residual inside the original allowance (`free_row_admitted`).
 
 **Proved: success on a nondegenerate M-matrix problem**
 (`formal/ln/TridiagonalPolicyDomain.v`, `policy_succeeds`). Let the matrix be a
