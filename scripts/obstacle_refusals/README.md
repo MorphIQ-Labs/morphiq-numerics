@@ -107,6 +107,13 @@ policy solves, and whether that vector meets the soundness statement exactly:
 at or above the obstacle, residual at least `−2τ` on every row and at most
 `2τ` off the obstacle, in exact arithmetic.
 
+Each resolved refusal also records `domain_ratio`: the smallest ratio, over
+the rows, of the margin a row has to the margin `policy_succeeds`
+(`docs/tridiagonal.md`, Policy iteration) needs. The returned vector stands in
+for the exact solution, so a ratio near 1 is not decisive.
+`domain_ratio_nondegenerate` is the same over the rows that are not degenerate
+both ways, with gap and residual each within twice the need.
+
 `price` steps one American option with `solve_obstacle_policy_into`, each step
 continuing from the returned solution, and prints the value at the strike and
 how many steps needed policy solves (`--rate`, `--dividend`, `--volatility`,

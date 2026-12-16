@@ -403,6 +403,13 @@ struct Refusal {
     fallback_exact: bool,
     // max |fallback output - exact solution|, where the exact sweep solves.
     fallback_error: f64,
+    // The smallest margin ratio of `policy_succeeds`' hypotheses over the rows,
+    // with the fallback output standing in for the exact solution (above 1: the
+    // problem looks inside the proved domain), and the same over the rows that
+    // are not degenerate both ways (gap and residual each within twice what
+    // the theorem needs).
+    domain_ratio: f64,
+    domain_ratio_nondegenerate: f64,
 }
 
 // ---------------------------------------------------------------------------
@@ -466,6 +473,61 @@ fn exactly_within_twice_bound(system: &Factored, rhs: &[f64], obstacle: &[f64], 
     })
 }
 
+// `policy_succeeds`' hypotheses (`docs/tridiagonal.md`, Policy iteration), with
+// `x` standing in for the exact solution: the smallest ratio, over the rows, of
+// the margin a row has to the margin it needs, and the same over the rows not
+// degenerate both ways. `x` differs from the exact solution by about `E`, so a
+// ratio near 1 is not decisive. The underflow unit is taken as 2^-1074, twice
+// the proof's.
+fn domain_ratio(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> (f64, f64) {
+    let n = x.len();
+    let (u, h) = (f64::EPSILON / 2.0, f64::from_bits(1));
+    let lower = |i: usize| if i > 0 { system.lower[i - 1] } else { 0.0 };
+    let upper = |i: usize| if i + 1 < n { system.upper[i] } else { 0.0 };
+    let margin = |i: usize| system.diagonal[i] - lower(i).abs() - upper(i).abs();
+    let size = |i: usize| lower(i).abs() + system.diagonal[i] + upper(i).abs();
+    let mut big_x = obstacle.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
+    for (i, b) in rhs.iter().enumerate() {
+        let (s, m) = (size(i), margin(i));
+        let (alpha, beta) = (40.0 * h * (1.0 + s), 6.0 * u * s + 40.0 * h * (1.0 + s));
+        if m <= beta {
+            return (0.0, 0.0);
+        }
+        big_x = big_x.max((b.abs() + alpha) / (m - beta));
+    }
+    let r_bound = |s: f64| 6.0 * u * s * big_x + 40.0 * h * (1.0 + s) * (1.0 + big_x);
+    let e = (0..n).fold(0.0_f64, |e, i| e.max(r_bound(size(i)) / margin(i)));
+    let f = Dy::from_f64;
+    (0..n)
+        .map(|i| {
+            let mut r = f(system.diagonal[i]).mul(&f(x[i])).sub(&f(rhs[i]));
+            if i > 0 {
+                r = r.add(&f(system.lower[i - 1]).mul(&f(x[i - 1])));
+            }
+            if i + 1 < n {
+                r = r.add(&f(system.upper[i]).mul(&f(x[i + 1])));
+            }
+            let residual = ratio_trunc(&r, &Dy::one());
+            let s = size(i);
+            let t = 40.0 * u * s * big_x
+                + 20.0 * u * rhs[i].abs()
+                + 100.0 * h * (1.0 + s) * (1.0 + big_x);
+            let need_contact = (lower(i).abs() + upper(i).abs()) * e + r_bound(s);
+            let need_free = e.max(t / margin(i));
+            let ratio = if x[i] == obstacle[i] {
+                residual / need_contact
+            } else {
+                (x[i] - obstacle[i]) / need_free
+            };
+            let both = residual.abs() <= 2.0 * need_contact
+                && (x[i] - obstacle[i]).abs() <= 2.0 * need_free;
+            (ratio, if both { f64::INFINITY } else { ratio })
+        })
+        .fold((f64::INFINITY, f64::INFINITY), |(a, b), (r, q)| {
+            (a.min(r), b.min(q))
+        })
+}
+
 fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: usize) -> Refusal {
     assert_eq!(
         system.first_refused(rhs, obstacle, out),
@@ -499,6 +561,11 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
     } else {
         f64::NAN
     };
+    let domain = if fallback.admitted {
+        domain_ratio(system, rhs, obstacle, &repaired)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
     let before = row.checked_sub(1);
     Refusal {
         row,
@@ -518,6 +585,8 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         fallback,
         fallback_exact,
         fallback_error,
+        domain_ratio: domain.0,
+        domain_ratio_nondegenerate: domain.1,
     }
 }
 
@@ -529,7 +598,8 @@ impl Refusal {
              \"exact_contact_rows\":{},\"exact_contact_is_final_interval\":{},\
              \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
              \"forward_error\":{:e},\"solution_scale\":{:e},\"fallback_admitted\":{},\
-             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e}",
+             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e},\
+             \"domain_ratio\":{:e},\"domain_ratio_nondegenerate\":{:e}",
             self.row,
             self.order,
             self.excess,
@@ -549,6 +619,8 @@ impl Refusal {
             self.fallback.iterations,
             self.fallback_exact,
             self.fallback_error,
+            self.domain_ratio,
+            self.domain_ratio_nondegenerate,
         )
         .replace("NaN", "null")
     }

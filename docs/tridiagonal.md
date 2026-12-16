@@ -454,6 +454,18 @@ The proof follows the policy, not exact arithmetic:
 - Each change of policy lowers a measure that the loop's limit of `6n + 1`
   exceeds (`step_lowers`, `loop_succeeds`).
 
+**How much of the measured workload the domain covers.** The hypotheses ask
+every row to be clear of degeneracy, and a typical option grid has rows that
+are not. On the 76,649 band-put refusals below, with the returned vector
+standing in for `x*` (`domain_ratio` in `scripts/obstacle_refusals/README.md`;
+an estimate, not a proof), the hypotheses hold for 19,682 (26%) and fail
+clearly for 55,858. Every failure is at a row degenerate both ways, with gap
+and residual each within twice what the theorem needs; the far-field node,
+where the put is worth about 10⁻⁹⁰ over a payoff of 0, is the usual one. With
+those rows set aside, all 76,649 clear the remaining hypotheses. The theorem
+does not cover such rows: one can be released and taken again, and its share
+of the proof's error bound can exceed the check's tolerance.
+
 Outside this domain success is not promised. In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:
 Howard's algorithm for a monotone linear complementarity problem). In binary64
