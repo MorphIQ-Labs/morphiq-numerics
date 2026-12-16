@@ -411,7 +411,7 @@ struct Refusal {
     domain_ratio: f64,
     domain_ratio_nondegenerate: f64,
     // Input inequalities checked in exact dyadic arithmetic, using the returned
-    // vector only to propose a witness. This is a paper criterion, not a gate.
+    // vector only to propose a witness for `barrier_policy_succeeds`.
     barrier_check: &'static str,
 }
 

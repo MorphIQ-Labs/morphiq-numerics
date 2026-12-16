@@ -337,6 +337,8 @@ Qed.
 
 Lemma X_pos : (0 < n)%nat -> 0 < X.
 Proof.
+  (* The scale condition is independent of a proposed exact solution. *)
+  clear Sol HE E xs.
   intros N. destruct (HX 0%nat N) as [G H]. pose proof (Rabs_pos (g 0%nat)) as P.
   destruct (Rle_lt_or_eq_dec 0 X ltac:(lra)) as [L | L]; [exact L | exfalso].
   subst X. unfold res_bound in H. rewrite Rmult_0_r in H. pose proof (rs_nonneg 0%nat N).

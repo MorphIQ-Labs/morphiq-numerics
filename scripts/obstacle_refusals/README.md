@@ -114,7 +114,8 @@ for the exact solution, so a ratio near 1 is not decisive.
 `domain_ratio_nondegenerate` is the same over the rows that are not degenerate
 both ways, with gap and residual each within twice the need.
 
-`barrier_check` tests the [paper criterion on #437](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/437#issuecomment-7772022130).
+`barrier_check` tests the hypotheses of `TridiagonalPolicyBarrier.barrier_policy_succeeds`
+([derivation](../../docs/tridiagonal.md#policy-iteration)).
 Unlike the ratios, it uses the returned vector only to propose a feasible
 witness `y`. Exact dyadic comparisons check its residual and the proposed
 error bounds against the original input bits. Two auxiliary solves propose
@@ -126,10 +127,10 @@ neighbours). Elsewhere `y[i] − D[i] ≥ g[i]` suffices at an unchanged policy.
 A zero floor can use the sign of the Thomas recurrence instead of a strict
 gap: the RHS and obstacle must be nonnegative through the prefix, with a
 nonnegative right boundary (`y[k] ≥ D[k]`, or the end of the system).
-Its residual and couplings are still checked. `pass` means these inequalities
-hold, not that the paper criterion has been machine-checked or that `Range`
-is impossible. Other values
-name the first failed condition, or `no-witness` if the fallback refused.
+Its residual and couplings are still checked. `pass` means the harness found
+witnesses to the theorem's inequalities. Coq checks the implication to a
+solution or `Range`, not the Rust witness checker or the corpus counts.
+Other values name the first failed condition, or `no-witness` if the fallback refused.
 For the band-put packet, count this field in `extension-refusals.jsonl`, one
 entry per *confirmed* sweep refusal, not in the per-run totals.
 

@@ -466,7 +466,43 @@ those rows set aside, all 76,649 clear the remaining hypotheses. The theorem
 does not cover such rows: one can be released and taken again, and its share
 of the proof's error bound can exceed the check's tolerance.
 
-Outside this domain success is not promised. In exact arithmetic policy
+**Proved: success with row-local bounds, including zero-payoff rows**
+(`TridiagonalPolicyBarrier.barrier_policy_succeeds`). On the same nonempty
+strictly dominant Z-matrix, the exact solution need not be known. Choose `X`
+satisfying the scale conditions above, a feasible vector `y ≥ g`, and
+nonnegative vectors `U,D`. Write `r = A y − rhs` and `R[i] = R(s[i], X)`.
+The following inequalities suffice:
+
+- On every row, `(A U)[i] ≥ R[i] − r[i]`.
+- On a designated contact row, `y[i] = g[i]` and
+  `r[i] > R[i] + |l[i]| U[i−1] + |u[i]| U[i+1]` (omit absent neighbours).
+- On every other row, `(A D)[i] ≥ T[i] + r[i]` and `y[i] − D[i] ≥ g[i]`.
+  The latter gap check is unnecessary for a zero floor in a prefix `[0,k)`
+  where both the RHS and obstacle are nonnegative. If `0 < k < n`, the right
+  boundary must satisfy `y[k] − D[k] ≥ 0` too.
+
+`U` bounds every finite policy iterate above by `y + U`. In particular the
+loop takes each designated contact on a policy update and never releases it.
+`D` is needed only if an update would leave the policy unchanged. Then the
+designated contacts are pinned, every pinned row passes its check (otherwise
+it would release), and a free row passes or reports `Range`. If the check
+passes, the minimum principle gives `x ≥ y − D`. On the protected prefix the
+Thomas recurrence preserves nonnegativity, even through underflow to signed
+zero. No row is below its obstacle, so that iterate is accepted. Every actual
+policy change uses up part of the existing finite release budget. Hence the
+bounded loop returns a vector or `Range`; a returned vector has the same `2τ`
+guarantee. This argument does not require the policy to equal an exact contact
+set.
+
+The [reference harness](../scripts/obstacle_refusals/README.md) checked these
+witness inequalities with exact dyadic arithmetic on 76,643 of the 76,649
+confirmed band-put refusals. The six others missed a designated-contact
+margin, all at order 1,600. They were solved in the experiment but are not
+certified by those witnesses. The harness uses the returned vector as a
+proposal for `y`; the theorem does not assume that `y` solves the problem.
+Neither the theorem nor the experiment rules out `Range` for all inputs.
+
+Outside the proved domains success is not promised. In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:
 Howard's algorithm for a monotone linear complementarity problem). In binary64
 that is tested and measured:
@@ -772,4 +808,5 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | a vector returned by policy iteration is at or above the obstacle and within `2τ` of complementarity; the sweep's bits where the sweep is admitted | proved | `TridiagonalPolicy.policy_sound`, `checked_sound`, `policy_keeps_sweep` | — |
 | on a Z-matrix, the check refuses a policy iterate only on a row the policy pins | proved | `TridiagonalPolicySuccess.policy_free_row`, `policy_refusal_pinned` | nonpositive off-diagonals, `\|l\| + \|u\| ≤ d` |
 | policy iteration returns a vector (or `Range`) when the exact solution is clear of degeneracy | proved | `TridiagonalPolicyDomain.policy_succeeds`, `loop_succeeds`, `release_exists`, `error_above` | strictly dominant Z-matrix; the margins under Policy iteration |
+| policy iteration returns a vector or `Range` given row-local bounds, without a strict gap on a sign-protected zero floor | proved | `TridiagonalPolicyBarrier.barrier_policy_succeeds`, `fixed_policy`, `policy_prefix_sign` | the row and prefix conditions under Policy iteration |
 | policy iteration returns a vector elsewhere | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |
