@@ -533,13 +533,23 @@ Qed.
 
 (** * A free row passes *)
 
-Theorem policy_free_row a ps cs rhs obstacle flags x i : shaped a = true -> finite_matrix a = true ->
-  factor a = inr (ps, cs) -> all_finite rhs = true -> all_finite obstacle = true ->
+(** Row [i] of a policy solve that the policy leaves free, over the reals: the
+    pinned factorization's pivot [p'] and normalized uppers [c1'], [c2'], its
+    forward values [y1], [y2], their signs, and a back substitution that raised
+    nothing. The row's coefficients and right-hand side are the original's. *)
+Lemma pinned_free_row a flags rhs obstacle x i : shaped a = true -> finite_matrix a = true ->
+  all_finite rhs = true -> all_finite obstacle = true ->
   (forall j, (j < order a)%nat -> z_row a j) ->
   policy_solve a flags rhs obstacle = inr x -> (i < order a)%nat -> nth i flags false = false ->
-  check_row a ps cs rhs obstacle x i = inr tt \/ check_row a ps cs rhs obstacle x i = inl TdRange.
+  exists p' c1' c2' y1 y2 : R,
+    p' = rndF (B (at_ (m_diag a) i) - rndF (B (lo_of a i) * c1')) /\
+    Rabs (c2' - B (up_of a i) / p') <= u * Rabs c2' + h /\
+    y2 = rndF (rndF (B (at_ rhs i) - rndF (B (lo_of a i) * y1)) / p') /\
+    0 < p' /\ c1' <= 0 /\ c2' <= 0 /\
+    unraised y1 c1' (B (prev_of x i)) (B (at_ x i)) /\
+    unraised y2 c2' (B (at_ x i)) (B (next_of a x i)).
 Proof.
-  intros Sh Fm Fa Fr Fg Z Ps Hi Free.
+  intros Sh Fm Fr Fg Z Ps Hi Free.
   pose proof (TridiagonalPolicy.policy_solve_finite _ _ _ _ _ Ps) as Fx.
   unfold policy_solve in Ps. destruct (pinned a flags rhs obstacle) as [a' rhs'] eqn:Pn.
   destruct (factor a') as [e | [ps' cs']] eqn:Fa'; [discriminate |].
@@ -548,20 +558,15 @@ Proof.
   unfold solve in So. rewrite Lr', On, Nat.eqb_refl, Fr' in So. cbn [negb] in So.
   destruct (forward (m_lower a') rhs' ps') as [e | ys] eqn:Fw; cbn [bind] in So; [discriminate |].
   destruct (factor_ok a' ps' cs' Sh' Fa') as [Lp' [Lc' _]]. rewrite On in Lp', Lc'.
-  destruct (factor_ok a ps cs Sh Fa) as [Lp [Lc _]].
   destruct B_zero as [Fz Vz]. destruct kone_ok as [_ V1].
   assert (R0 : rndF 0 = 0) by (apply round_0; apply valid_rnd_N).
-  (* both matrices are Z-matrices *)
   assert (Za' : forall j, (j < order a')%nat -> z_row a' j).
   { intros j Hj. rewrite On in Hj. destruct (Ent j Hj) as [Ed [El [Eu _]]]. destruct (Z j Hj) as [Zl [Zu Zd]].
     unfold z_row, lR, uR, dR in *. rewrite Ed, El, Eu. destruct (nth j flags false).
     - rewrite Vz, V1, Rabs_R0. lra.
     - repeat split; assumption. }
-  assert (Wa := weak_pivots a ps cs Sh Fm Fa (fun j Hj => proj2 (proj2 (Z j Hj)))).
   assert (Wa' := weak_pivots a' ps' cs' Sh' Fm' Fa' (fun j Hj => proj2 (proj2 (Za' j Hj)))).
   rewrite On in Wa'.
-  (* row [i] of each factorization, the forward pass and the back substitution *)
-  destruct (row_factored a ps cs i Sh Fm Fa Hi) as [Fp [Np [_ [_ [Hp Hc]]]]].
   assert (Hi' : (i < order a')%nat) by (rewrite On; exact Hi).
   destruct (row_factored a' ps' cs' i Sh' Fm' Fa' Hi') as [Fp' [Np' [_ [_ [Hp' Hc']]]]].
   assert (Lr0 : length rhs' = order a') by (rewrite On; exact Lr').
@@ -570,37 +575,23 @@ Proof.
   rewrite On in Ly.
   destruct (backward_rows ys cs' x ltac:(intros E; rewrite E in Ly; cbn in Ly; lia) ltac:(lia) So) as [Lx Rows].
   rewrite Ly in Rows.
-  (* the pinned row [i] is the original row *)
   destruct (Ent i Hi) as [Ed [El [Eu Er]]]. rewrite Free in Ed, El, Eu, Er.
   assert (Elo : lo_of a' i = lo_of a i) by (exact El).
   assert (Eup : up_of a' i = up_of a i) by (unfold up_of; rewrite On, Eu; reflexivity).
   assert (Enx : next_of a' x i = next_of a x i) by (unfold next_of; rewrite On; reflexivity).
   rewrite Elo, Ed in Hp'. rewrite Eup in Hc'. rewrite Elo, Er in Hy.
-  (* the check *)
-  destruct (check_values a ps cs rhs obstacle x i Sh Fm Fa Hi) as [Rg | K]; [right; exact Rg |]. left.
-  destruct K as [rr [ro [ms [ss [al [Err [Ero [Ems [Ess [Eal Pass]]]]]]]]]]. apply Pass.
-  (* signs *)
-  destruct (Z i Hi) as [Zl [Zu _]].
-  assert (Slo : B (lo_of a i) <= 0) by exact Zl.
-  assert (Sup : B (up_of a i) <= 0).
-  { unfold up_of. destruct (Nat.ltb (i + 1) (order a)); [exact Zu | rewrite Vz; lra]. }
-  destruct (Wa i Hi) as [Pp [_ _]]. destruct (Wa' i Hi) as [Pp' [_ _]].
-  assert (Sc1' : B (prevc_of cs' i) <= 0).
+  destruct (Wa' i Hi) as [Pp' [_ _]].
+  exists (B (at_ ps' i)), (B (prevc_of cs' i)), (B (c_of a' cs' i)), (B (prev_of ys i)), (B (at_ ys i)).
+  split; [exact Hp' |]. split; [exact Hc' |]. split; [exact Hy |]. split; [exact Pp' |].
+  split.
   { unfold prevc_of. destruct i as [| k]; [rewrite Vz; lra |].
     apply (z_normalized a' ps' cs' k Sh' Fa'); [rewrite On; lia | apply (Wa' k ltac:(lia)) |].
     exact (proj1 (proj2 (Za' k ltac:(rewrite On; lia)))). }
-  assert (Sc2' : B (c_of a' cs' i) <= 0).
+  split.
   { unfold c_of. destruct (Nat.ltb (i + 1) (order a')) eqn:L; [| rewrite Vz; lra].
     apply Nat.ltb_lt in L. apply (z_normalized a' ps' cs' i Sh' Fa' L Pp').
     exact (proj1 (proj2 (Za' i Hi'))). }
-  assert (Bc1 : Rabs (B (prevc_of cs i)) <= 1).
-  { unfold prevc_of. destruct i as [| k]; [rewrite Vz, Rabs_R0; lra |].
-    destruct (Wa k ltac:(lia)) as [_ [_ C]]. apply C. lia. }
-  (* the pinned back substitution raised nothing *)
-  assert (U2 : unraised (B (at_ ys i)) (B (c_of a' cs' i)) (B (at_ x i)) (B (next_of a x i))).
-  { unfold unraised. rewrite <- Enx.
-    exact (row_back a' ys cs' x i ltac:(rewrite On; exact Ly) ltac:(rewrite On; exact Lc') Hi' (Rows i Hi) (Fx i)). }
-  assert (U1 : unraised (B (prev_of ys i)) (B (prevc_of cs' i)) (B (prev_of x i)) (B (at_ x i))).
+  split.
   { unfold unraised, prev_of, prevc_of. destruct i as [| k].
     - rewrite Vz, Rmult_0_l, R0, Rminus_0_r. symmetry. exact R0.
     - pose proof (row_back a' ys cs' x k ltac:(rewrite On; exact Ly) ltac:(rewrite On; exact Lc')
@@ -608,10 +599,44 @@ Proof.
       unfold c_of, next_of in E. rewrite On in E.
       replace (Nat.ltb (k + 1) (order a)) with true in E by (symmetry; apply Nat.ltb_lt; lia).
       replace (k + 1)%nat with (S k) in E by lia. exact E. }
+  unfold unraised. rewrite <- Enx.
+  exact (row_back a' ys cs' x i ltac:(rewrite On; exact Ly) ltac:(rewrite On; exact Lc') Hi' (Rows i Hi) (Fx i)).
+Qed.
+
+(** The original factorization's row [i] on a Z-matrix: its pivot is positive
+    and its previous normalized upper at most one in magnitude. *)
+Lemma original_row a ps cs i : shaped a = true -> finite_matrix a = true -> factor a = inr (ps, cs) ->
+  (forall j, (j < order a)%nat -> z_row a j) -> (i < order a)%nat ->
+  B (at_ ps i) = rndF (B (at_ (m_diag a) i) - rndF (B (lo_of a i) * B (prevc_of cs i))) /\
+  Rabs (B (c_of a cs i) - B (up_of a i) / B (at_ ps i)) <= u * Rabs (B (c_of a cs i)) + h /\
+  0 < B (at_ ps i) /\ Rabs (B (prevc_of cs i)) <= 1 /\ B (lo_of a i) <= 0 /\ B (up_of a i) <= 0.
+Proof.
+  intros Sh Fm Fa Z Hi. destruct B_zero as [_ Vz].
+  assert (Wa := weak_pivots a ps cs Sh Fm Fa (fun j Hj => proj2 (proj2 (Z j Hj)))).
+  destruct (row_factored a ps cs i Sh Fm Fa Hi) as [_ [_ [_ [_ [Hp Hc]]]]].
+  destruct (Wa i Hi) as [Pp _]. destruct (Z i Hi) as [Zl [Zu _]].
+  split; [exact Hp |]. split; [exact Hc |]. split; [exact Pp |]. split.
+  { unfold prevc_of. destruct i as [| k]; [rewrite Vz, Rabs_R0; lra |].
+    destruct (Wa k ltac:(lia)) as [_ [_ C]]. apply C. lia. }
+  split; [exact Zl |].
+  unfold up_of. destruct (Nat.ltb (i + 1) (order a)); [exact Zu | rewrite Vz; lra].
+Qed.
+
+Theorem policy_free_row a ps cs rhs obstacle flags x i : shaped a = true -> finite_matrix a = true ->
+  factor a = inr (ps, cs) -> all_finite rhs = true -> all_finite obstacle = true ->
+  (forall j, (j < order a)%nat -> z_row a j) ->
+  policy_solve a flags rhs obstacle = inr x -> (i < order a)%nat -> nth i flags false = false ->
+  check_row a ps cs rhs obstacle x i = inr tt \/ check_row a ps cs rhs obstacle x i = inl TdRange.
+Proof.
+  intros Sh Fm Fa Fr Fg Z Ps Hi Free.
+  destruct (pinned_free_row a flags rhs obstacle x i Sh Fm Fr Fg Z Ps Hi Free)
+    as [p' [c1' [c2' [y1 [y2 [Hp' [Hc' [Hy [Pp' [Sc1' [Sc2' [U1 U2]]]]]]]]]]]].
+  destruct (original_row a ps cs i Sh Fm Fa Z Hi) as [Hp [Hc [Pp [Bc1 [Slo Sup]]]]].
+  destruct (check_values a ps cs rhs obstacle x i Sh Fm Fa Hi) as [Rg | K]; [right; exact Rg |]. left.
+  destruct K as [rr [ro [ms [ss [al [Err [Ero [Ems [Ess [Eal Pass]]]]]]]]]]. apply Pass.
   subst rr ro al ms ss.
   eapply (free_row_admitted (B (lo_of a i)) (B (at_ (m_diag a) i)) (B (up_of a i)) (B (at_ rhs i))
-    (B (at_ ps' i)) (B (prevc_of cs' i)) (B (c_of a' cs' i)) _ _ _ (B (prev_of ys i)) (B (at_ ys i))
-    (B (prev_of x i)) (B (at_ x i)) (B (next_of a x i))
+    p' c1' c2' _ _ _ y1 y2 (B (prev_of x i)) (B (at_ x i)) (B (next_of a x i))
     (B (at_ ps i)) (B (prevc_of cs i)) (B (c_of a cs i)) _);
     first [reflexivity | eassumption | idtac].
 Qed.

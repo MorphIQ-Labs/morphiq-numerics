@@ -834,7 +834,9 @@ impl UnpivotedThomasFactors<'_, '_> {
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved. At most
+    /// Success is proved for a strictly dominant M-matrix whose exact solution
+    /// is clear of degeneracy by stated margins (`docs/tridiagonal.md`, Policy
+    /// iteration); elsewhere it is tested, not promised. At most
     /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
@@ -1370,7 +1372,9 @@ impl ThomasFactors<'_, '_> {
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved. At most
+    /// Success is proved for a strictly dominant M-matrix whose exact solution
+    /// is clear of degeneracy by stated margins (`docs/tridiagonal.md`, Policy
+    /// iteration); elsewhere it is tested, not promised. At most
     /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
@@ -1553,7 +1557,9 @@ impl SignThomasFactors<'_, '_> {
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved. At most
+    /// Success is proved for a strictly dominant M-matrix whose exact solution
+    /// is clear of degeneracy by stated margins (`docs/tridiagonal.md`, Policy
+    /// iteration); elsewhere it is tested, not promised. At most
     /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
