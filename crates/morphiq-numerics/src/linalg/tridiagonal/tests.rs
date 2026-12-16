@@ -1584,6 +1584,29 @@ fn policy_iteration_solves_every_contact_set_and_keeps_admitted_sweep_bits() {
     );
 }
 
+#[test]
+fn a_release_chain_can_need_more_than_64_policy_solves() {
+    const N: usize = 65;
+    let matrix = DominantTridiagonal::new(&[-0.5; N - 1], &[1.0; N], &[0.0; N - 1]).unwrap();
+    let (mut p, mut c) = ([0.0; N], [0.0; N - 1]);
+    let factors = matrix.factor_into(&mut p, &mut c).unwrap();
+    let mut rhs = [0.0; N];
+    rhs[..2].copy_from_slice(&[-4.0, 1.0]);
+    let (mut wp, mut wc, mut x) = ([0.0; N], [0.0; N - 1], [0.0; N]);
+    // The sweep pins every row. Row 1 releases first; each positive value
+    // makes the next pinned row's residual negative, so they release in order.
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&rhs, &[0.0; N], &mut wp, &mut wc, &mut x),
+        Ok(N)
+    );
+    assert_eq!(x[0], 0.0);
+    let mut expected = 1.0;
+    for &value in &x[1..] {
+        assert_eq!(value, expected);
+        expected *= 0.5;
+    }
+}
+
 /// One policy solve is the unmodified kernel on the system whose contact rows
 /// are `x = obstacle`: a block of rows in the middle, which the sweep refuses.
 #[test]
