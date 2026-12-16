@@ -386,7 +386,12 @@ ulps of the computed unconstrained solution; dominance margins from 10⁻⁹ to
 10⁻³; six families, 739,123 systems that reached policy iteration), allowing one
 release refused 1.6 to 3.5 times as many systems as unlimited releases in five
 families and 3% more in the loosest; two releases refused 0.2% to 26% more;
-three refused within three systems of unlimited in every family.
+three differed in total refusals by at most three per family. Those are net
+counts. Paired by input against the previous 64-solve implementation, eight
+previous successes became `NotComplementary` and seven previous refusals
+became successes across the six families. Neither change occurred in the
+76,649 confirmed band-put cases. The one-solve `policy-cost` timing below
+does not measure repeated policy updates.
 
 An unrepresentable step or a zero pivot in a policy solve is `Range`. On
 `Range` or `NotComplementary` the output and workspace hold no result.
