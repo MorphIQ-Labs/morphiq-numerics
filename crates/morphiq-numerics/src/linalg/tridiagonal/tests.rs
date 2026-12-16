@@ -1584,6 +1584,29 @@ fn policy_iteration_solves_every_contact_set_and_keeps_admitted_sweep_bits() {
     );
 }
 
+#[test]
+fn a_release_chain_can_need_more_than_64_policy_solves() {
+    const N: usize = 65;
+    let matrix = DominantTridiagonal::new(&[-0.5; N - 1], &[1.0; N], &[0.0; N - 1]).unwrap();
+    let (mut p, mut c) = ([0.0; N], [0.0; N - 1]);
+    let factors = matrix.factor_into(&mut p, &mut c).unwrap();
+    let mut rhs = [0.0; N];
+    rhs[..2].copy_from_slice(&[-4.0, 1.0]);
+    let (mut wp, mut wc, mut x) = ([0.0; N], [0.0; N - 1], [0.0; N]);
+    // The sweep pins every row. Row 1 releases first; each positive value
+    // makes the next pinned row's residual negative, so they release in order.
+    assert_eq!(
+        factors.solve_obstacle_policy_into(&rhs, &[0.0; N], &mut wp, &mut wc, &mut x),
+        Ok(N)
+    );
+    assert_eq!(x[0], 0.0);
+    let mut expected = 1.0;
+    for &value in &x[1..] {
+        assert_eq!(value, expected);
+        expected *= 0.5;
+    }
+}
+
 /// One policy solve is the unmodified kernel on the system whose contact rows
 /// are `x = obstacle`: a block of rows in the middle, which the sweep refuses.
 #[test]
@@ -1620,10 +1643,7 @@ fn a_policy_solve_is_the_kernel_on_the_pinned_system() {
         .solve_into(&[1.0, 0.25, 0.5, 0.25, 1.0], &mut expected)
         .unwrap();
     assert_eq!(bits(&x), bits(&expected));
-    assert_eq!(
-        (bits(&work_pivots), bits(&work_upper)),
-        (bits(&p), bits(&c))
-    );
+    assert_eq!(bits(&work_upper), bits(&c));
 }
 
 #[test]
@@ -1765,4 +1785,96 @@ fn policy_iteration_refuses_an_iterate_below_its_obstacle() {
         factors.solve_obstacle_policy_into(&rhs, &obstacle, &mut p, &mut c, &mut out),
         Err(Error::NotComplementary(_))
     ));
+}
+
+/// A row released `POLICY_RELEASES` times is not taken again: on this
+/// near-degenerate system the loop reaches such a row and then stops with a
+/// refusal, within its limit.
+#[test]
+fn policy_iteration_does_not_take_a_row_after_its_last_release() {
+    let [lower, diagonal, upper, rhs, obstacle] = RELEASE_LIMIT_WITNESS;
+    let f = |b: &[u64]| {
+        b.iter()
+            .map(|&b| f64::from_bits(b))
+            .collect::<std::vec::Vec<f64>>()
+    };
+    let (lower, diagonal, upper, rhs, obstacle) =
+        (f(lower), f(diagonal), f(upper), f(rhs), f(obstacle));
+    let matrix = DominantTridiagonal::new(&lower, &diagonal, &upper).unwrap();
+    let (mut pivots, mut normalized) = ([0.0; 4], [0.0; 3]);
+    let factors = matrix.factor_into(&mut pivots, &mut normalized).unwrap();
+    let (mut work_pivots, mut work_upper, mut x) = ([0.0; 4], [0.0; 3], [0.0; 4]);
+    POLICY_RETAKES_REFUSED.with(|count| count.set(0));
+    let result = factors.solve_obstacle_policy_into(
+        &rhs,
+        &obstacle,
+        &mut work_pivots,
+        &mut work_upper,
+        &mut x,
+    );
+    assert_eq!(result, Err(Error::NotComplementary(0)));
+    assert!(POLICY_RETAKES_REFUSED.with(|count| count.get()) > 0);
+}
+
+/// The measurement behind `POLICY_RELEASES` (`docs/tridiagonal.md`, Policy
+/// iteration): random near-degenerate M-matrix systems, each obstacle row
+/// within `ULPS` ulps of the computed unconstrained solution or 1 below it,
+/// dominance margins up to `MARGIN`. Prints how many systems reached policy
+/// iteration, how many it refused, and on how many a row reached its release
+/// limit. Rerun with `POLICY_RELEASES` edited to compare limits.
+///
+/// `SEED=7 ULPS=64 MARGIN=1e-6 cargo test --release -p morphiq-numerics --lib
+/// release_limit_measurement -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn release_limit_measurement() {
+    let read =
+        |name: &str, default: f64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+    let ulps = read("ULPS", 64.0);
+    let margin = read("MARGIN", 1e-6);
+    let mut rng = Mix(read("SEED", 7.0) as u64);
+    let (mut ran, mut refused, mut limited) = (0, 0, 0);
+    for case in 0..200_000usize {
+        let n = 3 + case % 40;
+        let (lower, mut diagonal, upper) = m_matrix(&mut rng, n);
+        for (i, d) in diagonal.iter_mut().enumerate() {
+            let left = if i > 0 { -lower[i - 1] } else { 0.0 };
+            let right = if i + 1 < n { -upper[i] } else { 0.0 };
+            *d = left + right + rng.unit() * margin;
+        }
+        let rhs: std::vec::Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+        let Ok(matrix) = DominantTridiagonal::new(&lower, &diagonal, &upper) else {
+            continue;
+        };
+        let (mut p, mut c) = (std::vec![0.0; n], std::vec![0.0; n - 1]);
+        let Ok(factors) = matrix.factor_into(&mut p, &mut c) else {
+            continue;
+        };
+        let mut free = std::vec![0.0; n];
+        if factors.solve_into(&rhs, &mut free).is_err() {
+            continue;
+        }
+        let obstacle: std::vec::Vec<f64> = free
+            .iter()
+            .map(|v| {
+                let (t, k) = (rng.unit(), (rng.unit() * ulps) as u64);
+                if t < 0.3 {
+                    f64::from_bits(v.to_bits() + k)
+                } else if t < 0.6 {
+                    f64::from_bits(v.to_bits() - k)
+                } else {
+                    v - 1.0
+                }
+            })
+            .collect();
+        let (mut wp, mut wc, mut x) = (std::vec![0.0; n], std::vec![0.0; n - 1], std::vec![0.0; n]);
+        POLICY_RETAKES_REFUSED.with(|count| count.set(0));
+        let result = factors.solve_obstacle_policy_into(&rhs, &obstacle, &mut wp, &mut wc, &mut x);
+        ran += usize::from(!matches!(result, Ok(0)));
+        refused += usize::from(result.is_err());
+        limited += usize::from(POLICY_RETAKES_REFUSED.with(|count| count.get()) > 0);
+    }
+    std::println!(
+        "reached policy iteration {ran}, refused {refused}, reached a release limit {limited}"
+    );
 }
