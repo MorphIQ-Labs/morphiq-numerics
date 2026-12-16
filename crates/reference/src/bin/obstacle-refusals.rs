@@ -343,6 +343,29 @@ impl Factored {
         )
     }
 
+    // Twice the real τ in the published contract, not twice the rounded
+    // decision threshold from `check_row`. Form even the scale sums exactly.
+    fn twice_published_bound(&self, rhs: &[f64], x: &[f64], i: usize) -> Dy {
+        let abs = |v: f64| Dy::from_f64(v.abs());
+        let (l, xm, cm) = i.checked_sub(1).map_or((0.0, 0.0, 0.0), |j| {
+            (self.lower[j], x[j], self.normalized[j])
+        });
+        let xp = x.get(i + 1).copied().unwrap_or(0.0);
+        let c = self.normalized.get(i).copied().unwrap_or(0.0);
+        let xi = abs(x[i]);
+        let p = abs(self.pivots[i]);
+        let m = abs(l)
+            .mul(&abs(xm).add(&abs(cm).mul(&xi)))
+            .add(&p.mul(&xi.add(&abs(c).mul(&abs(xp)))));
+        let scales = Dy::one()
+            .add(&abs(l))
+            .add(&p)
+            .mul(&Dy::one().add(&abs(xm)).add(&xi).add(&abs(xp)));
+        let relative = Dy::from_f64(5.0 * f64::EPSILON).mul(&m.add(&abs(rhs[i])));
+        let underflow = Dy::from_f64(8.0 * f64::from_bits(1)).mul(&scales);
+        Dy::from_f64(2.0).mul(&relative.add(&underflow))
+    }
+
     // The first row the check refuses, recomputed here: it must be the row
     // the library reports.
     fn first_refused(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Option<usize> {
@@ -463,16 +486,9 @@ fn fallback(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> (Fallback, Vec<
 // bound off the obstacle.
 fn exactly_within_twice_bound(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> bool {
     let n = x.len();
-    let f = Dy::from_f64;
     (0..n).all(|i| {
-        let mut residual = f(system.diagonal[i]).mul(&f(x[i])).sub(&f(rhs[i]));
-        if i > 0 {
-            residual = residual.add(&f(system.lower[i - 1]).mul(&f(x[i - 1])));
-        }
-        if i + 1 < n {
-            residual = residual.add(&f(system.upper[i]).mul(&f(x[i + 1])));
-        }
-        let twice = f(2.0 * system.check_row(rhs, x, i).1);
+        let residual = exact_row_residual(system, rhs, x, i, x[i]);
+        let twice = system.twice_published_bound(rhs, x, i);
         x[i] >= obstacle[i]
             && residual.add(&twice).sign() >= 0
             && (x[i] == obstacle[i] || twice.sub(&residual).sign() >= 0)
@@ -1988,6 +2004,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_allowance_is_not_the_published_tolerance() {
+        let system = Factored::new(vec![], vec![9.0 / 128.0], vec![]).unwrap();
+        let x = [f64::from_bits(250)];
+        // In units of η: the planted residual is 17.578125. The rounded
+        // allowance doubled is 18, but the published 2τ is about 17.125.
+        assert_eq!(2.0 * system.check_row(&[0.0], &x, 0).1, f64::from_bits(18));
+        assert!(!exactly_within_twice_bound(&system, &[0.0], &[0.0], &x));
+        assert!(exactly_within_twice_bound(
+            &system,
+            &[0.0],
+            &[0.0],
+            &[f64::from_bits(240)]
+        ));
+    }
 
     #[test]
     fn unbounded_refusal_metrics_are_json_null_not_infinity_tokens() {
