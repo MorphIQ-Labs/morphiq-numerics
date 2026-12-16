@@ -541,7 +541,13 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
     let one = Dy::one();
     let u = f(f64::EPSILON / 2.0);
     let eta = f(f64::from_bits(1));
-    let nonnegative = rhs.iter().chain(g).all(|&v| v >= 0.0);
+    // Forward substitution preserves nonnegativity through this prefix for
+    // *every* policy, regardless of which rows to its right get pinned.
+    let prefix = rhs
+        .iter()
+        .zip(g)
+        .take_while(|(b, g)| **b >= 0.0 && **g >= 0.0)
+        .count();
     let mut rows = Vec::with_capacity(y.len());
     let mut scale = 1.0_f64;
     for (i, &b) in rhs.iter().enumerate() {
@@ -576,7 +582,10 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
     }
     let x = f(scale);
     let mut errors = Vec::with_capacity(rows.len());
-    let (mut upper, mut lower) = (0.0_f64, 0.0_f64);
+    let mut upper = 0.0_f64;
+    let mut lower = Vec::with_capacity(y.len());
+    let mut diag = system.diagonal.clone();
+    let (mut lo, mut hi) = (system.lower.clone(), system.upper.clone());
     for (i, (m, s, _, b, r)) in rows.iter().enumerate() {
         let relative = u.mul(s).mul(&x);
         let underflow = eta.mul(&one.add(s)).mul(&one.add(&x));
@@ -590,27 +599,67 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
         }
         let up = rho.sub(r);
         let down = tau2.add(r); // tau2 >= rho
-        let held = g[i] == y[i] && !(nonnegative && g[i] == 0.0);
+        let held = g[i] == y[i] && !(i < prefix && g[i] == 0.0);
         upper = upper.max(ratio_trunc(&up, m));
-        if !held {
-            lower = lower.max(ratio_trunc(&down, m));
+        if held {
+            diag[i] = 1.0;
+            if i > 0 {
+                lo[i - 1] = 0.0;
+            }
+            if i < hi.len() {
+                hi[i] = 0.0;
+            }
         }
+        lower.push(if held {
+            0.0
+        } else {
+            1.001 * ratio_trunc(&down, &one).max(ratio_trunc(&rho, &one))
+        });
         errors.push((rho, up, down, held));
     }
-    let (upper, lower) = (upper.next_up(), lower.next_up());
-    if !upper.is_finite() || !lower.is_finite() {
+    // Propose D by solving (A D)_i >= T_i + r_i on the rows not in C,
+    // with zero Dirichlet data on C. The solve need not be trusted: verify
+    // its output against the original coefficients below.
+    let mut pivots = vec![0.0; diag.len()];
+    let mut normalized = vec![0.0; hi.len()];
+    let load = lower.clone();
+    if DominantTridiagonal::new(&lo, &diag, &hi)
+        .and_then(|a| a.factor_into(&mut pivots, &mut normalized))
+        .and_then(|a| a.solve_into(&load, &mut lower))
+        .is_err()
+    {
         return "error-scale";
     }
-    let (upper, lower) = (f(upper), f(lower));
+    let upper = upper.next_up();
+    if !upper.is_finite() || lower.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return "error-scale";
+    }
+    // At a stalled policy z >= y-D. A nonnegative right boundary lets
+    // backward substitution preserve the sign through all earlier rows.
+    let protected = if prefix == y.len() {
+        prefix
+    } else {
+        (0..=prefix).rev().find(|&i| y[i] >= lower[i]).unwrap_or(0)
+    };
+    let upper = f(upper);
     for (i, ((m, _, off, _, r), (rho, up, down, held))) in rows.iter().zip(errors).enumerate() {
-        if m.mul(&upper).sub(&up).sign() < 0 || (!held && m.mul(&lower).sub(&down).sign() < 0) {
+        let mut ad = f(system.diagonal[i]).mul(&f(lower[i]));
+        if i > 0 {
+            ad = ad.add(&f(system.lower[i - 1]).mul(&f(lower[i - 1])));
+        }
+        if i + 1 < y.len() {
+            ad = ad.add(&f(system.upper[i]).mul(&f(lower[i + 1])));
+        }
+        if m.mul(&upper).sub(&up).sign() < 0 || (!held && ad.sub(&down).sign() < 0) {
             return "error-scale";
         }
         if held {
             if r.sub(&off.mul(&upper).add(&rho)).sign() <= 0 {
                 return "contact";
             }
-        } else if !(nonnegative && g[i] == 0.0) && f(y[i]).sub(&f(g[i])).sub(&lower).sign() < 0 {
+        } else if !(i < protected && g[i] == 0.0)
+            && f(y[i]).sub(&f(g[i])).sub(&f(lower[i])).sign() < 0
+        {
             return "gap";
         }
     }
@@ -1838,6 +1887,22 @@ mod tests {
         assert_eq!(
             barrier_check(&a, &[-tiny, 0.0], &[0.0; 2], &[0.0; 2]),
             "contact"
+        );
+    }
+
+    #[test]
+    fn a_nonnegative_prefix_needs_a_nonnegative_boundary() {
+        let a = Factored::new(vec![-1.0; 2], vec![3.0; 3], vec![-1.0; 2]).unwrap();
+        assert_eq!(
+            barrier_check(&a, &[0.0, 0.0, -1.0], &[0.0, 0.0, 1.0], &[0.0, 0.0, 1.0]),
+            "pass"
+        );
+        let a = Factored::new(vec![-1.0], vec![2.0; 2], vec![-1.0]).unwrap();
+        // Forward substitution gives zero at the first row; backward
+        // substitution can import a negative value from the second.
+        assert_eq!(
+            barrier_check(&a, &[0.0, -1.0], &[0.0, -2.0], &[0.0, -0.5]),
+            "gap"
         );
     }
 
