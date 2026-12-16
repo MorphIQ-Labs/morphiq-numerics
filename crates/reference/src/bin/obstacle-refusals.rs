@@ -572,7 +572,7 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
         }
         let abs_b = f(b.abs());
         scale = scale.max(g[i].abs()).max(ratio_trunc(&abs_b, &m));
-        rows.push((m, s, off, abs_b, r));
+        rows.push((m, s, abs_b, r));
     }
     // Slack in the proposal is not a numerical tolerance. If any inequality
     // fails, this certificate says nothing about the solver's outcome.
@@ -582,11 +582,12 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
     }
     let x = f(scale);
     let mut errors = Vec::with_capacity(rows.len());
-    let mut upper = 0.0_f64;
+    let mut uniform = 0.0_f64;
+    let mut upper = Vec::with_capacity(y.len());
     let mut lower = Vec::with_capacity(y.len());
     let mut diag = system.diagonal.clone();
     let (mut lo, mut hi) = (system.lower.clone(), system.upper.clone());
-    for (i, (m, s, _, b, r)) in rows.iter().enumerate() {
+    for (i, (m, s, b, r)) in rows.iter().enumerate() {
         let relative = u.mul(s).mul(&x);
         let underflow = eta.mul(&one.add(s)).mul(&one.add(&x));
         let rho = f(6.0).mul(&relative).add(&f(20.0).mul(&underflow));
@@ -599,8 +600,8 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
         }
         let up = rho.sub(r);
         let down = tau2.add(r); // tau2 >= rho
+        uniform = uniform.max(ratio_trunc(&up, m));
         let held = g[i] == y[i] && !(i < prefix && g[i] == 0.0);
-        upper = upper.max(ratio_trunc(&up, m));
         if held {
             diag[i] = 1.0;
             if i > 0 {
@@ -610,29 +611,33 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
                 hi[i] = 0.0;
             }
         }
-        lower.push(if held {
-            0.0
-        } else {
-            1.001 * ratio_trunc(&down, &one).max(ratio_trunc(&rho, &one))
-        });
+        let load = |v: &Dy| {
+            if held {
+                0.0
+            } else {
+                1.001 * ratio_trunc(v, &one).max(ratio_trunc(&rho, &one))
+            }
+        };
+        lower.push(load(&down));
+        upper.push(load(&up));
         errors.push((rho, up, down, held));
     }
-    // Propose D by solving (A D)_i >= T_i + r_i on the rows not in C,
-    // with zero Dirichlet data on C. The solve need not be trusted: verify
-    // its output against the original coefficients below.
+    // Propose both barriers with zero Dirichlet data on C, then verify
+    // the inequalities against the original coefficients, including on C.
     let mut pivots = vec![0.0; diag.len()];
     let mut normalized = vec![0.0; hi.len()];
-    let load = lower.clone();
-    if DominantTridiagonal::new(&lo, &diag, &hi)
+    let Ok(factors) = DominantTridiagonal::new(&lo, &diag, &hi)
         .and_then(|a| a.factor_into(&mut pivots, &mut normalized))
-        .and_then(|a| a.solve_into(&load, &mut lower))
-        .is_err()
-    {
+    else {
         return "error-scale";
-    }
-    let upper = upper.next_up();
-    if !upper.is_finite() || lower.iter().any(|v| !v.is_finite() || *v < 0.0) {
-        return "error-scale";
+    };
+    for bound in [&mut upper, &mut lower] {
+        let load = bound.clone();
+        if factors.solve_into(&load, bound).is_err()
+            || bound.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return "error-scale";
+        }
     }
     // At a stalled policy z >= y-D. A nonnegative right boundary lets
     // backward substitution preserve the sign through all earlier rows.
@@ -641,23 +646,53 @@ fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'stat
     } else {
         (0..=prefix).rev().find(|&i| y[i] >= lower[i]).unwrap_or(0)
     };
-    let upper = f(upper);
-    for (i, ((m, _, off, _, r), (rho, up, down, held))) in rows.iter().zip(errors).enumerate() {
-        let mut ad = f(system.diagonal[i]).mul(&f(lower[i]));
-        if i > 0 {
-            ad = ad.add(&f(system.lower[i - 1]).mul(&f(lower[i - 1])));
-        }
-        if i + 1 < y.len() {
-            ad = ad.add(&f(system.upper[i]).mul(&f(lower[i + 1])));
-        }
-        if m.mul(&upper).sub(&up).sign() < 0 || (!held && ad.sub(&down).sign() < 0) {
-            return "error-scale";
-        }
+    // The local solve can lose a tiny RHS in cancellation. Keep the uniform
+    // upper barrier as an alternative, but require one barrier to pass *all*
+    // its rows; do not mix choices row by row.
+    let uniform = uniform.next_up();
+    let mut uniform_ok = uniform.is_finite();
+    let uniform = f(if uniform_ok { uniform } else { 0.0 });
+    let mut local_ok = true;
+    for (i, ((m, _, _, r), (rho, up, down, held))) in rows.iter().zip(errors).enumerate() {
+        let neighbours = |v: &[f64]| {
+            let mut sum = f(0.0);
+            if i > 0 {
+                sum = f(-system.lower[i - 1]).mul(&f(v[i - 1]));
+            }
+            if i + 1 < y.len() {
+                sum = sum.add(&f(-system.upper[i]).mul(&f(v[i + 1])));
+            }
+            sum
+        };
+        let nu = neighbours(&upper);
         if held {
-            if r.sub(&off.mul(&upper).add(&rho)).sign() <= 0 {
+            let off = f(system.diagonal[i]).sub(m);
+            uniform_ok &= r.sub(&off.mul(&uniform).add(&rho)).sign() > 0;
+            local_ok &= r.sub(&nu.add(&rho)).sign() > 0;
+            if !local_ok && !uniform_ok {
                 return "contact";
             }
-        } else if !(i < protected && g[i] == 0.0)
+        } else if f(system.diagonal[i])
+            .mul(&f(lower[i]))
+            .sub(&neighbours(&lower))
+            .sub(&down)
+            .sign()
+            < 0
+        {
+            return "error-scale";
+        }
+        local_ok &= f(system.diagonal[i])
+            .mul(&f(upper[i]))
+            .sub(&nu)
+            .sub(&up)
+            .sign()
+            >= 0;
+        uniform_ok &= m.mul(&uniform).sub(&up).sign() >= 0;
+        if !uniform_ok && !local_ok {
+            return "error-scale";
+        }
+        if !held
+            && !(i < protected && g[i] == 0.0)
             && f(y[i]).sub(&f(g[i])).sub(&f(lower[i])).sign() < 0
         {
             return "gap";

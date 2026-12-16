@@ -117,15 +117,18 @@ both ways, with gap and residual each within twice the need.
 `barrier_check` tests the [paper criterion on #437](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/437#issuecomment-7772022130).
 Unlike the ratios, it uses the returned vector only to propose a feasible
 witness `y`. Exact dyadic comparisons check its residual and the proposed
-error bounds against the original input bits. For the lower bound, an
-auxiliary tridiagonal solve proposes a vector `D`; each non-contact witness
-row must satisfy `(A D)[i] ≥ T[i] + (A y − rhs)[i]`. Rows designated as
-contacts instead require `D[i] ≥ 0` and a positive residual margin.
+error bounds against the original input bits. Two auxiliary solves propose
+nonnegative vectors `U,D`. With `r = A y − rhs`, every row must satisfy
+`(A U)[i] ≥ R[i] − r[i]`, and each row not designated as a contact must
+satisfy `(A D)[i] ≥ T[i] + r[i]`. A designated contact has `y[i] = g[i]`
+and needs `r[i] > R[i] + |l[i]| U[i−1] + |u[i]| U[i+1]` (omit absent
+neighbours). Elsewhere `y[i] − D[i] ≥ g[i]` suffices at an unchanged policy.
 A zero floor can use the sign of the Thomas recurrence instead of a strict
 gap: the RHS and obstacle must be nonnegative through the prefix, with a
 nonnegative right boundary (`y[k] ≥ D[k]`, or the end of the system).
-Its residual and couplings are still checked. `pass` means these inequalities hold, not that the paper
-criterion has been machine-checked or that `Range` is impossible. Other values
+Its residual and couplings are still checked. `pass` means these inequalities
+hold, not that the paper criterion has been machine-checked or that `Range`
+is impossible. Other values
 name the first failed condition, or `no-witness` if the fallback refused.
 For the band-put packet, count this field in `extension-refusals.jsonl`, one
 entry per *confirmed* sweep refusal, not in the per-run totals.
