@@ -496,9 +496,16 @@ set.
 
 The [reference harness](../scripts/obstacle_refusals/README.md) checked these
 witness inequalities with exact dyadic arithmetic on 76,643 of the 76,649
-confirmed band-put refusals. The six others missed a designated-contact
-margin, all at order 1,600. They were solved in the experiment but are not
-certified by those witnesses. The harness uses the returned vector as a
+confirmed band-put refusals. All six others, at order 1,600, are outside
+this sufficient domain, not just missed by the witness search. At row 1
+(zero-based), the obstacle is zero and the RHS is `−3η`. The RHS excludes
+that row from the nonnegative prefix. Even with all neighbours at their
+floors its contact residual is too small; leaving it out of the designated
+contact set instead makes the required lower gap impossible. The harness
+checks a separate comparison vector for this last inequality
+(`TridiagonalPolicyBarrier.barrier_witness_obstruction`). This rules out
+these witnesses, not a solution: all six solves succeeded and passed the
+exact `2τ` check. The harness uses the returned vector as a
 proposal for `y`; the theorem does not assume that `y` solves the problem.
 Neither the theorem nor the experiment rules out `Range` for all inputs.
 

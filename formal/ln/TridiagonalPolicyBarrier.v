@@ -137,6 +137,59 @@ Proof.
   pose proof (at_max a w j Sh Z J Max). pose proof (Mg j J). nra.
 Qed.
 
+(** A certificate that the *witness conditions* are impossible, not that the
+    numerical solver fails. [s] supplies a lower bound on every possible X.
+    The contact margin and the prefix sign condition both exclude row [j].
+    Every remaining witness would need [y-D >= floor] there, whereas the
+    comparison principle forces [y-D <= v] with [v j < floor j]. *)
+Theorem barrier_witness_obstruction j s (v : nat -> R) :
+  (j < n)%nat -> (s < n)%nat ->
+  B (at_ rhs j) < 0 ->
+  apply a (fun i => floor i) j - B (at_ rhs j) <= res_bound (rs a j) (Rabs (floor s)) ->
+  v j < floor j -> (forall i, (i < n)%nat -> i <> j -> floor i <= v i) ->
+  (forall i, (i < n)%nat -> B (at_ rhs i) - thresh a rhs (Rabs (floor s)) i <= apply a v i) ->
+  False.
+Proof.
+  intros J Srow Neg Small Dip Other Av.
+  set (x0 := Rabs (floor s)) in *.
+  assert (Xle : x0 <= X) by apply (Scale s Srow).
+  assert (Mono : forall i, (i < n)%nat ->
+    res_bound (rs a i) x0 <= rho i /\ thresh a rhs x0 i <= T i).
+  { intros i I. pose proof (rs_nonneg a Z i I). destruct u_small, h_small.
+    assert (M : forall c, 0 <= c -> c * x0 <= c * X) by (intros; apply Rmult_le_compat_l; assumption).
+    unfold res_bound, thresh.
+    pose proof (M (6*u*rs a i) ltac:(repeat apply Rmult_le_pos; lra)).
+    pose proof (M (40*u*rs a i) ltac:(repeat apply Rmult_le_pos; lra)).
+    pose proof (M (40*h*(1+rs a i)) ltac:(repeat apply Rmult_le_pos; lra)).
+    pose proof (M (100*h*(1+rs a i)) ltac:(repeat apply Rmult_le_pos; lra)). split; lra. }
+  (* At a designated contact the diagonal is fixed and the off-diagonals
+     are nonpositive; replacing all neighbours by their floors maximizes r. *)
+  assert (NotC : C j = false).
+  { destruct (C j) eqn:Cj; [|reflexivity]. exfalso.
+    destruct (Contact j J Cj) as [Y Margin]. destruct (Z j J) as [L [H _]].
+    destruct (Upper (j-1)%nat ltac:(lia)) as [Yl [Ul _]].
+    assert (Pl : lR a j * y (j-1)%nat <= lR a j * floor (j-1)%nat)
+      by (apply Rmult_le_compat_neg_l; assumption).
+    assert (Pu : uR a j * y (S j) <= uR a j * floor (S j) /\ 0 <= Rabs (uR a j) * U (S j)).
+    { destruct (Nat.lt_ge_cases (S j) n) as [I | I].
+      - destruct (Upper (S j) I) as [Yu [Uu _]]. split.
+        + apply Rmult_le_compat_neg_l; assumption.
+        + apply Rmult_le_pos; [apply Rabs_pos | assumption].
+      - replace (uR a j) with 0 by (replace j with (n-1)%nat by lia; symmetry; apply upper_last; assumption).
+        rewrite Rabs_R0. split; lra. }
+    pose proof (Rmult_le_pos _ _ (Rabs_pos (lR a j)) Ul).
+    destruct (Mono j J). unfold r, neighbours, apply in *. rewrite Y in Margin. lra. }
+  assert (Below : y j - D j <= v j).
+  { enough (y j - D j - v j <= 0) by lra.
+    apply (barrier_compare (fun i => y i - D i - v i)); [| exact J].
+    intros i I. destruct (Lower i I) as [Dn Ad]. destruct (C i) eqn:Ci.
+    - left. rewrite (proj1 (Contact i I Ci)). specialize (Other i I ltac:(congruence)). lra.
+    - right. rewrite !apply_minus. specialize (Ad eq_refl). specialize (Av i I).
+      destruct (Mono i I). unfold r in Ad. lra. }
+  destruct (Gap j J NotC) as [G | [InPrefix _]]; [lra |].
+  destruct (Prefix j InPrefix). lra.
+Qed.
+
 Section Iterate.
 Variables (flags : list bool) (x : list f64).
 Hypothesis Ps : policy_solve a flags rhs obstacle = inr x.

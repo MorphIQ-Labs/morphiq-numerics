@@ -134,6 +134,23 @@ Other values name the first failed condition, or `no-witness` if the fallback re
 For the band-put packet, count this field in `extension-refusals.jsonl`, one
 entry per *confirmed* sweep refusal, not in the per-run totals.
 
+`barrier_obstruction_row` distinguishes a failure to find witnesses from
+evidence that none exist under this theorem. For a reported row `j`, use
+`X0 = max |g|`, a lower bound on every admissible `X`. A negative `rhs[j]`
+rules out prefix protection and `(A g − rhs)[j] ≤ R(s[j], X0)` rules out
+designating `j` as a contact. For the remaining gap alternative the checker
+constructs a vector `v` at or above `g` except at `j`, where it is one
+binary64 step below. It checks `A v ≥ rhs − T(X0)` on every row using dyadic
+arithmetic. Any proposed `y−D` is at most `v` on designated contacts; on
+the other rows `A(y−D) ≤ rhs − T(X) ≤ A v`. The discrete comparison principle
+forces `y[j]−D[j] ≤ v[j] < g[j]`, contradicting the gap. Coq proves this
+implication (`barrier_witness_obstruction`); `null` makes no exclusion claim.
+Replay the two affected grids with:
+
+```sh
+cargo test --release --locked -p morphiq-numerics-reference --bin obstacle-refusals six_solved_band_put_cases_exclude_the_row_local_certificate -- --ignored
+```
+
 `price` steps one American option with `solve_obstacle_policy_into`, each step
 continuing from the returned solution, and prints the value at the strike and
 how many steps needed policy solves (`--rate`, `--dividend`, `--volatility`,

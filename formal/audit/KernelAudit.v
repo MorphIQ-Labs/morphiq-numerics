@@ -1908,6 +1908,7 @@ Print Assumptions TridiagonalPolicyDomain.policy_succeeds.
 Require TridiagonalPolicyBarrier.
 Print Assumptions TridiagonalPolicyBarrier.policy_prefix_sign.
 Print Assumptions TridiagonalPolicyBarrier.barrier_policy_succeeds.
+Print Assumptions TridiagonalPolicyBarrier.barrier_witness_obstruction.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
 Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLnStageB LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalRn LaneNormalCentral LaneNormalTail LaneNormalGuard LaneNormalOuter LaneNormalOuterLane LaneNormalRegular LaneNormalFiniteTail LaneNormalFirst LaneNormalCdfTop LaneNormalCdfKernel LaneNormalLogTail LaneNormalLogCdf.
