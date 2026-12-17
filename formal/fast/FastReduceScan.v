@@ -287,6 +287,27 @@ Proof.
   apply interleaved_scan.
 Qed.
 
+(** A lane marks a column if either component is unordered with itself.
+    The least marked lane is the first matching pair. On a miss the next
+    block or scalar tail supplies the result. *)
+Definition split_lane_scan (block tail : list (f64*f64)) : f64 :=
+  match find (fun p => isnan (fst p) || isnan (snd p)) block with
+  | Some (a,b) => if isnan a then a else b
+  | None => scan_nan (map fst tail) (map snd tail)
+  end.
+
+Theorem split_lane_scan_exact block tail :
+  split_lane_scan block tail =
+  scan_nan (map fst (block ++ tail)) (map snd (block ++ tail)).
+Proof.
+  unfold split_lane_scan, scan_nan.
+  induction block as [|[a b] rest IH]; [reflexivity|].
+  cbn [find app map first_nan fst snd].
+  destruct (isnan a) eqn:A; [cbn [orb]; now rewrite A|].
+  destruct (isnan b); [cbn [orb]; now rewrite A|exact IH].
+Qed.
+Print Assumptions split_lane_scan_exact.
+
 Print Assumptions core_nan_term.
 Print Assumptions pair_scan_entry_eq.
 Print Assumptions complex_scan_entry_eq.

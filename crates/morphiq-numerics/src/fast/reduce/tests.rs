@@ -93,6 +93,53 @@ fn borrowed_pairs_keep_exact_targets_and_every_original_nan_position() {
 }
 
 #[test]
+fn single_split_nan_uses_the_first_column_then_the_real_payload() {
+    let real_nan = f64::from_bits(0xfff0_0000_0000_0123);
+    let imaginary_nan = f64::from_bits(0x7ff0_0000_0000_0456);
+    for n in 1..=35 {
+        for at in 0..n {
+            let mut re = [f64::INFINITY; 36];
+            let mut im = [1.0; 36];
+            im[at] = imaginary_nan;
+            re[at + 1] = real_nan;
+            for expected in [imaginary_nan, real_nan] {
+                let mut out = [0.0];
+                complex_energy_rows_into(
+                    RowBatch::row_major(&re[..n], 1, n).unwrap(),
+                    RowBatch::row_major(&im[..n], 1, n).unwrap(),
+                    &mut out,
+                )
+                .unwrap();
+                assert_eq!(out[0].to_bits(), expected.to_bits(), "n={n}, at={at}");
+                re[at] = real_nan;
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_block_overflow_replays_finite_original_squares() {
+    let mut re = [0.0; 32];
+    re[0] = f64::from_bits((1023 - 537) << 52);
+    re[31] = f64::from_bits((1023 + 500) << 52);
+    let im = [0.0; 32];
+    // The large square is 2^1000. Scaling by 2^52 would overflow.
+    let expected = f64::from_bits((1023 + 1000) << 52);
+    let mut out = [0.0];
+    complex_energy_rows_into(
+        RowBatch::row_major(&re, 1, 32).unwrap(),
+        RowBatch::row_major(&im, 1, 32).unwrap(),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0].to_bits(), expected.to_bits());
+    assert_eq!(
+        complex_energy(&re.map(|x| [x, 0.0])).to_bits(),
+        expected.to_bits()
+    );
+}
+
+#[test]
 fn single_contiguous_row_rounds_each_tiny_square_before_adding() {
     // (2^-537)^2 is one minimum subnormal. Each (2^-538)^2 rounds
     // to zero, even though 32 such terms would sum exactly to eight units.

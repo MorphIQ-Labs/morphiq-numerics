@@ -917,6 +917,14 @@ fn halves_root4<S: Simd>(s: S, v: [S::F; 4]) -> f64 {
     ))
 }
 
+// A scaled root can overflow even if the ordinary root is finite.
+// Keep replay separate so its loads do not stay live across the fold.
+#[inline(never)]
+#[cold]
+fn replay_block<S: Simd, const PAIRS: bool>(s: S, x: &[f64], y: &[f64]) -> f64 {
+    long_in::<S, PAIRS, false>(s, x, y, 32)
+}
+
 struct ShortRow<'a, const PAIRS: bool, const FIXED: usize> {
     real: &'a [f64],
     imaginary: &'a [f64],
@@ -944,6 +952,19 @@ impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIX
             && FIXED >= 32
             && leading_tiny_rows::<S, PAIRS>(s, real, imaginary)
         {
+            if FIXED == 32
+                && cfg!(all(
+                    target_arch = "x86_64",
+                    target_feature = "avx2",
+                    target_feature = "fma"
+                ))
+            {
+                let root = long_in::<S, PAIRS, true>(s, real, imaginary, FIXED);
+                if root.is_finite() {
+                    return root;
+                }
+                return replay_block::<S, PAIRS>(s, real, imaginary);
+            }
             return scaled_long::<S, PAIRS>(s, real, imaginary, FIXED);
         }
         match FIXED {

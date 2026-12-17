@@ -294,7 +294,15 @@ stride two. On AArch64 the entry is inlined so that a caller can pass these
 slices directly to the selected kernel without a batch dispatch call.
 Those same checked slices feed its grouped arithmetic and, for a NaN
 root, its in-order real-before-imaginary scan. The scan excludes padding past
-the logical end. Infinite outputs still go through the ordered owner.
+the logical end. For a single contiguous AVX2 row, a four-bit mask marks
+columns where either component fails its ordered self-comparison. The lowest
+set bit selects the first such column. Reading its original real component
+when that component is NaN and its original imaginary component otherwise
+preserves signaling bits and payloads. An empty mask advances to the next
+block. The scalar scan handles the final zero to three columns.
+`FastReduceScan.split_lane_scan_exact` proves this first-marked-column rule
+for a block followed by an arbitrary suffix. Infinite roots still go through
+the ordered owner.
 `FastReduceViews.borrowed_split_scan_entry_equivalent` establishes equivalence
 to the original logical row and output selection.
 

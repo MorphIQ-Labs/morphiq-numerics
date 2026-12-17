@@ -503,10 +503,9 @@ pub fn complex_energy_rows_into(
             .zip(imaginary.first_contiguous_row())
     {
         let fast = morphiq_numerics_arch::dispatch(SingleSplit { re, im });
-        *value = if fast.is_finite() {
+        // SingleSplit already restored the original NaN payload.
+        *value = if !fast.is_infinite() {
             fast
-        } else if fast.is_nan() {
-            first_split_nan(re, im)
         } else {
             ordered_complex_row(&real, &imaginary, 0)
         };
@@ -557,11 +556,33 @@ impl WithSimd for SingleSplit<'_> {
     #[inline(always)]
     fn with<S: Simd>(self, s: S) -> f64 {
         let columns = self.re.len();
-        if S::LANES == 1 {
+        let fast = if S::LANES == 1 {
             complex_chunks::<1, 1>(self.re, self.im, columns)
         } else {
             lanes::complex::<S, false>(s, self.re, self.im, columns)
+        };
+        if !fast.is_nan() {
+            return fast;
         }
+        if S::LANES == 4 && cfg!(target_arch = "x86_64") {
+            let (re, rt) = self.re.as_chunks::<4>();
+            let (im, it) = self.im.as_chunks::<4>();
+            for (a, b) in re.iter().zip(im) {
+                let x = s.load_partial(a);
+                let y = s.load_partial(b);
+                // Self-comparison is ordered even for infinity. Bit i is set
+                // exactly when either component of column i is a NaN.
+                let mask = s.mask_bits(s.not_m(s.and_m(s.le(x, x), s.le(y, y))));
+                if mask != 0 {
+                    // The low set bit selects the earliest column. Read its
+                    // original bits, giving real precedence within the column.
+                    let i = mask.trailing_zeros() as usize;
+                    return if a[i].is_nan() { a[i] } else { b[i] };
+                }
+            }
+            return first_split_nan(rt, it);
+        }
+        first_split_nan(self.re, self.im)
     }
 }
 
