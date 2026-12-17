@@ -1,0 +1,12 @@
+diff --git a/scripts/bench_energy/f32_native_wrapper.rs b/scripts/bench_energy/f32_native_wrapper.rs
+index dbefd9b..5ede0a6 100644
+--- a/scripts/bench_energy/f32_native_wrapper.rs
++++ b/scripts/bench_energy/f32_native_wrapper.rs
+@@ -157,6 +157,6 @@ pub extern "C" fn bench_f32_complex_vector(bank: &Bank, out: &mut Output) {
+     let flat = &bank.x[..2 * bank.columns];
+     let (pairs, remainder) = flat.as_chunks::<2>();
+     assert!(remainder.is_empty());
+-    out.values[0] = morphiq_numerics::fast::reduce::complex_energy(pairs);
++    out.values[0] = morphiq_numerics::fast::reduce::complex_energy_fused(pairs);
+     out.count = 1;
+ }
