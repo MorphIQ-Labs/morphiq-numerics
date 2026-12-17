@@ -131,9 +131,14 @@ to the same entry/tree, not a different numerical grouping.
 ## Opt-in fused complex energy
 
 `fast::reduce::complex_energy_fused(pairs)` accepts the same borrowed pairs.
-It uses the component graph below for `n = 32q` with `2 <= q <= 32`.
-For every other length it calls `complex_energy`, including for the empty
-slice. The separate entry lets a caller choose different low bits within
+It calls `complex_energy` unless `n = 32q` with `2 <= q <= 32`. On these
+complete blocks it also calls `complex_energy` when any of the first eight
+components has magnitude in `(0, 2^-511]`. The upper endpoint squares to
+the least normal. This enables the original scaled path for leading tiny
+values. Eight words cover the widest existing hint. Every backend uses
+the same fixed prefix, even when its lanes are narrower. Later tiny values
+can still incur hardware assists. All other complete blocks use the fused
+graph below. Both choices retain the same piecewise bound. The separate entry lets a caller choose different low bits within
 the same C error budget. The native-pair and row bit identity above
 continues to apply to `complex_energy`.
 

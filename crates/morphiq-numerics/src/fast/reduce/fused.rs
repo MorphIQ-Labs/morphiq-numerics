@@ -6,7 +6,10 @@ use morphiq_numerics_arch::{Simd, WithSimd};
 
 /// Complex squared energy with fused accumulation on full blocks.
 ///
-/// For 64 through 1024 pairs in multiples of 32, update 32 real and 32
+/// For multiples of 32 from 64 through 1024 pairs, first inspect the
+/// first four pairs. Any component with magnitude in `(0, 2^-511]` selects
+/// [`super::complex_energy`] to allow exact scaled evaluation of tiny terms.
+/// Otherwise update 32 real and 32
 /// imaginary residues by fused square-add. Join corresponding components,
 /// then merge adjacent sums in five levels. This can change the low bits
 /// relative to [`super::complex_energy`]. A nonfinite root uses the ordered
@@ -17,9 +20,18 @@ use morphiq_numerics_arch::{Simd, WithSimd};
 /// the exact energy and `gamma_k = k*u/(1-k*u)` for `u = 2^-53`. An
 /// ordered fallback retains its own bound even if its output is finite.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn complex_energy_fused(pairs: &[[f64; 2]]) -> f64 {
-    if !(64..=1024).contains(&pairs.len()) || !pairs.len().is_multiple_of(PARTIALS) {
+    // The original path can avoid subnormal assists through exact scaling.
+    // The graph choice must inspect the same eight words on every backend.
+    let tiny = |x: f64| x.abs().to_bits().wrapping_sub(1) < 0x2000_0000_0000_0000;
+    if !(64..=1024).contains(&pairs.len())
+        || !pairs.len().is_multiple_of(PARTIALS)
+        || pairs[..4]
+            .as_flattened()
+            .iter()
+            .fold(false, |found, &x| found | tiny(x))
+    {
         return super::complex_energy(pairs);
     }
     morphiq_numerics_arch::dispatch(Fused(pairs))
@@ -132,6 +144,29 @@ mod tests {
             super::super::complex_energy(&pairs).to_bits(),
             0x4001_ae14_7ae1_47ae
         );
+    }
+
+    #[test]
+    fn selection_uses_four_pairs_including_the_threshold_and_excluding_zero() {
+        // The small component cannot change either rounded sum. The witness
+        // distinguishes the two graphs even at the endpoints of the hint.
+        let threshold = 0x2000_0000_0000_0000;
+        for j in 0..=4 {
+            for c in 0..2 {
+                for bits in [0, 1, threshold, threshold + 1] {
+                    let mut pairs = [[0.0; 2]; 64];
+                    pairs[0][1 - c] = 1.0;
+                    pairs[32][1 - c] = 1.1;
+                    pairs[j][c] = -f64::from_bits(bits);
+                    let expected = if j < 4 && (bits == 1 || bits == threshold) {
+                        0x4001_ae14_7ae1_47ae
+                    } else {
+                        0x4001_ae14_7ae1_47af
+                    };
+                    assert_eq!(complex_energy_fused(&pairs).to_bits(), expected);
+                }
+            }
+        }
     }
 
     #[test]
