@@ -72,6 +72,30 @@ impl WithSimd for Check<'_> {
                 assert_eq!(x.to_bits(), expected, "{}: partial store boundary", S::NAME);
             }
         }
+        if n >= 4 {
+            let half = n / 2;
+            for (low, high) in (0..=half).flat_map(|l| (0..=half).map(move |h| (l, h))) {
+                let loaded = s.store(s.load_halves(&prefix[..low], &prefix[half..half + high]));
+                for (i, &x) in loaded.as_ref().iter().enumerate() {
+                    let present = if i < half { i < low } else { i - half < high };
+                    let expected = if present { prefix[i].to_bits() } else { 0 };
+                    assert_eq!(x.to_bits(), expected, "{}: half load", S::NAME);
+                }
+            }
+            let a = s.load_partial(&self.0[..n]);
+            let b = s.load_partial(&self.1[..n]);
+            let sums = s.store(s.pairwise_add_halves(a, b));
+            for (i, &x) in sums.as_ref().iter().enumerate() {
+                let (h, j) = (i / half * half, i % half);
+                let src = if j < half / 2 { self.0 } else { self.1 };
+                let k = h + 2 * (j % (half / 2));
+                assert!(
+                    same(x, src[k] + src[k + 1]),
+                    "{}: pairwise add of halves",
+                    S::NAME
+                );
+            }
+        }
         let oversized = std::vec![0.0; n + 1];
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.load_partial(&oversized)))
@@ -124,6 +148,62 @@ impl WithSimd for Check<'_> {
             a.as_mut().copy_from_slice(xs);
             b.as_mut().copy_from_slice(ys);
             let (va, vb) = (s.load(a), s.load(b));
+            for stride in [0, 1, 2, 3, 7] {
+                let need = (n - 1) * stride + 1;
+                if need <= self.0.len() {
+                    let got = s.store(s.load_strided(&self.0[..need], stride));
+                    for (i, &x) in got.as_ref().iter().enumerate() {
+                        assert_eq!(
+                            x.to_bits(),
+                            self.0[i * stride].to_bits(),
+                            "{}: strided",
+                            S::NAME
+                        );
+                    }
+                    let short = &self.0[..need - 1];
+                    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        s.load_strided(short, stride)
+                    }));
+                    assert!(caught.is_err() || need == 1, "{}: strided bounds", S::NAME);
+                }
+            }
+            if n >= 2 {
+                let even = s.store(s.even_lanes(va, vb));
+                for (i, &actual) in even.as_ref().iter().enumerate() {
+                    let input = if i < n / 2 { xs } else { ys };
+                    let want = input[2 * (i % (n / 2))];
+                    assert_eq!(
+                        actual.to_bits(),
+                        want.to_bits(),
+                        "{}: even lane {i}",
+                        S::NAME
+                    );
+                }
+            }
+            let pairs = s.store(s.pairwise_add(va, vb));
+            for (i, &actual) in pairs.as_ref().iter().enumerate() {
+                let expected = if n == 1 {
+                    xs[0] + ys[0]
+                } else {
+                    let input = if i < n / 2 { xs } else { ys };
+                    let j = 2 * (i % (n / 2));
+                    input[j] + input[j + 1]
+                };
+                assert!(same(actual, expected), "{}: adjacent pair {i}", S::NAME);
+            }
+            fn tree(values: &[f64]) -> f64 {
+                if values.len() == 1 {
+                    values[0]
+                } else {
+                    let half = values.len() / 2;
+                    tree(&values[..half]) + tree(&values[half..])
+                }
+            }
+            assert!(
+                same(s.horizontal_adjacent(va), tree(xs)),
+                "{}: tree",
+                S::NAME
+            );
             let lanes = |v: S::F| s.store(v);
             let words = |v: S::U| s.store(s.to_float(v));
             let mask = |m: S::M| s.mask_bits(m);
@@ -151,6 +231,7 @@ impl WithSimd for Check<'_> {
                 (words(s.shl_u(ua, 128)), 20),
                 (lanes(s.splat(xs[0])), 10),
                 (words(s.splat_bits(xs[0].to_bits())), 11),
+                (lanes(s.keep(s.lt(va, vb), va)), 21),
             ];
             let mut wa = S::Words::default();
             for (w, x) in wa.as_mut().iter_mut().zip(xs) {
@@ -237,11 +318,13 @@ impl WithSimd for Check<'_> {
                     f64::from_bits(x.to_bits() << 63),
                     0.0,
                     0.0,
+                    if x < y { x } else { 0.0 },
                 ];
                 for (got, op) in &results {
                     let want = expected[*op];
                     // Bit operations are compared as words, NaN payloads included.
-                    let exact = matches!(op, 4 | 5 | 7..=20);
+                    // So are the lane choices, which never compute a value.
+                    let exact = matches!(op, 4 | 5 | 7..=21);
                     let ok = if exact {
                         got.as_ref()[i].to_bits() == want.to_bits()
                     } else {

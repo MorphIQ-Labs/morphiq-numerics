@@ -147,3 +147,40 @@ Print Assumptions Reduce.sum2_nan.
 Print Assumptions Reduce.dot_nan.
 Print Assumptions Reduce.dot2_nan.
 Print Assumptions Reduce.defined_created.
+
+From Binary64 Require Energy.
+Print Assumptions Energy.distance_bound.
+Print Assumptions Energy.reference_energy_bound.
+Print Assumptions Energy.complex_bound.
+Print Assumptions Energy.distance_nan.
+Print Assumptions Energy.complex_nan.
+Print Assumptions Energy.energy_created.
+Print Assumptions Energy.reference_energy_identity.
+Print Assumptions Energy.empty_energies.
+
+From Binary64 Require ReductionBatch.
+Print Assumptions ReductionBatch.checked_offset.
+Print Assumptions ReductionBatch.checked_contiguous_end.
+Print Assumptions ReductionBatch.checked_products.
+Print Assumptions ReductionBatch.packet_end_bound.
+Print Assumptions ReductionBatch.packet_index_bound.
+Print Assumptions ReductionBatch.paired_column_index_bound.
+Print Assumptions ReductionBatch.paired_fold_ordered.
+Print Assumptions ReductionBatch.interleaved_fold_row.
+Print Assumptions ReductionBatch.row_identity.
+Print Assumptions ReductionBatch.sum_rows_bound.
+Print Assumptions ReductionBatch.dot_rows_bound.
+Print Assumptions ReductionBatch.squares_rows_bound.
+Print Assumptions ReductionBatch.maximum_rows_exact.
+Print Assumptions ReductionBatch.maximum_rows_nan.
+Print Assumptions ReductionBatch.complex_rows_bound.
+
+From Binary64 Require MaximumEncoding.
+Print Assumptions MaximumEncoding.magnitude_value.
+Print Assumptions MaximumEncoding.positive_value_injective.
+Print Assumptions MaximumEncoding.peak_first.
+Print Assumptions MaximumEncoding.encoding_maximum_finite.
+Print Assumptions MaximumEncoding.encoding_maximum_nan.
+Print Assumptions MaximumEncoding.encoding_maximum_infinity.
+Print Assumptions MaximumEncoding.encoding_maximum_empty.
+Print Assumptions MaximumEncoding.maximum_encoding_associative.

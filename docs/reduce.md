@@ -17,6 +17,15 @@ accumulator with checked mean, unbiased variance, and standard-error readouts.
 Each readout carries an absolute arithmetic error bound. Its batching and
 merge-order contract is separate from the slice reductions below.
 
+[`distance_energy` and `complex_energy`](energy-reductions.md) supply ordered
+squared-distance/reference-energy pairs and complex squared-energy sums.
+Their term formation, input interfaces and additive-underflow budgets are
+specified separately; they do not change the reductions below.
+
+[`RowBatch` and the five row reductions](reduction-batches.md) evaluate
+independent rows into caller-owned outputs. They preserve the corresponding
+scalar operation's bits and bounds, including first-NaN semantics.
+
 **The order is part of the contract.** Every function evaluates its terms in one
 fixed order, so its result is the same on every target. A vectorized or parallel
 evaluation is allowed only where it reproduces these bits; none exists yet.

@@ -40,13 +40,13 @@ run full CI and exercise prose, mixed, renamed and unknown-path cases.
 
 The library's public API is what `crates/morphiq-numerics/src/lib.rs` lists, and each function's contract and derivation is a document in `docs/`; documentation must not describe functions that are not in the source tree.
 
-- `crates/morphiq-numerics` is the published library. It is `#![no_std]`, forbids `unsafe`, and never calls a platform math library. Its one dependency is `morphiq-numerics-arch`, first-party, optional and behind the `simd` feature. Its `std` feature turns on runtime CPU detection for `simd`; like any feature, it may change speed or add conveniences, never a numerical result.
+- `crates/morphiq-numerics` is the published library. It is `#![no_std]`, forbids `unsafe`, and never calls a platform math library. Its one dependency is the mandatory first-party `morphiq-numerics-arch`. The `simd` feature still selects vectorization of existing ordered APIs; fixed-group fast reductions use safe lane dispatch in every build. Its `std` feature turns on runtime CPU detection; like any feature, it may change speed or add conveniences, never a numerical result.
 - `crates/morphiq-numerics-arch` holds the SIMD lane intrinsics behind a safe, token-gated API ([arch.md](docs/arch.md)). It is `no_std`, takes no dependencies, and is the only crate allowed `unsafe` code: every `unsafe` block carries its `SAFETY:` proof, which Clippy enforces.
 - Test oracles (MPFR, mpmath), generators, proofs and fuzzing live outside the published crate and are never its dependencies.
 - Consumers take pinned releases. A defect found by a consumer is fixed here and consumed back at a released version.
 
 ```text
-crates/morphiq-numerics/   the published library: no_std, forbids unsafe; optionally depends on the arch crate
+crates/morphiq-numerics/   the published library: no_std, forbids unsafe; depends on the first-party arch crate
 crates/morphiq-numerics-arch/  safe SIMD lanes (NEON, SSE2, AVX2+FMA, AVX-512F): the only unsafe code, no dependencies
 crates/reference/          reference tests against the fixtures, and the cross-check corpus writer (unpublished)
 crates/digest/             the determinism digest, and digest-embedded for the no_std target
@@ -176,7 +176,7 @@ Gate logic lives in `scripts/` and tool pins in `.cargo/*-version`, never only i
 
 ## Security, Safety, and Dependencies
 
-`unsafe` is forbidden in every crate but `morphiq-numerics-arch`, whose lint table is the workspace's one exception: the `core::arch` intrinsics are `unsafe` without a proof that the CPU has them, and that crate makes the proof, a detection token per backend, behind a safe API ([arch.md](docs/arch.md)). Exit condition: none while the intrinsics are `unsafe`. The library takes no third-party dependencies; its one dependency is that first-party crate, optional behind `simd`, which itself takes none. A proposal to add any other needs a written justification against this file. Test and tooling dependencies are declared in `[workspace.dependencies]`, checked by `cargo-deny` for licenses and RustSec advisories, and kept out of the published crate. Third-party GitHub Actions are pinned to full commit SHAs. Never commit secrets.
+`unsafe` is forbidden in every crate but `morphiq-numerics-arch`, whose lint table is the workspace's one exception: the `core::arch` intrinsics are `unsafe` without a proof that the CPU has them, and that crate makes the proof, a detection token per backend, behind a safe API ([arch.md](docs/arch.md)). Exit condition: none while the intrinsics are `unsafe`. The library takes no third-party dependencies; its one dependency is that mandatory first-party crate, which itself takes none. The mandatory boundary gives fixed-group fast reductions safe hardware lane access without changing the ordered APIs' `simd` selector. A proposal to add any other needs a written justification against this file. Test and tooling dependencies are declared in `[workspace.dependencies]`, checked by `cargo-deny` for licenses and RustSec advisories, and kept out of the published crate. Third-party GitHub Actions are pinned to full commit SHAs. Never commit secrets.
 
 ## Coding Style and Testing
 

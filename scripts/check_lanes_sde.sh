@@ -20,5 +20,6 @@ export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$runner"
 export MORPHIQ_REQUIRE_BACKENDS=avx512,avx2,sse2,scalar
 cargo test --locked --release -p morphiq-numerics-arch --features std -- --nocapture
 cargo test --locked --release -p morphiq-numerics --features simd,std --lib lanes -- --nocapture
+cargo test --locked --release -p morphiq-numerics --features simd,std --lib fast::reduce -- --nocapture
 cargo test --locked --release -p morphiq-numerics-reference --features simd,std --test determinism
 echo "lanes on AVX-512F (SDE): OK"

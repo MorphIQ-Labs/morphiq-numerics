@@ -65,7 +65,6 @@ readme = "README.md"
 all-features = true
 [dependencies.morphiq-numerics-arch]
 version = "0.1.0"
-optional = true
 ''',
             }
             archive = root / 'test.crate'
@@ -81,6 +80,7 @@ optional = true
                                    ('LICENSE-MIT', b'wrong license'),
                                    ('THIRD_PARTY_NOTICES.md', b'missing attribution'),
                                    ('Cargo.toml', files['Cargo.toml'] + b'path = "../arch"\n'),
+                                   ('Cargo.toml', files['Cargo.toml'] + b'optional = true\n'),
                                    ('Cargo.toml', files['Cargo.toml'] + b'[build-dependencies.tool]\nversion = "1"\n')]:
                 broken = copy.deepcopy(files)
                 broken[name] = contents

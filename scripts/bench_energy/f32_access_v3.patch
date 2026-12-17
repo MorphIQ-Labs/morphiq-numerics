@@ -1,0 +1,3753 @@
+diff --git a/crates/digest/src/lib.rs b/crates/digest/src/lib.rs
+index e02c8f1..8673e8f 100644
+--- a/crates/digest/src/lib.rs
++++ b/crates/digest/src/lib.rs
+@@ -1170,10 +1170,75 @@ pub fn corpus_digest() -> [u8; 32] {
+     eft_non_finite_section(&mut r);
+     energy_section(&mut r);
+     reduction_batch_section(&mut r);
++    fast_reduction_section(&mut r);
+ 
+     r.0.finalize().into()
+ }
+ 
++fn fast_reduction_section(r: &mut Recorder) {
++    use morphiq_numerics::fast::reduce::{complex_energy_rows_into, distance_energy};
++    use morphiq_numerics::reduce::RowBatch;
++
++    r.label("fast_fixed_32_energies");
++    let mut words = Words::new(0x0378_0032_d165_0001);
++    let mut x = [0.0; 65];
++    let mut y = [0.0; 65];
++    for len in 0..=65 {
++        for (a, b) in x.iter_mut().zip(&mut y).take(len) {
++            *a = normal_in(&mut words, -550, 520);
++            *b = normal_in(&mut words, -550, 520);
++        }
++        let x = &x[..len];
++        let y = &y[..len];
++        let pair = distance_energy(x, y).unwrap();
++        r.f64(pair.squared_distance);
++        r.f64(pair.reference_energy);
++        let re = RowBatch::row_major(x, 1, len).unwrap();
++        let im = RowBatch::row_major(y, 1, len).unwrap();
++        let mut out = [0.0];
++        complex_energy_rows_into(re, im, &mut out).unwrap();
++        r.f64(out[0]);
++    }
++    let values = [
++        0,
++        1 << 63,
++        1,
++        0x3ff0_0000_0000_0000,
++        0x7fef_ffff_ffff_ffff,
++        0x7ff0_0000_0000_0000,
++        0xfff0_0000_0000_0000,
++        0x7ff0_0000_0000_0042,
++        0xfff8_0000_0000_1234,
++    ]
++    .map(f64::from_bits);
++    for a in values {
++        for b in values {
++            for c in values {
++                let x = [a, b, c];
++                let y = [c, a, b];
++                let pair = distance_energy(&x, &y).unwrap();
++                r.f64(pair.squared_distance);
++                r.f64(pair.reference_energy);
++                let re = RowBatch::row_major(&x, 1, 3).unwrap();
++                let im = RowBatch::row_major(&y, 1, 3).unwrap();
++                let mut out = [0.0];
++                complex_energy_rows_into(re, im, &mut out).unwrap();
++                r.f64(out[0]);
++            }
++        }
++    }
++    // Overlapping/broadcast storage is part of the same numerical contract.
++    for rows in [0, 1, 2, 3, 4, 7, 8, 9, 32] {
++        let re = RowBatch::strided(&[1.0, 2.0, 3.0], rows, 3, 0, 1).unwrap();
++        let im = RowBatch::strided(&[-0.0], rows, 3, 0, 0).unwrap();
++        let mut out = [0.0; 32];
++        complex_energy_rows_into(re, im, &mut out[..rows]).unwrap();
++        for &value in &out[..rows] {
++            r.f64(value);
++        }
++    }
++}
++
+ fn reduction_batch_section(r: &mut Recorder) {
+     use morphiq_numerics::reduce::{
+         RowBatch, complex_energy_rows_into, dot_rows_into, max_abs_rows_into, sum_rows_into,
+diff --git a/crates/morphiq-numerics/src/fast/mod.rs b/crates/morphiq-numerics/src/fast/mod.rs
+index c921818..b0e6dd6 100644
+--- a/crates/morphiq-numerics/src/fast/mod.rs
++++ b/crates/morphiq-numerics/src/fast/mod.rs
+@@ -1,7 +1,7 @@
+ //! Explicit bounded-approximation primitives alongside the strong APIs.
+ //!
+-//! Each function states its accelerated domain. Outside it, the corresponding
+-//! strong API supplies its existing result and special-value semantics.
++//! Each function (or independent output) states its accelerated domain. Outside
++//! it, the corresponding strong API supplies its existing result and semantics.
+ //! The slice APIs preserve this namespace's scalar bits. They do not promise
+ //! the strong API's bits or correctly rounded results in the accelerated domain.
+ //! See `docs/fast.md` for the bounds and their derivation.
+@@ -15,6 +15,7 @@ mod lanes;
+ pub mod normal;
+ pub mod random;
+ mod random_tables;
++pub mod reduce;
+ 
+ #[cfg(test)]
+ mod tests;
+diff --git a/crates/morphiq-numerics/src/fast/reduce/tests.rs b/crates/morphiq-numerics/src/fast/reduce/tests.rs
+new file mode 100644
+index 0000000..bcfac19
+--- /dev/null
++++ b/crates/morphiq-numerics/src/fast/reduce/tests.rs
+@@ -0,0 +1,403 @@
++use super::*;
++use std::vec;
++
++fn grouped_witness() -> [f64; 34] {
++    // Exact target: 2^54 + 3. Residues 0/1 first merge to 3; the
++    // adjacent tree then rounds 2^54 + 3 to 2^54 + 4. Ordered or
++    // sixteen-residue accumulation loses the three units instead.
++    let mut values = [0.0; 34];
++    values[0] = 1.0;
++    values[16] = f64::from_bits(0x41a0_0000_0000_0000); // 2^27
++    values[32] = 1.0;
++    values[33] = 1.0;
++    values
++}
++
++#[test]
++fn length_certificate_uses_the_strict_depth_premise() {
++    let admitted_by_depth = |n: usize| {
++        let n = n as u128;
++        let updates = n / 32 + u128::from(n % 32 != 0);
++        updates + 7 < 1_u128 << 53
++    };
++    for n in [0, 1, 31, 32, 33, usize::MAX] {
++        assert_eq!(supported_length(n), admitted_by_depth(n));
++    }
++    // Derived from ceil(n/32)+7 < 2^53, without allocating any input.
++    if let Ok(endpoint) = usize::try_from((1_u128 << 58) - 256) {
++        for n in [endpoint - 1, endpoint, endpoint + 1] {
++            assert_eq!(supported_length(n), admitted_by_depth(n));
++        }
++        assert!(supported_length(endpoint));
++        assert!(!supported_length(endpoint + 1));
++    } else {
++        // Every representable length on narrower usize targets satisfies it.
++        assert!(admitted_by_depth(usize::MAX));
++        assert!(supported_length(usize::MAX));
++    }
++}
++
++#[test]
++fn every_distance_tail_matches_exact_polynomial_targets() {
++    for tail in 0..32 {
++        let n = 64 + tail;
++        let x: std::vec::Vec<_> = (0..n).map(|i| (2 * i + 1) as f64).collect();
++        let y: std::vec::Vec<_> = (0..n).map(|i| i as f64 - 3.0).collect();
++        let count = n as i64;
++        let sum_i = count * (count - 1) / 2;
++        let sum_i2 = count * (count - 1) * (2 * count - 1) / 6;
++        // delta=i+4 and y=i-3; all terms and totals are exact small integers.
++        let d = (sum_i2 + 8 * sum_i + 16 * count) as f64;
++        let e = (sum_i2 - 6 * sum_i + 9 * count) as f64;
++        for result in [distance_core(&x, &y), distance_energy(&x, &y).unwrap()] {
++            assert_eq!(result.squared_distance.to_bits(), d.to_bits());
++            assert_eq!(result.reference_energy.to_bits(), e.to_bits());
++        }
++    }
++}
++
++#[test]
++fn tails_enter_logical_residues_before_the_balanced_merge() {
++    let values = grouped_witness();
++    let expected = 0x4350_0000_0000_0001; // 2^54 + 4
++    let energy = distance_energy(&values, &values).unwrap();
++    assert_eq!(energy.squared_distance.to_bits(), 0);
++    assert_eq!(energy.reference_energy.to_bits(), expected);
++    let distance = distance_energy(&values, &[0.0; 34]).unwrap();
++    assert_eq!(distance.squared_distance.to_bits(), expected);
++    let real = RowBatch::row_major(&values, 1, 34).unwrap();
++    let imaginary = RowBatch::strided(&[0.0], 1, 34, 0, 0).unwrap();
++    let mut out = [0.0];
++    complex_energy_rows_into(real, imaginary, &mut out).unwrap();
++    assert_eq!(out[0].to_bits(), expected);
++}
++
++#[test]
++fn finite_reference_energy_is_not_downgraded_for_an_x_nan() {
++    let mut y = vec![f64::from_bits(0x3e44_0000_0000_0000); 4096]; // 5*2^-29
++    y[..16].fill(1.0);
++    let mut x = y.clone();
++    x[0] = f64::from_bits(0xfff0_0000_0000_007b);
++    let actual = distance_energy(&x, &y).unwrap();
++    assert_eq!(actual.squared_distance.to_bits(), 0xfff0_0000_0000_007b);
++    assert_eq!(actual.reference_energy.to_bits(), 0x4030_0000_0000_0032);
++    assert_eq!(
++        crate::reduce::distance_energy(&x, &y)
++            .unwrap()
++            .reference_energy
++            .to_bits(),
++        0x4030_0000_0000_0000
++    );
++}
++
++#[test]
++fn finite_distance_is_not_downgraded_when_energy_overflows() {
++    // Original-input dyadic witness, frozen before evaluation in #378:
++    // y0=next_down(2^512), yi=2^484; x0=2^512, xi=next_up(2^484).
++    // D terms are 2^918 then 4095 copies of 2^864.
++    let mut x = vec![f64::from_bits(0x5e30_0000_0000_0001); 4096];
++    let mut y = vec![f64::from_bits(0x5e30_0000_0000_0000); 4096];
++    x[0] = f64::from_bits(0x5ff0_0000_0000_0000);
++    y[0] = f64::from_bits(0x5fef_ffff_ffff_ffff);
++    let raw = distance_core(&x, &y);
++    assert_eq!(raw.reference_energy, f64::INFINITY);
++    let actual = distance_energy(&x, &y).unwrap();
++    assert_eq!(actual.squared_distance.to_bits(), 0x7950_0000_0000_03e0);
++    assert_eq!(actual.reference_energy.to_bits(), 0x7fef_ffff_ffff_fffe);
++    assert_eq!(
++        crate::reduce::distance_energy(&x, &y)
++            .unwrap()
++            .squared_distance
++            .to_bits(),
++        0x7950_0000_0000_0000
++    );
++}
++
++#[test]
++fn every_tail_ignores_padding_and_preserves_original_nan_order() {
++    let padding = f64::from_bits(0x7ff0_0000_0000_0abc);
++    let first = f64::from_bits(0xfff0_0000_0000_0123);
++    let later = f64::from_bits(0x7ff8_0000_0000_0456);
++    for tail in 0..32 {
++        let n = 32 + tail;
++        let mut real = vec![padding; 2 * n];
++        let mut imaginary = vec![padding; 3 * n];
++        for column in 0..n {
++            real[2 * column] = 1.0;
++            imaginary[3 * column + 1] = 2.0;
++        }
++        let evaluate = |real: &[f64], imaginary: &[f64]| {
++            let re = RowBatch::strided(real, 1, n, 2 * n, 2).unwrap();
++            let im = RowBatch::strided(&imaginary[1..], 1, n, 3 * n, 3).unwrap();
++            let mut out = [0.0];
++            complex_energy_rows_into(re, im, &mut out).unwrap();
++            out[0]
++        };
++        assert_eq!(evaluate(&real, &imaginary), 5.0 * n as f64);
++        real[2 * (n - 1)] = first;
++        imaginary[3 * (n - 1) + 1] = later;
++        assert_eq!(evaluate(&real, &imaginary).to_bits(), first.to_bits());
++        imaginary[1] = later;
++        assert_eq!(evaluate(&real, &imaginary).to_bits(), later.to_bits());
++    }
++}
++
++#[test]
++fn unsupported_neighbor_does_not_change_a_certified_row() {
++    let good = grouped_witness();
++    let mut real = vec![0.0; 3 * good.len()];
++    real[..good.len()].copy_from_slice(&good);
++    real[good.len()] = f64::from_bits(0xfff0_0000_0000_0666);
++    real[2 * good.len()..].copy_from_slice(&good);
++    let re = RowBatch::row_major(&real, 3, good.len()).unwrap();
++    let im = RowBatch::strided(&[0.0], 3, good.len(), 0, 0).unwrap();
++    let mut out = [0.0; 3];
++    complex_energy_rows_into(re, im, &mut out).unwrap();
++    assert_eq!(
++        out.map(f64::to_bits),
++        [
++            0x4350_0000_0000_0001,
++            0xfff0_0000_0000_0666,
++            0x4350_0000_0000_0001,
++        ]
++    );
++}
++
++#[test]
++fn broadcast_and_overlapping_rows_keep_logical_values() {
++    let real = [1.0, 2.0, 3.0, 4.0];
++    let re = RowBatch::strided(&real, 2, 3, 1, 1).unwrap();
++    let im = RowBatch::strided(&[-0.0], 2, 3, 0, 0).unwrap();
++    let mut out = [0.0; 2];
++    complex_energy_rows_into(re, im, &mut out).unwrap();
++    assert_eq!(out, [14.0, 29.0]);
++    let re = RowBatch::strided(&real, 3, 3, 0, 1).unwrap();
++    let im = RowBatch::strided(&[4.0], 3, 3, 0, 0).unwrap();
++    let mut out = [0.0; 3];
++    complex_energy_rows_into(re, im, &mut out).unwrap();
++    assert_eq!(out, [62.0; 3]);
++}
++
++#[test]
++fn shape_errors_precede_all_output_writes() {
++    assert_eq!(distance_energy(&[1.0], &[]), Err(ReductionError::Shape));
++    let re = RowBatch::row_major(&[1.0, 2.0], 2, 1).unwrap();
++    let im = RowBatch::row_major(&[3.0, 4.0], 1, 2).unwrap();
++    let seed = f64::from_bits(0xfff0_0000_0000_0777);
++    let mut out = [seed; 2];
++    assert_eq!(
++        complex_energy_rows_into(re, im, &mut out),
++        Err(ReductionError::Shape)
++    );
++    assert_eq!(out.map(f64::to_bits), [seed.to_bits(); 2]);
++    let mut short = [seed];
++    assert_eq!(
++        complex_energy_rows_into(re, re, &mut short),
++        Err(ReductionError::Shape)
++    );
++    assert_eq!(short[0].to_bits(), seed.to_bits());
++}
++
++#[test]
++fn minimal_storage_spans_cover_every_stride_pair_and_tail() {
++    let padding = f64::from_bits(0xfff0_0000_0000_0abc);
++    for n in 0..=96 {
++        for rs in [0, 1, 2, 3, 7] {
++            for is in [0, 1, 2, 3, 7] {
++                let re_len = if n == 0 { 0 } else { (n - 1) * rs + 1 };
++                let im_len = if n == 0 { 0 } else { (n - 1) * is + 1 };
++                let mut re = vec![padding; re_len];
++                let mut im = vec![padding; im_len];
++                let mut exact = 0_i64;
++                for i in 0..n {
++                    let a = if rs == 0 { 2 } else { (i % 11) as i64 - 5 };
++                    let b = if is == 0 { 3 } else { (i % 7) as i64 - 3 };
++                    re[i * rs] = a as f64;
++                    im[i * is] = b as f64;
++                    exact += a * a + b * b;
++                }
++                let real = RowBatch::strided(&re, 3, n, 0, rs).unwrap();
++                let imaginary = RowBatch::strided(&im, 3, n, 0, is).unwrap();
++                let mut out = [padding; 3];
++                complex_energy_rows_into(real, imaginary, &mut out).unwrap();
++                assert_eq!(out.map(f64::to_bits), [(exact as f64).to_bits(); 3]);
++            }
++        }
++    }
++}
++
++#[test]
++fn storage_chunk_boundaries_preserve_the_rounding_witness() {
++    let values = grouped_witness();
++    let padding = f64::from_bits(0x7ff0_0000_0000_0abc);
++    for rs in [1, 2, 3] {
++        for is in [1, 2, 3] {
++            let mut re = vec![padding; 3 + (values.len() - 1) * rs + 1];
++            let mut im = vec![padding; 2 + (values.len() - 1) * is + 1];
++            for (i, &v) in values.iter().enumerate() {
++                re[3 + i * rs] = v;
++                im[2 + i * is] = -0.0;
++            }
++            let real = RowBatch::strided(&re[3..], 1, values.len(), 0, rs).unwrap();
++            let imaginary = RowBatch::strided(&im[2..], 1, values.len(), 0, is).unwrap();
++            let mut out = [0.0];
++            complex_energy_rows_into(real, imaginary, &mut out).unwrap();
++            assert_eq!(out[0].to_bits(), 0x4350_0000_0000_0001);
++        }
++    }
++}
++
++#[test]
++fn complete_logical_blocks_need_no_trailing_storage_partner() {
++    fn check<const STRIDE: usize>() {
++        for n in [
++            0, 1, 31, 32, 33, 63, 64, 65, 95, 96, 97, 255, 256, 257, 4095, 4096, 4097,
++        ] {
++            let count = if n == 0 { 0 } else { (n - 1) * STRIDE + 1 };
++            let mut allocation = vec![f64::from_bits(0xfff0_0000_0000_0abc); count + 3];
++            let storage = &mut allocation[3..];
++            for i in 0..n {
++                storage[i * STRIDE] = (i + 1) as f64;
++            }
++            let (blocks, tail) = component_parts::<STRIDE>(storage, n);
++            // This observes the helper the kernel actually consumes, not just
++            // a numerically equivalent result from a residual-only route.
++            assert_eq!(blocks.len(), n / PARTIALS);
++            let mut logical = 0;
++            for block in blocks {
++                let mut in_block = 0;
++                for &value in block.iter().step_by(STRIDE) {
++                    logical += 1;
++                    in_block += 1;
++                    assert_eq!(value, logical as f64);
++                }
++                assert_eq!(in_block, PARTIALS);
++            }
++            let mut in_tail = 0;
++            for &value in tail.iter().step_by(STRIDE) {
++                logical += 1;
++                in_tail += 1;
++                assert_eq!(value, logical as f64);
++            }
++            assert_eq!(in_tail, n % PARTIALS);
++            assert_eq!(logical, n);
++            if n % PARTIALS == 0 {
++                assert!(tail.is_empty());
++            }
++        }
++    }
++    check::<1>();
++    check::<2>();
++    check::<3>();
++    check::<7>();
++}
++
++#[test]
++fn empty_and_all_signed_zero_results_are_positive() {
++    let empty = distance_energy(&[], &[]).unwrap();
++    assert_eq!(empty.squared_distance.to_bits(), 0);
++    assert_eq!(empty.reference_energy.to_bits(), 0);
++    let zeros = distance_energy(&[-0.0; 65], &[0.0; 65]).unwrap();
++    assert_eq!(zeros.squared_distance.to_bits(), 0);
++    assert_eq!(zeros.reference_energy.to_bits(), 0);
++    let re = RowBatch::strided(&[], 3, 0, usize::MAX, usize::MAX).unwrap();
++    let mut out = [-1.0; 3];
++    complex_energy_rows_into(re, re, &mut out).unwrap();
++    assert_eq!(out.map(f64::to_bits), [0; 3]);
++}
++
++#[test]
++fn arithmetic_nan_does_not_override_a_later_original_nan() {
++    let payload = f64::from_bits(0xfff0_0000_0000_0246);
++    let actual = distance_energy(&[f64::INFINITY, payload], &[f64::INFINITY, 1.0]).unwrap();
++    assert_eq!(actual.squared_distance.to_bits(), payload.to_bits());
++    assert_eq!(actual.reference_energy, f64::INFINITY);
++    let created = distance_energy(&[f64::INFINITY], &[f64::INFINITY]).unwrap();
++    assert_eq!(created.squared_distance.to_bits(), 0x7ff8_0000_0000_0000);
++}
++
++#[test]
++#[ignore = "writes untimed implementation observations for the pinned external oracle"]
++fn write_fast_reduction_observations() {
++    use std::io::{BufRead, BufReader, BufWriter, Write};
++
++    let input = std::env::var("MORPHIQ_FAST_REDUCE_INPUT").expect("input path");
++    let output = std::env::var("MORPHIQ_FAST_REDUCE_OUTPUT").expect("fresh output path");
++    let input = BufReader::new(std::fs::File::open(input).unwrap());
++    let mut output = BufWriter::new(
++        std::fs::OpenOptions::new()
++            .write(true)
++            .create_new(true)
++            .open(output)
++            .unwrap(),
++    );
++    writeln!(
++        output,
++        "# id n raw_d raw_e raw_c d e c_split c_pairs c_strided ordered_d ordered_e ordered_c"
++    )
++    .unwrap();
++    for line in input.lines() {
++        let line = line.unwrap();
++        let mut words = line.split_whitespace();
++        let id: usize = words.next().unwrap().parse().unwrap();
++        let n: usize = words.next().unwrap().parse().unwrap();
++        assert!(n <= 131_072, "oracle transport limit, not an API domain");
++        let mut x = std::vec::Vec::with_capacity(n);
++        let mut y = std::vec::Vec::with_capacity(n);
++        for _ in 0..n {
++            x.push(f64::from_bits(
++                u64::from_str_radix(words.next().unwrap(), 16).unwrap(),
++            ));
++            y.push(f64::from_bits(
++                u64::from_str_radix(words.next().unwrap(), 16).unwrap(),
++            ));
++        }
++        assert!(words.next().is_none(), "extra input words");
++        let raw = distance_core(&x, &y);
++        let actual = distance_energy(&x, &y).unwrap();
++        let ordered = crate::reduce::distance_energy(&x, &y).unwrap();
++        let re = RowBatch::row_major(&x, 1, n).unwrap();
++        let im = RowBatch::row_major(&y, 1, n).unwrap();
++        let raw_c = complex_core(re, im, 0);
++        let mut split = [0.0];
++        complex_energy_rows_into(re, im, &mut split).unwrap();
++        // These are untimed layout fixtures, not free packing in a benchmark.
++        let pairs: std::vec::Vec<_> = x.iter().zip(&y).map(|(&a, &b)| [a, b]).collect();
++        let flat = pairs.as_flattened();
++        let im_flat = if flat.is_empty() { flat } else { &flat[1..] };
++        let re = RowBatch::strided(flat, 1, n, 0, 2).unwrap();
++        let im = RowBatch::strided(im_flat, 1, n, 0, 2).unwrap();
++        let mut paired = [0.0];
++        complex_energy_rows_into(re, im, &mut paired).unwrap();
++        let pad = f64::from_bits(0x7ff0_0000_0000_00a1);
++        let mut re_data = vec![pad; 2 * n];
++        let mut im_data = vec![pad; 3 * n];
++        for i in 0..n {
++            re_data[2 * i] = x[i];
++            im_data[3 * i] = y[i];
++        }
++        let re = RowBatch::strided(&re_data, 1, n, 0, 2).unwrap();
++        let im = RowBatch::strided(&im_data, 1, n, 0, 3).unwrap();
++        let mut strided = [0.0];
++        complex_energy_rows_into(re, im, &mut strided).unwrap();
++        let ordered_c = crate::reduce::complex_energy(pairs);
++        write!(output, "{id} {n}").unwrap();
++        for value in [
++            raw.squared_distance,
++            raw.reference_energy,
++            raw_c,
++            actual.squared_distance,
++            actual.reference_energy,
++            split[0],
++            paired[0],
++            strided[0],
++            ordered.squared_distance,
++            ordered.reference_energy,
++            ordered_c,
++        ] {
++            write!(output, " {:016x}", value.to_bits()).unwrap();
++        }
++        writeln!(output).unwrap();
++    }
++    output.flush().unwrap();
++}
+diff --git a/crates/morphiq-numerics/src/lib.rs b/crates/morphiq-numerics/src/lib.rs
+index e66b874..3743b12 100644
+--- a/crates/morphiq-numerics/src/lib.rs
++++ b/crates/morphiq-numerics/src/lib.rs
+@@ -34,6 +34,8 @@
+ //!   (relative `2^-51` and `2^-38` for `|x| < 704`), `ln`, `erfcx`, `norm_cdf`
+ //!   and `log_norm_cdf` entries with matching slices; each states its accelerated
+ //!   domain and delegates other inputs to the corresponding strong API;
++//!   [`fast::reduce`] provides fixed-grouped borrowed squared energies with
++//!   independent per-output certificates and explicit ordered fallback budgets;
+ //! - [`bivariate_normal`]: the bivariate normal distribution function with an
+ //!   absolute error bound, and a per-correlation evaluator that reuses its
+ //!   quadrature table;
+diff --git a/crates/morphiq-numerics/src/reduce/batch.rs b/crates/morphiq-numerics/src/reduce/batch.rs
+index 5d5d13b..b7c1456 100644
+--- a/crates/morphiq-numerics/src/reduce/batch.rs
++++ b/crates/morphiq-numerics/src/reduce/batch.rs
+@@ -117,9 +117,21 @@ impl<'a> RowBatch<'a> {
+     }
+ 
+     #[inline]
+-    fn value(self, row: usize, column: usize) -> f64 {
++    pub(crate) fn value(self, row: usize, column: usize) -> f64 {
+         self.data[row * self.row_stride + column * self.column_stride]
+     }
++
++    /// Minimal borrowed span of a logical row and its element stride.
++    /// Callers establish `row < rows`; construction already checked the extent.
++    #[inline]
++    pub(crate) fn row_storage(self, row: usize) -> (&'a [f64], usize) {
++        if self.columns == 0 {
++            return (&self.data[..0], self.column_stride);
++        }
++        let start = row * self.row_stride;
++        let end = start + (self.columns - 1) * self.column_stride + 1;
++        (&self.data[start..end], self.column_stride)
++    }
+ }
+ 
+ /// Write each row's [`super::sum`] result, bit for bit.
+diff --git a/crates/reference/determinism.sha256 b/crates/reference/determinism.sha256
+index 64fc170..6af9c86 100644
+--- a/crates/reference/determinism.sha256
++++ b/crates/reference/determinism.sha256
+@@ -1 +1 @@
+-c36f5e7fbc15e5d6ef3f94024203874b3a788881531c1507292b8e64941bbf90
++51058d9d4fda48b3761add4636ec0e06ea7c34313bb59b067544a34d589ea435
+diff --git a/crates/reference/src/bin/crosscheck-corpus.rs b/crates/reference/src/bin/crosscheck-corpus.rs
+index cfbab3b..36bbacf 100644
+--- a/crates/reference/src/bin/crosscheck-corpus.rs
++++ b/crates/reference/src/bin/crosscheck-corpus.rs
+@@ -157,6 +157,14 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
+         &[&x, &y],
+         reduce::complex_energy(x.iter().zip(&y).map(|(&x, &y)| [x, y])),
+     );
++    let mut complex = [0.0];
++    morphiq_numerics::fast::reduce::complex_energy_rows_into(
++        reduce::RowBatch::row_major(&x, 1, x.len()).unwrap(),
++        reduce::RowBatch::row_major(&y, 1, y.len()).unwrap(),
++        &mut complex,
++    )
++    .unwrap();
++    emit("fast_complex_energy", &[&x, &y], complex[0]);
+     let energy = reduce::distance_energy(&x, &y).expect("equal lengths");
+     let inputs: String = x
+         .iter()
+@@ -170,6 +178,14 @@ fn reduction_lines(out: &mut impl Write, words: &mut Words, n: usize) {
+         hex(energy.reference_energy),
+     )
+     .expect("write");
++    let fast = morphiq_numerics::fast::reduce::distance_energy(&x, &y).unwrap();
++    writeln!(
++        out,
++        "fast_distance_energy{inputs} : {} {}",
++        hex(fast.squared_distance),
++        hex(fast.reference_energy),
++    )
++    .expect("write");
+ }
+ 
+ struct BatchInput {
+@@ -249,6 +265,7 @@ fn batch_lines(out: &mut impl Write, words: &mut Words, case: usize) {
+         "squares_rows",
+         "maximum_rows",
+         "complex_rows",
++        "fast_complex_rows",
+     ] {
+         values.fill(f64::from_bits(0x7ff8_0000_fade_0001));
+         match operation {
+@@ -256,12 +273,17 @@ fn batch_lines(out: &mut impl Write, words: &mut Words, case: usize) {
+             "dot_rows" => reduce::dot_rows_into(real.view(), &shared, &mut values),
+             "squares_rows" => reduce::sum_squares_rows_into(real.view(), &mut values),
+             "maximum_rows" => reduce::max_abs_rows_into(real.view(), &mut values),
++            "fast_complex_rows" => morphiq_numerics::fast::reduce::complex_energy_rows_into(
++                real.view(),
++                imaginary.view(),
++                &mut values,
++            ),
+             _ => reduce::complex_energy_rows_into(real.view(), imaginary.view(), &mut values),
+         }
+         .expect("constructed shapes");
+         write!(out, "{operation}").expect("write");
+         real.write(out);
+-        if operation == "complex_rows" {
++        if operation == "complex_rows" || operation == "fast_complex_rows" {
+             imaginary.write(out);
+         } else if operation == "dot_rows" {
+             for &value in &shared {
+diff --git a/formal/audit/KernelAudit.v b/formal/audit/KernelAudit.v
+index 346ca06..b606a07 100644
+--- a/formal/audit/KernelAudit.v
++++ b/formal/audit/KernelAudit.v
+@@ -1814,3 +1814,64 @@ Print Assumptions BvnTies.exp_contract_tiny.
+ Print Assumptions BvnTies.node_ranges_ok.
+ Print Assumptions BvnRefineHigh.half_exp.
+ Print Assumptions BvnLift.exb_half_rnd.
++
++Require FastReduceGraph FastReduceDepths FastReduceResidues FastReduceTree.
++Require FastReduceBounds FastReduceBinary FastReduceEntry FastReduceViews.
++Require FastReduceReferences FastReduceReferenceTargets FastReduceReferenceBounds.
++Print Assumptions FastReduceGraph.positive_graph_bound.
++Print Assumptions FastReduceGraph.subtraction_composition.
++Print Assumptions FastReduceDepths.K_all_E.
++Print Assumptions FastReduceDepths.K_all_C.
++Print Assumptions FastReduceDepths.length_certificate.
++Print Assumptions FastReduceResidues.every_index_owned.
++Print Assumptions FastReduceResidues.no_duplicate_ownership.
++Print Assumptions FastReduceTree.reduction_depth.
++Print Assumptions FastReduceTree.reduction_target.
++Print Assumptions FastReduceTree.reduction_products.
++Print Assumptions FastReduceBounds.budget_dominance.
++Print Assumptions FastReduceBounds.distance_budget_dominance.
++Print Assumptions FastReduceBinary.within_residue_order.
++Print Assumptions FastReduceBinary.core_finite_terms.
++Print Assumptions FastReduceBinary.E64_real.
++Print Assumptions FastReduceBinary.D64_real.
++Print Assumptions FastReduceBinary.C64_real.
++Print Assumptions FastReduceEntry.E64_bound.
++Print Assumptions FastReduceEntry.D64_bound.
++Print Assumptions FastReduceEntry.C64_bound.
++Print Assumptions FastReduceEntry.checked_length_bound.
++Print Assumptions FastReduceEntry.E_output_independent.
++Print Assumptions FastReduceEntry.pair_D_selection.
++Print Assumptions FastReduceEntry.pair_E_selection.
++Print Assumptions FastReduceEntry.at_most_one_pair_fallback.
++Print Assumptions FastReduceEntry.at_most_one_complex_fallback.
++Print Assumptions FastReduceEntry.fast_D_original_nan.
++Print Assumptions FastReduceEntry.fast_C_original_nan.
++Print Assumptions FastReduceEntry.empty_fast_outputs.
++Print Assumptions FastReduceEntry.failed_length_uses_owner.
++Print Assumptions FastReduceViews.invalid_shape_preserves_output.
++Print Assumptions FastReduceViews.row_result_independent.
++Print Assumptions FastReduceViews.paired_row_length.
++Print Assumptions FastReduceViews.accepted_read_bounds.
++Print Assumptions FastReduceReferenceTargets.prefix_index_ownership.
++Print Assumptions FastReduceReferenceTargets.prefix_index_unique.
++Print Assumptions FastReduceReferenceBounds.arm_reference_bound.
++Print Assumptions FastReduceReferenceBounds.haswell_reference_bound.
++Print Assumptions FastReduceReferenceBounds.skylakex_reference_bound.
++Print Assumptions FastReduceReferenceBounds.strided_reference_bound.
++Print Assumptions FastReduceReferenceBounds.arm_conjugate_bound.
++Print Assumptions FastReduceReferenceBounds.x86_conjugate_bound.
++Print Assumptions FastReduceReferenceBounds.scalar_reference_bound.
++Print Assumptions FastReduceReferenceBounds.skylakex_short_bound.
++Print Assumptions FastReduceReferenceBounds.x86_conjugate_scalar_bound.
++
++Require FastReduceAccess.
++Print Assumptions FastReduceAccess.same_entry_from_borrowed_spans.
++Print Assumptions FastReduceAccess.checked_span_end.
++Print Assumptions FastReduceAccess.logical_partition.
++Print Assumptions FastReduceAccess.logical_block_extent.
++Print Assumptions FastReduceAccess.terminal_block_needs_no_partner.
++Print Assumptions FastReduceAccess.empty_tail_forms_no_offset.
++Print Assumptions FastReduceAccess.nonempty_tail_starts_in_span.
++Print Assumptions FastReduceAccess.borrowed_block_original_lookup.
++Print Assumptions FastReduceAccess.logical_chunk_residue.
++Print Assumptions FastReduceAccess.complete_columns.
+diff --git a/formal/extraction/Crosscheck.v b/formal/extraction/Crosscheck.v
+index 131b3de..f125e40 100644
+--- a/formal/extraction/Crosscheck.v
++++ b/formal/extraction/Crosscheck.v
+@@ -8,6 +8,7 @@ From Coq Require Import ZArith List Extraction ExtrOcamlBasic.
+ From Flocq Require Import IEEE754.Binary IEEE754.Bits.
+ From Binary64 Require Import IEEE64 IEEE64Add IEEE64Mul IEEE64Div IEEE64Sqrt SqrtAlgorithm.
+ Require DwExp.
++Require FastReduceEntry FastReduceViews.
+ From Binary64 Require Reduce Energy ReductionBatch MaximumEncoding.
+ 
+ Definition of_bits (z : Z) : f64 := b64_of_bits z.
+@@ -46,6 +47,10 @@ Definition x_distance_energy x y :=
+   pair_bits (Energy.distance_energy64 (combine (of_list x) (of_list y))).
+ Definition x_complex_energy x y :=
+   bits_of_b64 (Energy.complex64 (combine (of_list x) (of_list y))).
++Definition x_fast_distance_energy x y :=
++  pair_bits (FastReduceEntry.fast_pair (combine (of_list x) (of_list y))).
++Definition x_fast_complex_energy x y :=
++  bits_of_b64 (FastReduceEntry.fast_complex (combine (of_list x) (of_list y))).
+ 
+ Definition batch_view nr nc rs cs data : ReductionBatch.view :=
+   {| ReductionBatch.storage := of_list data;
+@@ -74,9 +79,13 @@ Definition x_dot_rows nr nc rs cs data shared :=
+ Definition x_complex_rows nr nc rs cs data ni ci ri si imaginary :=
+   batch_bits (ReductionBatch.complex_rows64
+     (batch_view nr nc rs cs data) (batch_view ni ci ri si imaginary)).
++Definition x_fast_complex_rows nr nc rs cs data ni ci ri si imaginary :=
++  batch_bits (FastReduceViews.complex_rows
++    (batch_view nr nc rs cs data) (batch_view ni ci ri si imaginary)).
+ 
+ Extraction "crosscheck.ml" x_sum x_sum2 x_dot x_dot2 x_sum_squares x_sum_squares2 x_max_abs
+   x_distance_energy x_complex_energy
++  x_fast_distance_energy x_fast_complex_energy x_fast_complex_rows
+   x_sum_rows x_squares_rows x_maximum_rows x_dot_rows x_complex_rows
+   x_maximum_encoding x_maximum_encoding_rows
+   x_two_sum x_fast_two_sum x_two_prod x_add_f64 x_add x_sub
+diff --git a/formal/extraction/driver.ml b/formal/extraction/driver.ml
+index e761398..0bda3cf 100644
+--- a/formal/extraction/driver.ml
++++ b/formal/extraction/driver.ml
+@@ -43,9 +43,9 @@ let halves l =
+   if n mod 2 <> 0 then failwith "a dot product takes two slices of one length";
+   (List.filteri (fun i _ -> i < n / 2) l, List.filteri (fun i _ -> i >= n / 2) l)
+ 
+-let batches = ["sum_rows"; "dot_rows"; "squares_rows"; "maximum_rows"; "complex_rows"]
++let batches = ["sum_rows"; "dot_rows"; "squares_rows"; "maximum_rows"; "complex_rows"; "fast_complex_rows"]
+ let reductions = ["sum"; "sum2"; "dot"; "dot2"; "sum_squares"; "sum_squares2"; "max_abs";
+-                  "distance_energy"; "complex_energy"] @ batches
++                  "distance_energy"; "complex_energy"; "fast_distance_energy"; "fast_complex_energy"] @ batches
+ 
+ (* A batch view is four raw integer dimensions/strides, the storage count,
+    then that many raw binary64 words. Logical indexing stays in the extracted
+@@ -72,10 +72,12 @@ let batch op z =
+   | "dot_rows" ->
+       if List.length rest <> count nc then failwith "shared vector length";
+       x_dot_rows nr nc rs cs data rest
+-  | "complex_rows" ->
++  | "complex_rows" | "fast_complex_rows" ->
+       let ((ni, ci, ri, si, imaginary), suffix) = view rest in
+       if suffix <> [] || ni <> nr || ci <> nc then failwith "complex batch shape";
+-      x_complex_rows nr nc rs cs data ni ci ri si imaginary
++      if op = "fast_complex_rows" then
++        x_fast_complex_rows nr nc rs cs data ni ci ri si imaginary
++      else x_complex_rows nr nc rs cs data ni ci ri si imaginary
+   | _ ->
+       if rest <> [] then failwith "extra batch input";
+       match op with
+@@ -97,6 +99,7 @@ let reduce op z =
+   | "sum_squares" -> x_sum_squares z
+   | "sum_squares2" -> x_sum_squares2 z
+   | "complex_energy" -> let (x, y) = halves z in x_complex_energy x y
++  | "fast_complex_energy" -> let (x, y) = halves z in x_fast_complex_energy x y
+   | _ ->
+       let original = x_max_abs z in
+       if x_maximum_encoding z <> original then
+@@ -109,6 +112,7 @@ let compute op ins =
+   match op, z with
+   | _ when List.mem op batches -> List.map u64_of_z (batch op z)
+   | "distance_energy", _ -> let (x, y) = halves z in pair (x_distance_energy x y)
++  | "fast_distance_energy", _ -> let (x, y) = halves z in pair (x_fast_distance_energy x y)
+   | _ when List.mem op reductions -> [u64_of_z (reduce op z)]
+   | "two_sum", [a; b] -> pair (x_two_sum a b)
+   | "fast_two_sum", [a; b] -> pair (x_fast_two_sum a b)
+diff --git a/crates/morphiq-numerics/src/fast/reduce.rs b/crates/morphiq-numerics/src/fast/reduce.rs
+new file mode 100644
+index 0000000..4743bae
+--- /dev/null
++++ b/crates/morphiq-numerics/src/fast/reduce.rs
+@@ -0,0 +1,265 @@
++//! Borrowed squared energies with fixed grouping and per-output certificates.
++//!
++//! Thirty-two logical residues and an adjacent balanced merge define the bits,
++//! independently of storage layout, SIMD width and enabled features. Products,
++//! pair additions and accumulation additions round separately; no FMA is used.
++//!
++//! For an admitted length, each finite tree result has the accelerated bound
++//! in `docs/fast-reductions.md`. Other outputs use their existing ordered owner.
++//! A finite ordered fallback need not satisfy the accelerated bound. Finiteness
++//! of the returned value alone does not identify which guarantee applies.
++
++use crate::reduce::{ReductionError, RowBatch};
++
++const PARTIALS: usize = 32;
++// Exactly the common premise (K(n) + 2) * 2^-53 < 1, not a speed cutoff.
++const MAX_LENGTH: u128 = (1_u128 << 58) - 256;
++
++/// Independently certified squared distance and reference energy.
++///
++/// Unlike [`crate::reduce::EnergyPair`], these fields need not have ordered
++/// reduction bits. Each field follows the piecewise contract of
++/// [`distance_energy`]; failure of one certificate does not downgrade the other.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct EnergyPair {
++    /// Squared distance, targeting the original exact differences.
++    pub squared_distance: f64,
++    /// Squared energy of `y`, independent of the values of `x`.
++    pub reference_energy: f64,
++}
++
++#[inline]
++fn supported_length(n: usize) -> bool {
++    n as u128 <= MAX_LENGTH
++}
++
++#[inline]
++fn merge(mut partials: [f64; PARTIALS]) -> f64 {
++    for stride in [1, 2, 4, 8, 16] {
++        for start in (0..PARTIALS).step_by(2 * stride) {
++            partials[start] += partials[start + stride];
++        }
++    }
++    partials[0]
++}
++
++fn distance_core(x: &[f64], y: &[f64]) -> EnergyPair {
++    let mut distance = [0.0; PARTIALS];
++    let mut energy = [0.0; PARTIALS];
++    let (xb, xt) = x.as_chunks::<PARTIALS>();
++    let (yb, yt) = y.as_chunks::<PARTIALS>();
++    for (x, y) in xb.iter().zip(yb) {
++        for lane in 0..PARTIALS {
++            let d = x[lane] - y[lane];
++            distance[lane] += d * d;
++            energy[lane] += y[lane] * y[lane];
++        }
++    }
++    for (lane, (&x, &y)) in xt.iter().zip(yt).enumerate() {
++        let d = x - y;
++        distance[lane] += d * d;
++        energy[lane] += y * y;
++    }
++    EnergyPair {
++        squared_distance: merge(distance),
++        reference_energy: merge(energy),
++    }
++}
++
++fn ordered_pair(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
++    let pair = crate::reduce::distance_energy(x, y)?;
++    Ok(EnergyPair {
++        squared_distance: pair.squared_distance,
++        reference_energy: pair.reference_energy,
++    })
++}
++
++/// Squared distance and reference energy with independent fast certificates.
++///
++/// Form `RN(RN(x-y)^2)` and `RN(y*y)`. Accumulate each into its logical
++/// index modulo 32, in order, then merge adjacent partials in five levels.
++/// Empty inputs return positive zeros.
++///
++/// For `n <= 2^58-256`, a finite tree result selects that output's accelerated
++/// bound. Any other output uses the corresponding ordered-owner result.
++/// At most one shared ordered evaluation is performed. A NaN in `x`, for
++/// example, does not replace certified reference energy with ordered energy.
++/// Original NaN sign/signaling payloads and arithmetic-created NaNs are handled
++/// by the existing ordered owner.
++///
++/// The public guarantee is piecewise: a finite fallback has the ordered
++/// budget only under its own hypotheses, not the tighter fast budget. See
++/// `docs/fast-reductions.md` for the domains and underflow allowances.
++/// This does not promise [`crate::reduce::sum_squares`]`(y)`'s bits.
++///
++/// Work is O(n), with constant stack storage, no allocation or packing.
++/// Inputs are borrowed immutably and may overlap. Fallback recomputation and
++/// the ordered owner's possible NaN scans remain O(n).
++///
++/// # Errors
++///
++/// [`ReductionError::Shape`] if lengths differ, before evaluation.
++pub fn distance_energy(x: &[f64], y: &[f64]) -> Result<EnergyPair, ReductionError> {
++    if x.len() != y.len() {
++        return Err(ReductionError::Shape);
++    }
++    if x.is_empty() {
++        return Ok(EnergyPair {
++            squared_distance: 0.0,
++            reference_energy: 0.0,
++        });
++    }
++    if !supported_length(x.len()) {
++        return ordered_pair(x, y);
++    }
++    let fast = distance_core(x, y);
++    let distance_ok = fast.squared_distance.is_finite();
++    let energy_ok = fast.reference_energy.is_finite();
++    if distance_ok && energy_ok {
++        return Ok(fast);
++    }
++    let ordered = ordered_pair(x, y)?;
++    Ok(EnergyPair {
++        squared_distance: if distance_ok {
++            fast.squared_distance
++        } else {
++            ordered.squared_distance
++        },
++        reference_energy: if energy_ok {
++            fast.reference_energy
++        } else {
++            ordered.reference_energy
++        },
++    })
++}
++
++fn complex_core(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 {
++    if real.columns() == 0 {
++        return 0.0;
++    }
++    let (re, rs) = real.row_storage(row);
++    let (im, is) = imaginary.row_storage(row);
++    match (rs, is) {
++        (1, 1) => complex_chunks::<1, 1>(re, im, real.columns()),
++        (1, 2) => complex_chunks::<1, 2>(re, im, real.columns()),
++        (2, 1) => complex_chunks::<2, 1>(re, im, real.columns()),
++        (2, 2) => complex_chunks::<2, 2>(re, im, real.columns()),
++        _ => {
++            let mut partials = [0.0; PARTIALS];
++            // A zero stride has a one-element span; cycling repeats that input.
++            // Positive strides visit exactly `columns` logical elements.
++            let re = re.iter().step_by(rs.max(1)).cycle().take(real.columns());
++            let im = im.iter().step_by(is.max(1)).cycle().take(real.columns());
++            for (column, (&re, &im)) in re.zip(im).enumerate() {
++                partials[column % PARTIALS] += re * re + im * im;
++            }
++            merge(partials)
++        }
++    }
++}
++
++fn component_parts<const STRIDE: usize>(
++    storage: &[f64],
++    columns: usize,
++) -> (impl ExactSizeIterator<Item = &[f64]>, &[f64]) {
++    let blocks = columns / PARTIALS;
++    let tail = if columns % PARTIALS == 0 {
++        // A minimal strided span need not contain the physical one-past
++        // offset columns*STRIDE. There is no tail input to address.
++        &storage[..0]
++    } else {
++        &storage[blocks * PARTIALS * STRIDE..]
++    };
++    let blocks = (0..blocks).map(move |block| {
++        let start = block * PARTIALS * STRIDE;
++        // Only the last indexed component is required, not its partner.
++        &storage[start..][..(PARTIALS - 1) * STRIDE + 1]
++    });
++    (blocks, tail)
++}
++
++fn complex_chunks<const RS: usize, const IS: usize>(
++    real: &[f64],
++    imaginary: &[f64],
++    columns: usize,
++) -> f64 {
++    let mut partials = [0.0; PARTIALS];
++    let (real, re_tail) = component_parts::<RS>(real, columns);
++    let (imaginary, im_tail) = component_parts::<IS>(imaginary, columns);
++    for (re, im) in real.zip(imaginary) {
++        for (lane, partial) in partials.iter_mut().enumerate() {
++            let re = re[lane * RS];
++            let im = im[lane * IS];
++            *partial += re * re + im * im;
++        }
++    }
++    for (lane, (&re, &im)) in re_tail
++        .iter()
++        .step_by(RS)
++        .zip(im_tail.iter().step_by(IS))
++        .enumerate()
++    {
++        partials[lane] += re * re + im * im;
++    }
++    merge(partials)
++}
++
++fn ordered_complex_row(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 {
++    crate::reduce::complex_energy(
++        (0..real.columns()).map(|column| [real.value(row, column), imaginary.value(row, column)]),
++    )
++}
++
++/// Complex squared energies from independently laid-out checked components.
++///
++/// Form `RN(RN(re*re)+RN(im*im))` at each logical column, then use the same
++/// 32-residue/five-level merge as [`distance_energy`]. Strides, alignment,
++/// neighboring rows and features do not change a row's selected bits.
++/// Empty rows produce positive zero. No input-sized temporary or packing is
++/// used; native pairs can use the existing safe flattened component views.
++///
++/// Each row independently uses its finite tree result when its column count
++/// is at most `2^58-256`. Otherwise that row is evaluated by the ordered
++/// [`crate::reduce::complex_energy`] owner. First original NaN precedence is
++/// logical column order, real before imaginary. Original sign/signaling bits
++/// are retained by that owner. A finite ordered fallback does not inherit the
++/// accelerated error budget; see `docs/fast-reductions.md`.
++///
++/// Work is O(rows * columns + rows), with constant stack storage and no
++/// allocation. Each row can require one ordered recomputation.
++///
++/// # Errors
++///
++/// [`ReductionError::Shape`] for unequal component shapes or an output/row
++/// length mismatch. All checks precede writes; the entire output is unchanged.
++pub fn complex_energy_rows_into(
++    real: RowBatch<'_>,
++    imaginary: RowBatch<'_>,
++    out: &mut [f64],
++) -> Result<(), ReductionError> {
++    if real.rows() != imaginary.rows()
++        || real.columns() != imaginary.columns()
++        || out.len() != real.rows()
++    {
++        return Err(ReductionError::Shape);
++    }
++    if real.columns() == 0 {
++        out.fill(0.0);
++        return Ok(());
++    }
++    let length_ok = supported_length(real.columns());
++    for (row, value) in out.iter_mut().enumerate() {
++        if length_ok {
++            let fast = complex_core(real, imaginary, row);
++            if fast.is_finite() {
++                *value = fast;
++                continue;
++            }
++        }
++        *value = ordered_complex_row(real, imaginary, row);
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/docs/fast-reductions.md b/docs/fast-reductions.md
+new file mode 100644
+index 0000000..147616e
+--- /dev/null
++++ b/docs/fast-reductions.md
+@@ -0,0 +1,149 @@
++# Fixed-grouped fast squared energies
++
++`fast::reduce::distance_energy(x, y)` and
++`fast::reduce::complex_energy_rows_into(real, imaginary, out)` opt into a
++fixed-grouped reduction with a **piecewise, per-output** numerical contract.
++They do not change the existing ordered APIs or their identities.
++
++## Arithmetic and representation
++
++With `RN` denoting binary64 round-to-nearest, ties-to-even, form:
++
++```text
++D term: RN(RN(x[i] - y[i])²)
++E term: RN(y[i]²)
++C term: RN(RN(re[i]²) + RN(im[i]²))
++```
++
++Initialize 32 positive-zero partials. Logical term `i` is added to partial
++`i mod 32`, in logical input order. Merge adjacent partials in levels with
++strides 1, 2, 4, 8 and 16. Tail terms enter their residues before merging.
++Products and additions round separately; there is no FMA, compensation,
++rescaling, serial post-merge tail or feature-dependent grouping.
++
++The paired API borrows equal-length slices. Complex rows reuse `reduce::RowBatch`;
++the two views must have equal logical shapes, but can have independent storage
++and strides. Existing safe flattened native-pair views, split storage,
++column-major rows, zero strides and overlapping read-only rows are supported.
++No input packing or input-sized intermediate is introduced. Shape checks
++precede evaluation/output writes, and an invalid shape leaves all output
++storage unchanged.
++
++The graph is independent of ISA width, features, alignment and representation.
++A row's result does not depend on other rows. The kernels take O(n) work per
++reduction and O(1) stack storage (32 partials per output), with no allocation.
++
++Complex rows preserve a minimal borrowed storage span after the existing
++checked-view validation. Component strides 1 and 2 use complete logical
++32-term blocks; independent stride pairings are supported. Each block borrows
++only through its last indexed component, including the terminal block. An
++empty tail forms no one-past physical offset; a nonempty tail starts at its
++first logical component. Remaining terms enter their residues before merging. Other
++strides use bounded iteration; a zero stride repeats its single component.
++`formal/fast/FastReduceAccess.v` proves the span/index and chunk/tail mapping
++to the same entry/tree, not a different numerical grouping.
++
++## Certificate and selection
++
++For nonempty length `n`, define
++
++```text
++K(n) = 1 + ceil(log2 n)    for n < 32
++       ceil(n/32) + 5     otherwise.
++```
++
++Zero initial additions and merges with empty partials are exact. Their pruning
++in the proof, not a different runtime grouping, explains the short-input depth.
++
++The common length premise is `(K(n)+2)u < 1`, for `u=2^-53`. It holds exactly
++through `n=2^58-256`. Under that premise, each **finite computed tree root**
++certifies all relevant intermediates and original operands finite. Product
++underflow is included in the bound; there is no magnitude-screening window.
++
++Each output selects its own certified tree result. An output failing its
++certificate uses the corresponding existing ordered owner. D and E share at
++most one ordered recomputation, but a failed D does not replace a certified E
++with ordered E, and conversely. E's selected bits depend only on y and valid
++shape/length, not on x or D's certificate. Every complex row selects independently.
++Outside the length premise, the ordered owner supplies the result.
++
++The fast-scoped `EnergyPair` is intentionally distinct from the ordered
++`reduce::EnergyPair`: certified reference energy does **not** promise
++`reduce::sum_squares(y)`'s bits.
++
++## Bounds, by selected domain
++
++Let `lambda=2^-1075`, `eta=2^-1074`, and `gamma_k=ku/(1-ku)`. Lambda is an
++exact-real analysis constant, not a representable binary64 literal. All targets
++below use original exact input encodings, before subtraction/product rounding.
++
++| Output | Exact target | Certified fast absolute error |
++| --- | --- | --- |
++| D | `Σ(x[i]-y[i])²` | `gamma_(K+2)*D + n*lambda*(1+gamma_(K-1))` |
++| E | `Σy[i]²` | `gamma_K*E + n*lambda*(1+gamma_(K-1))` |
++| C | `Σ(re[i]²+im[i]²)` | `gamma_(K+1)*C + n*eta*(1+gamma_K)` |
++
++For an **ordered fallback**, the corresponding established ordered bound
++applies instead, under its own finite-output and length hypotheses:
++
++| Output | Length hypothesis | Ordered absolute error |
++| --- | --- | --- |
++| D | `(n+2)u < 1` | `gamma_(n+2)*D + n*lambda*(1+gamma_(n-1))` |
++| E | `n*u < 1` | `gamma_n*E + n*lambda*(1+gamma_(n-1))` |
++| C | `(n+1)u < 1` | `gamma_(n+1)*C + n*eta*(1+gamma_n)` |
++
++These quantitative bounds require the relevant finite originals/result.
++Outside those hypotheses, established ordered arithmetic and special-value
++semantics remain, but no general quantitative arithmetic budget is established
++here. Empty results are exact positive zero. Product underflow can dominate,
++so a uniform relative-error or faithful-rounding claim is not made.
++
++**A finite returned value does not imply certification.** A finite-input tree
++can overflow while ordered accumulation stays finite. That finite fallback
++can lie outside the fast budget. Conversely, a certified finite tree need not
++match the ordered overflow behavior. The tighter comparative guarantee is not
++a universal guarantee about every finite result of this API.
++
++For example, at n=4096 take `y[0]=next_down(2^512)`, other y values `2^484`,
++`x[0]=2^512`, and other x values `next_up(2^484)`. The E tree overflows, while
++ordered E remains finite. D is independently certified and retains its tree
++bits. Returning the whole ordered pair would incorrectly discard that D.
++
++## Special values and fallback work
++
++Empty/all-zero squared energies are positive zero. Relevant NaN/infinite inputs
++cannot satisfy a finite-root certificate. The existing owner restores the first
++original NaN by logical index, x before y for D and real before imaginary for C,
++preserving sign and signaling payload. E considers only y. Arithmetic-created
++NaNs with no relevant original NaN use the existing canonical NaN.
++
++Fallback can add a full ordered pass and the owner's payload scans. There is
++no implicit fallback-cost ceiling or claim that this work is free.
++
++## Derivation and reference boundary
++
++The analysis uses the repository's ordinary round-to-nearest error model and
++nonnegative summation graphs, based on the notation in Ogita, Rump and Oishi,
++“Accurate sum and dot product”, SIAM J. Sci. Comput. 26(6), 1955–1988, 2005,
++§2. It does not use a compensated or scaled-norm theorem.
++
++Each product contributes a relative rounding factor and at most lambda of
++absolute underflow error. The longest product-to-root path bounds relative
++amplification. There are n product leaves for E/D and 2n for C. Rounded
++subtraction contributes two relative factors when squared; those precede
++product formation and do not shift the product-underflow amplification.
++
++The selected reference arithmetic is the pinned, single-threaded OpenBLAS
++`66d8c04a4bf3ca06164204c765e59f0339307634` VORTEXM4/Haswell/SkylakeX direct
++self-dot and subtract-then-self-dot compositions. Pair and split representations
++use their corresponding direct reductions. Native ABI/addressability,
++rounding-environment and finite-intermediate hypotheses stay explicit.
++The certified fast budgets are no weaker on the common admitted domains;
++this is not a pointwise superiority claim or a claim about ordered fallbacks.
++
++OpenBLAS BSD-3-Clause source was consulted to model those reference arithmetic
++graphs. No OpenBLAS runtime implementation is copied into these kernels.
++The library implementation uses first-party arithmetic and checked views.
++Reference-source/codegen/model evidence does not establish native x86 execution,
++and neither proof nor sampled accuracy establishes speed. Performance evidence
++and qualification scope are recorded in the owning issue, not inferred here.
+diff --git a/formal/fast/FastReduceArmDepths.v b/formal/fast/FastReduceArmDepths.v
+new file mode 100644
+index 0000000..3b9462a
+--- /dev/null
++++ b/formal/fast/FastReduceArmDepths.v
+@@ -0,0 +1,74 @@
++(** Auxiliary integer comparisons for the admitted ARM reference graphs.
++    H is an intermediate envelope, not an implementation of a public API. *)
++From Coq Require Import ZArith Lia.
++Open Scope Z_scope.
++
++Definition H n :=
++  if n <? 16 then
++    if n <=? 1 then 1 else
++    if n <=? 2 then 2 else
++    if n <=? 4 then 3 else
++    if n <=? 8 then 4 else 5
++  else (n+15)/16+4.
++Definition hd n := if n <? 32 then n else 2*(n/32)+4+n mod 32.
++Definition hz n := if n <? 8 then 2*n else 2*(n/8)+3+2*(n mod 8).
++
++Lemma div_bounds n d : 0 < d ->
++  n = d*(n/d)+n mod d /\ 0 <= n mod d < d.
++Proof. intros D. split; [apply Z.div_mod; lia | apply Z.mod_pos_bound; lia]. Qed.
++
++Ltac small_H :=
++  repeat match goal with
++  | |- context [if ?a <=? ?b then _ else _] =>
++      destruct (Z.leb_spec a b)
++  | |- context [if ?a <? ?b then _ else _] =>
++      destruct (Z.ltb_spec a b)
++  end.
++
++Lemma H_le_n n : 0 < n -> H n <= n.
++Proof.
++  intros N. unfold H. small_H; try lia.
++  destruct (div_bounds (n+15) 16 ltac:(lia)) as [D R]. lia.
++Qed.
++
++Theorem energy_depth_le_reference n : 0 < n -> H n <= hd n.
++Proof.
++  intros N. unfold hd. destruct (Z.ltb_spec n 32).
++  - apply H_le_n, N.
++  - unfold H. destruct (Z.ltb_spec n 16); [lia |].
++    destruct (div_bounds n 32 ltac:(lia)) as [D R].
++    destruct (div_bounds (n+15) 16 ltac:(lia)) as [C S].
++    destruct (Z.eq_dec (n mod 32) 0).
++    + lia.
++    + nia.
++Qed.
++
++Theorem complex_depth_le_flat n : 0 < n -> H n+1 <= hd (2*n).
++Proof.
++  intros N. unfold hd. destruct (Z.ltb_spec (2*n) 32).
++  - pose proof (H_le_n n N). lia.
++  - unfold H. destruct (Z.ltb_spec n 16); [lia |].
++    destruct (div_bounds (2*n) 32 ltac:(lia)) as [D R].
++    destruct (div_bounds (n+15) 16 ltac:(lia)) as [C S].
++    assert (1 <= (2*n)/32) by lia.
++    destruct (Z.eq_dec ((2*n) mod 32) 0); nia.
++Qed.
++
++Theorem complex_depth_le_split n : 0 < n -> H n+1 <= hd n+1.
++Proof. intros N. pose proof (energy_depth_le_reference n N). lia. Qed.
++
++Theorem complex_depth_le_conjugate n : 0 < n -> H n+1 <= hz n.
++Proof.
++  intros N. unfold hz. destruct (Z.ltb_spec n 8).
++  - pose proof (H_le_n n N). lia.
++  - destruct (div_bounds n 8 ltac:(lia)) as [D R].
++    unfold H. destruct (Z.ltb_spec n 16).
++    + small_H; lia.
++    + destruct (div_bounds (n+15) 16 ltac:(lia)) as [C S].
++      assert (2 <= n/8) by lia.
++      assert ((n+15)/16 <= n/8) by lia.
++      lia.
++Qed.
++
++Theorem distance_depth_le_reference n : 0 < n -> H n+2 <= hd n+2.
++Proof. intros N. pose proof (energy_depth_le_reference n N). lia. Qed.
+diff --git a/formal/fast/FastReduceBinary.v b/formal/fast/FastReduceBinary.v
+new file mode 100644
+index 0000000..0733143
+--- /dev/null
++++ b/formal/fast/FastReduceBinary.v
+@@ -0,0 +1,231 @@
++From Coq Require Import Reals ZArith Lia List FunctionalExtensionality.
++From Binary64 Require Import IEEE64 Binary64Add Binary64Mul Reduce Energy.
++Require Import FastReduceGraph FastReduceTree FastReduceBounds.
++Import ListNotations.
++Open Scope R_scope.
++
++Inductive tree (A : Type) :=
++| Tzero
++| Tleaf (a : A)
++| Tadd (left right : tree A).
++Arguments Tzero {A}.
++Arguments Tleaf {A} _.
++Arguments Tadd {A} _ _.
++
++Fixpoint evaluate {A} (term : A->f64) (t : tree A) : f64 :=
++  match t with
++  | Tzero => zero
++  | Tleaf a => term a
++  | Tadd a b => fadd (evaluate term a) (evaluate term b)
++  end.
++Fixpoint normalize {A} (leaf : A->graph) (t : tree A) : graph :=
++  match t with
++  | Tzero => Gzero
++  | Tleaf a => leaf a
++  | Tadd a b => sadd (normalize leaf a) (normalize leaf b)
++  end.
++Fixpoint all {A} (P : A->Prop) (t : tree A) : Prop :=
++  match t with
++  | Tzero => True
++  | Tleaf a => P a
++  | Tadd a b => all P a /\ all P b
++  end.
++
++Definition tstate A := Z->tree A.
++Definition tinitial {A} : tstate A := fun _=>Tzero.
++Definition tupdate {A} (s : tstate A) i a : tstate A :=
++  fun r=>if Z.eqb r i then Tadd (s r) (Tleaf a) else s r.
++Fixpoint tfeed {A} i (xs : list A) (s : tstate A) : tstate A :=
++  match xs with
++  | [] => s
++  | a::rest => tfeed (i+1)%Z rest (tupdate s (i mod 32)%Z a)
++  end.
++Fixpoint tmerge {A} levels (s : tstate A) start : tree A :=
++  match levels with
++  | O => s start
++  | S k => Tadd (tmerge k s start) (tmerge k s (start+2^Z.of_nat k)%Z)
++  end.
++Definition reduction_tree {A} (xs : list A) := tmerge 5 (tfeed 0 xs tinitial) 0.
++Definition core {A} (term : A->f64) xs := evaluate term (reduction_tree xs).
++
++Fixpoint leaves {A} (t : tree A) :=
++  match t with Tzero=>[] | Tleaf a=>[a] | Tadd a b=>leaves a++leaves b end.
++Fixpoint bucket_order {A} i r (xs : list A) :=
++  match xs with
++  | [] => []
++  | a::rest =>
++    if Z.eqb r (i mod 32) then a::bucket_order (i+1)%Z r rest
++    else bucket_order (i+1)%Z r rest
++  end.
++
++Theorem within_residue_order {A} (xs : list A) :
++  forall i s r, leaves (tfeed i xs s r)=leaves (s r)++bucket_order i r xs.
++Proof.
++  induction xs as [|a rest IH]; intros i s r; cbn [tfeed bucket_order].
++  - now rewrite app_nil_r.
++  - rewrite IH. unfold tupdate.
++    destruct (Z.eqb r (i mod 32)); cbn [leaves].
++    + now rewrite <- app_assoc.
++    + reflexivity.
++Qed.
++
++Lemma normalize_feed {A} (leaf : A->graph) xs :
++  forall i s r, normalize leaf (tfeed i xs s r)=
++    feed i (map leaf xs) (fun j=>normalize leaf (s j)) r.
++Proof.
++  induction xs as [|a rest IH]; intros i s r; cbn [tfeed feed map].
++  - reflexivity.
++  - rewrite IH.
++    assert ((fun j=>normalize leaf (tupdate s (i mod 32)%Z a j))=
++      update (fun j=>normalize leaf (s j)) (i mod 32)%Z (leaf a)).
++    { apply functional_extensionality. intros j. unfold tupdate,update.
++      destruct (Z.eqb j (i mod 32)); reflexivity. }
++    now rewrite H.
++Qed.
++
++Lemma normalize_merge {A} (leaf : A->graph) levels s :
++  forall start, normalize leaf (tmerge levels s start)=
++    merge levels (fun j=>normalize leaf (s j)) start.
++Proof.
++  induction levels; intros start; cbn [tmerge merge normalize].
++  - reflexivity.
++  - now rewrite !IHlevels.
++Qed.
++
++Theorem normalize_reduction {A} (leaf : A->graph) xs :
++  normalize leaf (reduction_tree xs)=reduction (map leaf xs).
++Proof.
++  unfold reduction_tree,reduction. rewrite normalize_merge.
++  assert ((fun j=>normalize leaf (tfeed 0 xs tinitial j))=
++    feed 0 (map leaf xs) initial).
++  { apply functional_extensionality. intros j. apply normalize_feed. }
++  now rewrite H.
++Qed.
++
++Lemma evaluate_real {A} (term : A->f64) (leaf : A->graph) :
++  (forall a, finite (term a) -> B (term a)=value (leaf a)) ->
++  forall t, finite (evaluate term t) ->
++    B (evaluate term t)=value (normalize leaf t).
++Proof.
++  intros L t. induction t; intros F; cbn [evaluate normalize] in *.
++  - reflexivity.
++  - apply L,F.
++  - destruct (fadd_inv _ _ F) as [Fa [Fb E]].
++    rewrite E, (IHt1 Fa), (IHt2 Fb), sadd_value. reflexivity.
++Qed.
++
++Lemma evaluate_finite {A} (term : A->f64) t :
++  finite (evaluate term t) -> all (fun a=>finite (term a)) t.
++Proof.
++  induction t; intros F; cbn [evaluate all] in *; auto.
++  destruct (fadd_inv _ _ F) as [Fa [Fb _]]. split; auto.
++Qed.
++
++Lemma tfeed_all_inv {A} (P : A->Prop) xs :
++  forall i s, (forall r, (0<=r<32)%Z -> all P (tfeed i xs s r)) ->
++  (forall r, (0<=r<32)%Z -> all P (s r)) /\ Forall P xs.
++Proof.
++  induction xs as [|a rest IH]; intros i s F; cbn [tfeed] in F.
++  - split; [exact F | constructor].
++  - destruct (IH (i+1)%Z (tupdate s (i mod 32)%Z a) F) as [U R].
++    assert (I : (0<=i mod 32<32)%Z) by (apply Z.mod_pos_bound; lia).
++    pose proof (U _ I) as At. unfold tupdate in At.
++    rewrite Z.eqb_refl in At. cbn [all] in At.
++    split.
++    + intros r Rg. specialize (U r Rg). unfold tupdate in U.
++      destruct (Z.eqb_spec r (i mod 32)); [subst r; tauto | exact U].
++    + constructor; tauto.
++Qed.
++
++Lemma tmerge_all_inv {A} (P : A->Prop) (s : tstate A) :
++  all P (tmerge 5 s 0) -> forall r, (0<=r<32)%Z -> all P (s r).
++Proof.
++  cbn [tmerge all]. intros H r R.
++  repeat match goal with
++  | H : context [s ?i] |- _ =>
++    let j := eval vm_compute in i in progress (change (s i) with (s j) in H)
++  end.
++  index_cases r 0%Z 32%nat ltac:(tauto).
++Qed.
++
++Theorem core_finite_terms {A} (term : A->f64) xs :
++  finite (core term xs) -> Forall (fun a=>finite (term a)) xs.
++Proof.
++  intros F. apply evaluate_finite in F.
++  pose proof (tmerge_all_inv (fun a=>finite (term a)) (tfeed 0 xs tinitial) F) as All.
++  exact (proj2 (tfeed_all_inv (fun a=>finite (term a)) xs 0 tinitial All)).
++Qed.
++
++Theorem core_real {A} (term : A->f64) (leaf : A->graph) xs :
++  (forall a, finite (term a) -> B (term a)=value (leaf a)) ->
++  finite (core term xs) ->
++  B (core term xs)=value (reduction (map leaf xs)).
++Proof.
++  intros L F. unfold core in *.
++  rewrite (evaluate_real term leaf L (reduction_tree xs) F),normalize_reduction.
++  reflexivity.
++Qed.
++
++Local Opaque reduction_tree.
++
++Definition square64 y := fmul y y.
++Definition E64 := core square64.
++Definition D64 := core distance_term64.
++Definition C64 := core complex_term64.
++
++Theorem E64_real ys : finite (E64 ys) ->
++  B (E64 ys)=value (e_graph (values ys)).
++Proof.
++  intros F. unfold e_graph,values. rewrite map_map.
++  apply (core_real square64 (fun y=>e_leaf (B y)) ys); [|exact F].
++  intros y Y. exact (proj2 (proj2 (fmul_inv y y Y))).
++Qed.
++Theorem D64_real xs : finite (D64 xs) ->
++  B (D64 xs)=value (d_graph (pairs xs)).
++Proof.
++  intros F. unfold d_graph,pairs. rewrite map_map.
++  apply (core_real distance_term64 (fun p=>d_leaf (B (fst p),B (snd p))) xs);
++    [|exact F].
++  intros p P. apply distance_term64_real,P.
++Qed.
++Theorem C64_real xs : finite (C64 xs) ->
++  B (C64 xs)=value (c_graph (pairs xs)).
++Proof.
++  intros F. unfold c_graph,pairs. rewrite map_map.
++  apply (core_real complex_term64 (fun p=>c_leaf (B (fst p),B (snd p))) xs);
++    [|exact F].
++  intros p P. apply complex_term64_real,P.
++Qed.
++
++Theorem E64_original_finite ys : finite (E64 ys) -> Forall (fun y=>finite y) ys.
++Proof.
++  intros F. pose proof (core_finite_terms square64 ys F) as Terms.
++  eapply Forall_impl; [|exact Terms]. intros y Y.
++  exact (proj1 (fmul_inv y y Y)).
++Qed.
++
++Theorem D64_original_finite xs : finite (D64 xs) ->
++  Forall (fun p=>finite (fst p)/\finite (snd p)) xs.
++Proof.
++  intros F. pose proof (core_finite_terms distance_term64 xs F) as Terms.
++  eapply Forall_impl; [|exact Terms]. intros p P.
++  unfold distance_term64 in P.
++  destruct (fmul_inv _ _ P) as [D _].
++  destruct (fsub_inv _ _ D) as [X [Y _]]. tauto.
++Qed.
++
++Theorem C64_original_finite xs : finite (C64 xs) ->
++  Forall (fun p=>finite (fst p)/\finite (snd p)) xs.
++Proof.
++  intros F. pose proof (core_finite_terms complex_term64 xs F) as Terms.
++  eapply Forall_impl; [|exact Terms]. intros p P.
++  unfold complex_term64 in P.
++  destruct (fadd_inv _ _ P) as [X [Y _]].
++  split; [exact (proj1 (fmul_inv _ _ X)) | exact (proj1 (fmul_inv _ _ Y))].
++Qed.
++
++Print Assumptions core_finite_terms.
++Print Assumptions within_residue_order.
++Print Assumptions E64_real.
++Print Assumptions D64_real.
++Print Assumptions C64_real.
+diff --git a/formal/fast/FastReduceBounds.v b/formal/fast/FastReduceBounds.v
+new file mode 100644
+index 0000000..b5faa82
+--- /dev/null
++++ b/formal/fast/FastReduceBounds.v
+@@ -0,0 +1,186 @@
++From Coq Require Import Reals ZArith Lia Lra List.
++From Flocq Require Import Core.
++From Binary64 Require Import Binary64Add Reduce Energy.
++Require Import FastReduceGraph FastReduceTree FastReduceDepths.
++Import ListNotations.
++Open Scope R_scope.
++
++Definition height {A : Type} (xs : list A) :=
++  Z.to_nat (K (Z.of_nat (length xs))).
++Definition e_leaf y := Gproduct (y*y).
++Definition c_leaf (p : R*R) :=
++  Gadd (Gproduct (fst p*fst p)) (Gproduct (snd p*snd p)).
++Definition d_leaf (p : R*R) :=
++  Gproduct (difference_square (fst p) (snd p)).
++Definition e_graph xs := reduction (map e_leaf xs).
++Definition c_graph xs := reduction (map c_leaf xs).
++Definition d_graph xs := reduction (map d_leaf xs).
++Definition e_target xs := total (map (fun y=>y*y) xs).
++Definition c_target xs := total (map complex_exact xs).
++Definition d_rounded xs := total (map (fun p=>difference_square (fst p) (snd p)) xs).
++Definition d_target xs := total (map distance_exact xs).
++
++Lemma instantiated_depth {A} (leaf : A->graph) extra xs :
++  (0<=extra)%Z -> (forall a, gd (leaf a)=(extra+1)%Z) ->
++  (depth (reduction (map leaf xs))<=height xs+Z.to_nat extra)%nat.
++Proof.
++  intros X L. destruct xs as [|a rest].
++  - cbn [map reduction feed merge sadd initial depth height K].
++    lia.
++  - assert (F : Forall (fun g=>gd g=(extra+1)%Z) (map leaf (a::rest))).
++    { apply Forall_forall. intros g H.
++      apply in_map_iff in H as [v [<- _]]. apply L. }
++    pose proof (reduction_depth _ extra X F ltac:(discriminate)) as D.
++    rewrite map_length in D. unfold gd in D.
++    assert (K0 : (0<=K (Z.of_nat (length (a::rest))))%Z).
++    { unfold K. FastReduceArmDepths.small_H; try lia.
++      destruct (FastReduceArmDepths.div_bounds (Z.of_nat (length (a::rest))+31) 32
++        ltac:(lia)) as [Q R]. lia. }
++    apply Nat2Z.inj_le. unfold height. rewrite Nat2Z.inj_add, !Z2Nat.id by lia.
++    exact D.
++Qed.
++
++Lemma e_depth xs : (depth (e_graph xs)<=height xs)%nat.
++Proof.
++  pose proof (instantiated_depth e_leaf 0 xs ltac:(lia) ltac:(intros; reflexivity)).
++  unfold e_graph. cbn [Z.to_nat] in H. lia.
++Qed.
++Lemma c_depth xs : (depth (c_graph xs)<=height xs+1)%nat.
++Proof.
++  exact (instantiated_depth c_leaf 1 xs ltac:(lia) ltac:(intros; reflexivity)).
++Qed.
++Lemma d_depth xs : (depth (d_graph xs)<=height xs)%nat.
++Proof.
++  pose proof (instantiated_depth d_leaf 0 xs ltac:(lia) ltac:(intros; reflexivity)).
++  unfold d_graph. cbn [Z.to_nat] in H. lia.
++Qed.
++
++Lemma e_count xs : products (e_graph xs)=length xs.
++Proof.
++  unfold e_graph. rewrite reduction_products.
++  induction xs; cbn [map fold_right e_leaf products length]; lia.
++Qed.
++Lemma d_count xs : products (d_graph xs)=length xs.
++Proof.
++  unfold d_graph. rewrite reduction_products.
++  induction xs; cbn [map fold_right d_leaf products length]; lia.
++Qed.
++Lemma c_count xs : products (c_graph xs)=(2*length xs)%nat.
++Proof.
++  unfold c_graph. rewrite reduction_products.
++  induction xs; cbn [map fold_right c_leaf products length]; lia.
++Qed.
++
++Lemma e_exact xs : target (e_graph xs)=e_target xs.
++Proof. unfold e_graph,e_target. rewrite reduction_target,map_map. reflexivity. Qed.
++Lemma d_exact xs : target (d_graph xs)=d_rounded xs.
++Proof. unfold d_graph,d_rounded. rewrite reduction_target,map_map. reflexivity. Qed.
++Lemma c_exact xs : target (c_graph xs)=c_target xs.
++Proof. unfold c_graph,c_target. rewrite reduction_target,map_map. reflexivity. Qed.
++
++Lemma e_positive xs : positive (e_graph xs).
++Proof.
++  apply reduction_positive, Forall_forall. intros g H.
++  apply in_map_iff in H as [y [<- _]]. cbn [e_leaf positive]. nra.
++Qed.
++Lemma c_positive xs : positive (c_graph xs).
++Proof.
++  apply reduction_positive, Forall_forall. intros g H.
++  apply in_map_iff in H as [p [<- _]]. cbn [c_leaf positive]. split; nra.
++Qed.
++Lemma d_positive xs : positive (d_graph xs).
++Proof.
++  apply reduction_positive, Forall_forall. intros g H.
++  apply in_map_iff in H as [p [<- _]].
++  unfold d_leaf. cbn [positive]. unfold difference_square. nra.
++Qed.
++
++Lemma graph_bound_at g h : positive g -> (depth g<=h)%nat -> INR h*u<1 ->
++  Rabs(value g-target g)<=gamma h*target g+allowance h (products g).
++Proof.
++  intros P D H.
++  assert (D0 : INR (depth g)*u<1).
++  { eapply Rle_lt_trans; [apply ku_mono,D | exact H]. }
++  pose proof (positive_graph_bound g P D0).
++  pose proof (gamma_mono _ _ D H).
++  pose proof (allowance_monotone _ _ (products g) D H).
++  pose proof (target_positive g P). nra.
++Qed.
++
++Theorem E_bound xs : INR (height xs)*u<1 ->
++  Rabs(value (e_graph xs)-e_target xs)<=
++    gamma (height xs)*e_target xs+allowance (height xs) (length xs).
++Proof.
++  intros H. pose proof (graph_bound_at _ _ (e_positive xs) (e_depth xs) H).
++  now rewrite e_exact,e_count in H0.
++Qed.
++Theorem C_bound xs : INR (height xs+1)*u<1 ->
++  Rabs(value (c_graph xs)-c_target xs)<=
++    gamma (height xs+1)*c_target xs+allowance (height xs+1) (2*length xs).
++Proof.
++  intros H. pose proof (graph_bound_at _ _ (c_positive xs) (c_depth xs) H).
++  now rewrite c_exact,c_count in H0.
++Qed.
++
++Lemma subtraction_targets xs :
++  Forall (fun p=>fmtF (fst p)/\fmtF (snd p)) xs ->
++  Rabs(d_rounded xs-d_target xs)<=gamma 2*d_target xs.
++Proof.
++  intros F.
++  assert (P : Forall (fun p=>0<=distance_exact p /\
++    Rabs(difference_square (fst p) (snd p)-distance_exact p)<=
++      gamma 2*distance_exact p+0) xs).
++  { eapply Forall_impl; [|exact F]. intros [x y] [X Y].
++    split; [change (0<=(x-y)*(x-y)); apply Rle_0_sqr |].
++    pose proof (difference_square_bound x y X Y).
++    unfold distance_exact. cbn [fst snd]. lra. }
++  assert (G : 0<=gamma 2) by (apply gamma_pos; unfold u; cbn [INR]; lra).
++  pose proof (terms_bounds (fun p=>difference_square (fst p) (snd p))
++    distance_exact xs (gamma 2) 0 G ltac:(lra) P) as [E _].
++  unfold d_rounded,d_target. nra.
++Qed.
++
++Theorem D_bound xs :
++  Forall (fun p=>fmtF (fst p)/\fmtF (snd p)) xs ->
++  INR (height xs+2)*u<1 ->
++  Rabs(value (d_graph xs)-d_target xs)<=
++    gamma (height xs+2)*d_target xs+allowance (height xs) (length xs).
++Proof.
++  intros F H.
++  assert (H0 : INR (height xs)*u<1).
++  { eapply Rle_lt_trans; [apply ku_mono with (k:=(height xs+2)%nat); lia | exact H]. }
++  pose proof (graph_bound_at _ _ (d_positive xs) (d_depth xs) H0) as E.
++  rewrite d_exact,d_count in E.
++  apply (subtraction_composition (height xs) (length xs) _ (d_rounded xs) _).
++  - unfold d_target. apply total_nonnegative, Forall_forall.
++    intros [x y] _. change (0<=(x-y)*(x-y)). apply Rle_0_sqr.
++  - exact H.
++  - apply subtraction_targets,F.
++  - exact E.
++Qed.
++
++Theorem budget_dominance h k m t :
++  (h<=k)%nat -> 0<=t -> INR k*u<1 ->
++  gamma h*t+allowance h m<=gamma k*t+allowance k m.
++Proof.
++  intros HK T K.
++  pose proof (gamma_mono h k HK K).
++  pose proof (allowance_monotone h k m HK K). nra.
++Qed.
++
++Theorem distance_budget_dominance h k m t :
++  (h<=k)%nat -> 0<=t -> INR (k+2)*u<1 ->
++  gamma (h+2)*t+allowance h m<=gamma (k+2)*t+allowance k m.
++Proof.
++  intros HK T K.
++  assert (K0 : INR k*u<1).
++  { eapply Rle_lt_trans; [apply ku_mono with (k:=(k+2)%nat); lia|exact K]. }
++  pose proof (gamma_mono (h+2) (k+2) ltac:(lia) K).
++  pose proof (allowance_monotone h k m HK K0). nra.
++Qed.
++
++Print Assumptions E_bound.
++Print Assumptions C_bound.
++Print Assumptions D_bound.
++Print Assumptions budget_dominance.
++Print Assumptions distance_budget_dominance.
+diff --git a/formal/fast/FastReduceDepths.v b/formal/fast/FastReduceDepths.v
+new file mode 100644
+index 0000000..a2587e1
+--- /dev/null
++++ b/formal/fast/FastReduceDepths.v
+@@ -0,0 +1,140 @@
++(** All-length integer comparisons. Source graph correspondence is a separate
++    obligation; these are not sampled length checks. *)
++From Coq Require Import ZArith Lia.
++Require Import FastReduceArmDepths.
++Open Scope Z_scope.
++
++Definition K n :=
++  if n <=? 0 then 0 else
++  if n <? 32 then
++    if n <=? 1 then 1 else
++    if n <=? 2 then 2 else
++    if n <=? 4 then 3 else
++    if n <=? 8 then 4 else
++    if n <=? 16 then 5 else 6
++  else (n+31)/32+5.
++
++Definition avx2_dot n := if n <? 16 then n else n/16+4+n mod 16.
++Definition avx512_dot n :=
++  if n <? 16 then n else
++  if n <? 32 then 6+n mod 16 else
++  n/32+6+(n mod 32)/16+n mod 16.
++Definition strided_dot n := if n <? 4 then n else n/4+2+n mod 4.
++Definition x86_conj n := if n <? 8 then n+1 else n/8+4+n mod 8.
++
++Theorem K_le_H n : 0 < n -> K n <= H n.
++Proof.
++  intros N. unfold K, H. small_H; try lia.
++  all: try (destruct (div_bounds n 16 ltac:(lia)) as [D R];
++            destruct (div_bounds (n+31) 32 ltac:(lia)) as [E S];
++            destruct (div_bounds (n+15) 16 ltac:(lia)) as [F T]; lia).
++Qed.
++
++Theorem K_le_n n : 0 < n -> K n <= n.
++Proof. intros N. pose proof (K_le_H n N). pose proof (H_le_n n N). lia. Qed.
++
++Theorem H_le_avx2 n : 0 < n -> H n <= avx2_dot n.
++Proof.
++  intros N. unfold avx2_dot. destruct (Z.ltb_spec n 16).
++  - apply H_le_n, N.
++  - unfold FastReduceArmDepths.H. destruct (Z.ltb_spec n 16); [lia |].
++    destruct (div_bounds n 16 ltac:(lia)) as [D R].
++    destruct (div_bounds (n+15) 16 ltac:(lia)) as [E S].
++    destruct (Z.eq_dec (n mod 16) 0); lia.
++Qed.
++
++Theorem K_le_avx2 n : 0 < n -> K n <= avx2_dot n.
++Proof. intros N. pose proof (K_le_H n N). pose proof (H_le_avx2 n N). lia. Qed.
++
++Theorem K_le_avx512 n : 0 < n -> K n <= avx512_dot n.
++Proof.
++  intros N. unfold avx512_dot. destruct (Z.ltb_spec n 16).
++  - apply K_le_n, N.
++  - unfold K. small_H; try lia.
++    all: destruct (div_bounds n 32 ltac:(lia)) as [D R];
++         destruct (div_bounds (n+31) 32 ltac:(lia)) as [E S];
++         destruct (div_bounds n 16 ltac:(lia)) as [F T];
++         destruct (div_bounds (n mod 32) 16 ltac:(lia)) as [G U]; lia.
++Qed.
++
++Theorem H_le_strided n : 0 < n -> H n <= strided_dot n.
++Proof.
++  intros N. unfold strided_dot. destruct (Z.ltb_spec n 4).
++  - apply H_le_n, N.
++  - unfold FastReduceArmDepths.H. small_H;
++      destruct (div_bounds n 4 ltac:(lia)) as [D R];
++      destruct (div_bounds (n+15) 16 ltac:(lia)) as [E S]; lia.
++Qed.
++
++Theorem K_le_strided n : 0 < n -> K n <= strided_dot n.
++Proof. intros N. pose proof (K_le_H n N). pose proof (H_le_strided n N). lia. Qed.
++
++Theorem H_complex_le_avx2_flat n : 0 < n -> H n+1 <= avx2_dot (2*n).
++Proof.
++  intros N. unfold avx2_dot. destruct (Z.ltb_spec (2*n) 16).
++  - pose proof (H_le_n n N). lia.
++  - unfold FastReduceArmDepths.H. small_H;
++      destruct (div_bounds (2*n) 16 ltac:(lia)) as [D R];
++      destruct (div_bounds (n+15) 16 ltac:(lia)) as [E S];
++      destruct (div_bounds n 8 ltac:(lia)) as [F T]; nia.
++Qed.
++
++Theorem K_complex_le_avx512_flat n : 0 < n -> K n+1 <= avx512_dot (2*n).
++Proof.
++  intros N. unfold avx512_dot.
++  destruct (Z.ltb_spec (2*n) 16).
++  - pose proof (K_le_n n N). lia.
++  - unfold K. small_H;
++      destruct (div_bounds (2*n) 32 ltac:(lia)) as [D R];
++      destruct (div_bounds (n+31) 32 ltac:(lia)) as [E S];
++      destruct (div_bounds (2*n) 16 ltac:(lia)) as [F T];
++      destruct (div_bounds ((2*n) mod 32) 16 ltac:(lia)) as [G U]; nia.
++Qed.
++
++Theorem H_complex_le_x86_conj n : 0 < n -> H n+1 <= x86_conj n.
++Proof.
++  intros N. unfold x86_conj. destruct (Z.ltb_spec n 8).
++  - pose proof (H_le_n n N). lia.
++  - unfold FastReduceArmDepths.H. small_H;
++      destruct (div_bounds n 8 ltac:(lia)) as [D R];
++      destruct (div_bounds (n+15) 16 ltac:(lia)) as [E S]; lia.
++Qed.
++
++Theorem K_all_E n : 0 < n ->
++  K n <= hd n /\ K n <= n /\ K n <= avx2_dot n /\
++  K n <= avx512_dot n /\ K n <= strided_dot n.
++Proof.
++  intros N. repeat split.
++  - pose proof (K_le_H n N). pose proof (energy_depth_le_reference n N). lia.
++  - apply K_le_n, N.
++  - apply K_le_avx2, N.
++  - apply K_le_avx512, N.
++  - apply K_le_strided, N.
++Qed.
++
++Theorem K_all_C n : 0 < n ->
++  K n+1 <= hd (2*n) /\ K n+1 <= avx2_dot (2*n) /\
++  K n+1 <= avx512_dot (2*n) /\ K n+1 <= hz n /\
++  K n+1 <= x86_conj n /\ K n+1 <= n+1.
++Proof.
++  intros N. pose proof (K_le_H n N). repeat split.
++  - pose proof (complex_depth_le_flat n N). lia.
++  - pose proof (H_complex_le_avx2_flat n N). lia.
++  - apply K_complex_le_avx512_flat, N.
++  - pose proof (complex_depth_le_conjugate n N). lia.
++  - pose proof (H_complex_le_x86_conj n N). lia.
++  - pose proof (K_le_n n N). lia.
++Qed.
++
++Definition max_length := 2^58-256.
++Theorem length_certificate n : 0 < n ->
++  (n <= max_length <-> K n+2 < 2^53).
++Proof.
++  intros N. unfold K, max_length. small_H; try lia.
++  destruct (div_bounds (n+31) 32 ltac:(lia)) as [D R].
++  lia.
++Qed.
++
++Print Assumptions K_all_E.
++Print Assumptions K_all_C.
++Print Assumptions length_certificate.
+diff --git a/formal/fast/FastReduceEntry.v b/formal/fast/FastReduceEntry.v
+new file mode 100644
+index 0000000..4388c87
+--- /dev/null
++++ b/formal/fast/FastReduceEntry.v
+@@ -0,0 +1,202 @@
++(** Explicit per-output certificate/fallback model. This file does not assert
++    the accelerated budget for a result selected from the ordered fallback. *)
++From Coq Require Import Reals ZArith Lia Lra List Bool.
++From Flocq Require Import IEEE754.Binary IEEE754.Bits.
++From Binary64 Require Import IEEE64 Binary64Add Reduce Energy.
++Require Import FastReduceGraph FastReduceDepths FastReduceBounds FastReduceBinary.
++Import ListNotations.
++Open Scope R_scope.
++Local Opaque reduction_tree.
++
++Lemma height_map {A C} (f : A->C) xs : height (map f xs)=height xs.
++Proof. unfold height. now rewrite map_length. Qed.
++Definition length_ok {A} (xs : list A) :=
++  Z.leb (Z.of_nat (length xs)) max_length.
++Definition finiteb (v : f64) := is_finite 53 1024 v.
++
++Lemma K_nonnegative n : (0<=n)%Z -> (0<=K n)%Z.
++Proof.
++  intros N. unfold K. FastReduceArmDepths.small_H; try lia.
++  destruct (FastReduceArmDepths.div_bounds (n+31) 32 ltac:(lia)) as [D R]. lia.
++Qed.
++
++Theorem checked_length_bound {A} (xs : list A) : length_ok xs=true ->
++  INR (height xs+2)*u<1.
++Proof.
++  intros L. unfold length_ok in L. apply Z.leb_le in L.
++  destruct xs as [|a rest].
++  - change (INR 2*u<1). unfold u. cbn [INR]. lra.
++  - assert (N : (0<Z.of_nat (length (a::rest)))%Z) by (cbn [length]; lia).
++    pose proof (proj1 (length_certificate _ N) L) as H.
++    pose proof (K_nonnegative (Z.of_nat (length (a::rest))) ltac:(lia)) as Pos.
++    assert (I : (Z.of_nat (height (a::rest)+2)<2^53)%Z).
++    { unfold height. rewrite Nat2Z.inj_add, Z2Nat.id by exact Pos.
++      cbn [Z.of_nat]. exact H. }
++    apply IZR_lt in I. rewrite <- INR_IZR_INZ in I.
++    change (INR (height (a::rest)+2)<9007199254740992) in I.
++    unfold u. lra.
++Qed.
++
++Theorem E64_bound ys : finite (E64 ys) -> length_ok ys=true ->
++  Rabs(B (E64 ys)-e_target (values ys)) <=
++    gamma (height ys)*e_target (values ys)+allowance (height ys) (length ys).
++Proof.
++  intros F L. rewrite E64_real by exact F.
++  pose proof (checked_length_bound ys L) as H.
++  assert (H0 : INR (height ys)*u<1).
++  { eapply Rle_lt_trans; [apply ku_mono with (k:=(height ys+2)%nat); lia|exact H]. }
++  pose proof (E_bound (values ys)) as E.
++  unfold values in E. rewrite height_map,map_length in E. exact (E H0).
++Qed.
++
++Theorem C64_bound xs : finite (C64 xs) -> length_ok xs=true ->
++  Rabs(B (C64 xs)-c_target (pairs xs)) <=
++    gamma (height xs+1)*c_target (pairs xs)+allowance (height xs+1) (2*length xs).
++Proof.
++  intros F L. rewrite C64_real by exact F.
++  pose proof (checked_length_bound xs L) as H.
++  assert (H0 : INR (height xs+1)*u<1).
++  { eapply Rle_lt_trans; [apply ku_mono with (k:=(height xs+2)%nat); lia|exact H]. }
++  pose proof (C_bound (pairs xs)) as E.
++  unfold pairs in E. rewrite height_map,map_length in E. exact (E H0).
++Qed.
++
++Theorem D64_bound xs : finite (D64 xs) -> length_ok xs=true ->
++  Rabs(B (D64 xs)-d_target (pairs xs)) <=
++    gamma (height xs+2)*d_target (pairs xs)+allowance (height xs) (length xs).
++Proof.
++  intros F L. rewrite D64_real by exact F.
++  pose proof (checked_length_bound xs L) as H.
++  assert (Fmt : Forall (fun p=>fmtF (fst p)/\fmtF (snd p)) (pairs xs)).
++  { apply Forall_forall. intros p P.
++    apply in_map_iff in P as [q [<- _]]. split; apply B_fmt. }
++  pose proof (D_bound (pairs xs) Fmt) as E.
++  unfold pairs in E. rewrite height_map,map_length in E. exact (E H).
++Qed.
++
++(** The nat component records the number of strong-owner invocations. *)
++Definition pair_entry (xs : list (f64*f64)) : (f64*f64)*nat :=
++  if length_ok xs then
++    let d := D64 xs in
++    let e := E64 (map snd xs) in
++    if finiteb d && finiteb e then ((d,e),0%nat)
++    else
++      let ordered := distance_energy64 xs in
++      ((if finiteb d then d else fst ordered,
++        if finiteb e then e else snd ordered),1%nat)
++  else (distance_energy64 xs,1%nat).
++Definition fast_pair xs := fst (pair_entry xs).
++
++Definition complex_entry xs : f64*nat :=
++  if length_ok xs then
++    let c := C64 xs in
++    if finiteb c then (c,0%nat) else (complex64 xs,1%nat)
++  else (complex64 xs,1%nat).
++Definition fast_complex xs := fst (complex_entry xs).
++
++Theorem at_most_one_pair_fallback xs : (snd (pair_entry xs)<=1)%nat.
++Proof.
++  unfold pair_entry. destruct (length_ok xs); [destruct (finiteb (D64 xs)&&finiteb (E64 (map snd xs)))|];
++    cbn; lia.
++Qed.
++Theorem at_most_one_complex_fallback xs : (snd (complex_entry xs)<=1)%nat.
++Proof.
++  unfold complex_entry. destruct (length_ok xs); [destruct (finiteb (C64 xs))|]; cbn; lia.
++Qed.
++
++Theorem pair_D_selection xs :
++  fst (fast_pair xs)=
++    if length_ok xs && finiteb (D64 xs) then D64 xs else distance64 xs.
++Proof.
++  unfold fast_pair,pair_entry,distance_energy64.
++  destruct (length_ok xs), (finiteb (D64 xs)), (finiteb (E64 (map snd xs)));
++    reflexivity.
++Qed.
++Theorem pair_E_selection xs :
++  snd (fast_pair xs)=
++    if length_ok xs && finiteb (E64 (map snd xs))
++    then E64 (map snd xs) else sum_squares64 (map snd xs).
++Proof.
++  unfold fast_pair,pair_entry,distance_energy64.
++  destruct (length_ok xs), (finiteb (D64 xs)), (finiteb (E64 (map snd xs)));
++    reflexivity.
++Qed.
++
++Theorem E_output_independent xs zs :
++  map snd xs=map snd zs -> snd (fast_pair xs)=snd (fast_pair zs).
++Proof.
++  intros Y. rewrite !pair_E_selection.
++  assert (L : length xs=length zs).
++  { pose proof (f_equal (@length f64) Y). now rewrite !map_length in H. }
++  unfold length_ok. rewrite L,Y. reflexivity.
++Qed.
++
++Theorem complex_selection xs :
++  fast_complex xs=
++    if length_ok xs && finiteb (C64 xs) then C64 xs else complex64 xs.
++Proof.
++  unfold fast_complex,complex_entry.
++  destruct (length_ok xs), (finiteb (C64 xs)); reflexivity.
++Qed.
++
++Theorem D_invalid_uses_owner xs : finiteb (D64 xs)=false ->
++  fst (fast_pair xs)=distance64 xs.
++Proof. intros F. rewrite pair_D_selection,F,andb_false_r. reflexivity. Qed.
++Theorem E_invalid_uses_owner xs : finiteb (E64 (map snd xs))=false ->
++  snd (fast_pair xs)=sum_squares64 (map snd xs).
++Proof. intros F. rewrite pair_E_selection,F,andb_false_r. reflexivity. Qed.
++Theorem C_invalid_uses_owner xs : finiteb (C64 xs)=false ->
++  fast_complex xs=complex64 xs.
++Proof. intros F. rewrite complex_selection,F,andb_false_r. reflexivity. Qed.
++
++Lemma pair_nan_reject term xs :
++  (forall p,either_nan p=true -> isnan (term p)=true) ->
++  existsb either_nan xs=true -> finiteb (core term xs)=false.
++Proof.
++  intros T N. destruct (finiteb (core term xs)) eqn:F; [|reflexivity].
++  exfalso. pose proof (core_finite_terms term xs F) as All.
++  apply existsb_exists in N as [p [P N]].
++  rewrite Forall_forall in All.
++  exact (nan_not_finite _ (T p N) (All p P)).
++Qed.
++
++Theorem fast_D_original_nan xs v :
++  existsb either_nan xs=true ->
++  first_nan (map fst xs) (map snd xs)=Some v ->
++  fst (fast_pair xs)=v.
++Proof.
++  intros N V. rewrite D_invalid_uses_owner.
++  - apply distance_nan; assumption.
++  - exact (pair_nan_reject distance_term64 xs distance_term_nan N).
++Qed.
++Theorem fast_C_original_nan xs v :
++  existsb either_nan xs=true ->
++  first_nan (map fst xs) (map snd xs)=Some v ->
++  fast_complex xs=v.
++Proof.
++  intros N V. rewrite C_invalid_uses_owner.
++  - apply complex_nan; assumption.
++  - exact (pair_nan_reject complex_term64 xs complex_term_nan N).
++Qed.
++
++Theorem failed_length_uses_owner xs : length_ok xs=false ->
++  fast_pair xs=distance_energy64 xs /\ fast_complex xs=complex64 xs.
++Proof.
++  intros L. unfold fast_pair,pair_entry,fast_complex,complex_entry.
++  rewrite L. split; reflexivity.
++Qed.
++
++Local Transparent reduction_tree.
++Theorem empty_fast_outputs :
++  bits_of_b64 (fst (fast_pair []))=0%Z /\
++  bits_of_b64 (snd (fast_pair []))=0%Z /\
++  bits_of_b64 (fast_complex [])=0%Z.
++Proof. vm_compute. repeat split; reflexivity. Qed.
++Local Opaque reduction_tree.
++
++Print Assumptions checked_length_bound.
++Print Assumptions D64_bound.
++Print Assumptions E_output_independent.
++Print Assumptions D_invalid_uses_owner.
++Print Assumptions fast_D_original_nan.
++Print Assumptions empty_fast_outputs.
+diff --git a/formal/fast/FastReduceGraph.v b/formal/fast/FastReduceGraph.v
+new file mode 100644
+index 0000000..ff3c7aa
+--- /dev/null
++++ b/formal/fast/FastReduceGraph.v
+@@ -0,0 +1,250 @@
++(** Nonnegative product/add/FMA graph budgets including product underflow.
++    FMA nodes model admitted external references. The fast reduction itself
++    uses only separately rounded products and additions. *)
++From Coq Require Import Reals ZArith Lia Lra Psatz.
++From Flocq Require Import Core.
++From Binary64 Require Import Binary64Add Reduce Energy.
++Open Scope R_scope.
++
++Inductive graph :=
++| Gzero
++| Gproduct (p : R)
++| Gadd (a b : graph)
++| Gfma (a : graph) (p : R).
++
++Fixpoint value (g : graph) : R :=
++  match g with
++  | Gzero => 0
++  | Gproduct p => rndF p
++  | Gadd a b => rndF (value a + value b)
++  | Gfma a p => rndF (value a + p)
++  end.
++
++Fixpoint target (g : graph) : R :=
++  match g with
++  | Gzero => 0
++  | Gproduct p => p
++  | Gadd a b => target a + target b
++  | Gfma a p => target a + p
++  end.
++
++Fixpoint products (g : graph) : nat :=
++  match g with
++  | Gzero => 0
++  | Gproduct _ => 1
++  | Gadd a b => products a + products b
++  | Gfma a _ => S (products a)
++  end.
++
++Fixpoint depth (g : graph) : nat :=
++  match g with
++  | Gzero => 0
++  | Gproduct _ => 1
++  | Gadd a b => S (Nat.max (depth a) (depth b))
++  | Gfma a _ => S (depth a)
++  end.
++
++Fixpoint positive (g : graph) : Prop :=
++  match g with
++  | Gzero => True
++  | Gproduct p => 0 <= p
++  | Gadd a b => positive a /\ positive b
++  | Gfma a p => positive a /\ 0 <= p
++  end.
++
++Definition allowance h m := INR m * lambda * (1 + gamma (Nat.pred h)).
++
++Lemma value_format g : fmtF (value g).
++Proof.
++  destruct g; simpl; try (apply generic_format_round; auto with typeclass_instances).
++  apply generic_format_0.
++Qed.
++
++Lemma target_positive g : positive g -> 0 <= target g.
++Proof. induction g; simpl; intuition; lra. Qed.
++
++Lemma zero_depth g : depth g = 0%nat -> g = Gzero.
++Proof. destruct g; simpl; intros; try discriminate; reflexivity. Qed.
++
++Lemma allowance_nonnegative h m : INR h * u < 1 -> 0 <= allowance h m.
++Proof.
++  intros H. unfold allowance.
++  assert (Hpred : INR (Nat.pred h) * u < 1).
++  { apply Rle_lt_trans with (2 := H). apply ku_mono. lia. }
++  pose proof (gamma_pos _ Hpred). pose proof lambda_pos.
++  apply Rmult_le_pos.
++  - apply Rmult_le_pos; [apply pos_INR | lra].
++  - lra.
++Qed.
++
++Lemma allowance_monotone j k m : (j <= k)%nat -> INR k * u < 1 ->
++  allowance j m <= allowance k m.
++Proof.
++  intros L H. unfold allowance.
++  assert (Hpred : INR (Nat.pred k) * u < 1).
++  { apply Rle_lt_trans with (2 := H). apply ku_mono. lia. }
++  pose proof (gamma_mono (Nat.pred j) (Nat.pred k) ltac:(lia) Hpred).
++  pose proof lambda_pos. pose proof (pos_INR m).
++  apply Rmult_le_compat_l; nra.
++Qed.
++
++Lemma allowance_step k m : (0 < k)%nat -> INR k * u < 1 ->
++  (1 + u) * allowance k m <= allowance (S k) m.
++Proof.
++  intros K H. unfold allowance. simpl Nat.pred.
++  pose proof (gamma_step (Nat.pred k)) as G.
++  replace (S (Nat.pred k)) with k in G by lia. specialize (G H).
++  pose proof lambda_pos. pose proof (pos_INR m).
++  replace ((1 + u) * (INR m * lambda * (1 + gamma (Nat.pred k))))
++    with (INR m * lambda * ((1 + u) * (1 + gamma (Nat.pred k)))) by ring.
++  apply Rmult_le_compat_l; nra.
++Qed.
++
++Lemma error_magnitude v t e : 0 <= t ->
++  Rabs (v - t) <= e -> Rabs v <= t + e.
++Proof.
++  intros T E. replace v with ((v-t)+t) by ring.
++  eapply Rle_trans; [apply Rabs_triang |].
++  rewrite (Rabs_pos_eq t) by exact T. lra.
++Qed.
++
++Theorem positive_graph_bound g : positive g -> INR (depth g) * u < 1 ->
++  Rabs (value g - target g) <=
++  gamma (depth g) * target g + allowance (depth g) (products g).
++Proof.
++  induction g as [|p|a IHa b IHb|a IH p]; intros P H.
++  - cbn [value target depth products]. rewrite gamma_0.
++    unfold allowance. cbn [INR]. rewrite Rminus_diag_eq, Rabs_R0 by reflexivity.
++    ring_simplify. lra.
++  - cbn [value target depth products] in *.
++    change (0 <= p) in P.
++    pose proof (rounding_error p) as E.
++    rewrite (Rabs_pos_eq p) in E by exact P.
++    assert (U : u <= gamma 1) by (unfold gamma, u; cbn [INR]; lra).
++    unfold allowance. cbn [Nat.pred INR]. rewrite gamma_0. nra.
++  - destruct P as [Pa Pb].
++    set (k := Nat.max (depth a) (depth b)).
++    change (INR (S k) * u < 1) in H.
++    assert (Hk : INR k * u < 1).
++    { eapply Rle_lt_trans; [apply ku_mono with (k := S k); lia | exact H]. }
++    assert (Ha : INR (depth a) * u < 1).
++    { eapply Rle_lt_trans; [apply ku_mono; unfold k; apply Nat.le_max_l | exact Hk]. }
++    assert (Hb : INR (depth b) * u < 1).
++    { eapply Rle_lt_trans; [apply ku_mono; unfold k; apply Nat.le_max_r | exact Hk]. }
++    specialize (IHa Pa Ha). specialize (IHb Pb Hb).
++    pose proof (target_positive a Pa) as Ta.
++    pose proof (target_positive b Pb) as Tb.
++    pose proof (gamma_mono (depth a) k (Nat.le_max_l _ _) Hk) as Ga.
++    pose proof (gamma_mono (depth b) k (Nat.le_max_r _ _) Hk) as Gb.
++    pose proof (allowance_monotone (depth a) k (products a) (Nat.le_max_l _ _) Hk) as Aa.
++    pose proof (allowance_monotone (depth b) k (products b) (Nat.le_max_r _ _) Hk) as Ab.
++    assert (Ea : Rabs (value a-target a) <= gamma k*target a+allowance k (products a)) by nra.
++    assert (Eb : Rabs (value b-target b) <= gamma k*target b+allowance k (products b)) by nra.
++    assert (Es : Rabs ((value a+value b)-(target a+target b)) <=
++      gamma k*(target a+target b)+allowance k (products a+products b)).
++    { replace ((value a+value b)-(target a+target b))
++        with ((value a-target a)+(value b-target b)) by ring.
++      pose proof (Rabs_triang (value a-target a) (value b-target b)).
++      unfold allowance in *. rewrite plus_INR. nra. }
++    destruct (Nat.eq_dec k 0) as [K|K].
++    { assert (Da : depth a = 0%nat) by (unfold k in K; lia).
++      assert (Db : depth b = 0%nat) by (unfold k in K; lia).
++      apply zero_depth in Da. apply zero_depth in Db. subst a b.
++      cbn [value target depth products Nat.add Nat.max].
++      rewrite Rplus_0_l, round_0 by auto with typeclass_instances.
++      unfold allowance. cbn [INR].
++      rewrite Rminus_diag_eq, Rabs_R0 by reflexivity. ring_simplify. lra. }
++    pose proof (error_magnitude (value a+value b) (target a+target b)
++      _ ltac:(lra) Es) as Mag.
++    pose proof (plus_error_u (value a) (value b) (value_format a) (value_format b)) as Round.
++    pose proof (allowance_step k (products a+products b) ltac:(lia) Hk) as As.
++    pose proof (gamma_step k H) as Gs. pose proof u_pos as U.
++    cbn [value target products depth]. fold k.
++    replace (rndF (value a+value b)-(target a+target b))
++      with ((rndF (value a+value b)-(value a+value b))+
++            ((value a+value b)-(target a+target b))) by ring.
++    eapply Rle_trans; [apply Rabs_triang |]. nra.
++  - destruct P as [Pa Pp]. cbn [value target products depth] in *.
++    assert (Ha : INR (depth a) * u < 1).
++    { eapply Rle_lt_trans; [apply ku_mono with (k:=S (depth a)); lia | exact H]. }
++    specialize (IH Pa Ha).
++    pose proof (target_positive a Pa) as Ta.
++    pose proof (error_magnitude (value a) (target a) _ Ta IH) as Mag.
++    pose proof (rounding_error (value a+p)) as Round.
++    assert (M : Rabs (value a+p) <=
++      (1+gamma (depth a))*target a+allowance (depth a) (products a)+p).
++    { eapply Rle_trans; [apply Rabs_triang |].
++      rewrite (Rabs_pos_eq p) by exact Pp. lra. }
++    destruct (Nat.eq_dec (depth a) 0) as [K|K].
++    { apply zero_depth in K. subst a. cbn [value target products depth] in *.
++      rewrite Rplus_0_l. unfold allowance. cbn [Nat.pred INR]. rewrite gamma_0.
++      pose proof (rounding_error p) as E. rewrite (Rabs_pos_eq p) in E by exact Pp.
++      assert (U : u <= gamma 1) by (unfold gamma, u; cbn [INR]; lra). nra. }
++    pose proof (allowance_step (depth a) (products a) ltac:(lia) Ha) as As.
++    pose proof (gamma_step (depth a) H) as Gs.
++    pose proof (gamma_pos (depth a) Ha) as Gp.
++    pose proof u_pos as U. pose proof lambda_pos as L.
++    assert (Ug : u <= gamma (S (depth a))).
++    { pose proof (gamma_mono 1 (S (depth a)) ltac:(lia) H).
++      assert (u <= gamma 1) by (unfold gamma, u; cbn [INR]; lra). lra. }
++    assert (An : (1+u)*allowance (depth a) (products a)+lambda <=
++      allowance (S (depth a)) (S (products a))).
++    { unfold allowance in As |- *. cbn [Nat.pred] in As |- *.
++      rewrite S_INR. nra. }
++    replace (rndF (value a+p)-(target a+p))
++      with ((rndF (value a+p)-(value a+p))+(value a-target a)) by ring.
++    eapply Rle_trans; [apply Rabs_triang |].
++    nra.
++Qed.
++
++Definition difference_square (x y : R) :=
++  let d := rndF (x-y) in d*d.
++
++Lemma difference_square_bound x y : fmtF x -> fmtF y ->
++  Rabs (difference_square x y - (x-y)*(x-y)) <= gamma 2 * ((x-y)*(x-y)).
++Proof.
++  intros Fx Fy. unfold difference_square.
++  set (d := x-y). set (a := rndF d).
++  assert (E : Rabs (a-d) <= u*Rabs d).
++  { unfold a, d, Rminus. apply plus_error_u; [exact Fx |].
++    apply generic_format_opp, Fy. }
++  pose proof u_pos as U.
++  assert (A : Rabs a <= (1+u)*Rabs d).
++  { pose proof (Rabs_pos d).
++    replace a with ((a-d)+d) by ring.
++    eapply Rle_trans; [apply Rabs_triang |]. lra. }
++  assert (S : Rabs (a+d) <= (2+u)*Rabs d).
++  { eapply Rle_trans; [apply Rabs_triang |]. lra. }
++  assert (M : Rabs (a*a-d*d) <= u*(2+u)*(d*d)).
++  { replace (a*a-d*d) with ((a-d)*(a+d)) by ring.
++    rewrite Rabs_mult.
++    apply Rle_trans with ((u*Rabs d)*((2+u)*Rabs d)).
++    - apply Rmult_le_compat; try apply Rabs_pos; assumption.
++    - rewrite <- (square_abs d). right. ring. }
++  assert (G : u*(2+u) <= gamma 2).
++  { unfold gamma, u; cbn [INR]; lra. }
++  assert (0 <= d*d) by nra. nra.
++Qed.
++
++(** Subtraction factors precede product underflow: they increase the relative
++    depth, not the additive-error amplification. *)
++Theorem subtraction_composition h m computed rounded_target exact_target :
++  0 <= exact_target -> INR (h+2)*u < 1 ->
++  Rabs (rounded_target-exact_target) <= gamma 2*exact_target ->
++  Rabs (computed-rounded_target) <= gamma h*rounded_target+allowance h m ->
++  Rabs (computed-exact_target) <= gamma (h+2)*exact_target+allowance h m.
++Proof.
++  intros T H E C.
++  assert (Hh : INR h*u < 1).
++  { eapply Rle_lt_trans; [apply ku_mono with (k:=(h+2)%nat); lia | exact H]. }
++  pose proof (gamma_pos h Hh) as Gh.
++  pose proof (error_magnitude _ _ _ T E) as M.
++  pose proof (Rle_abs rounded_target) as A.
++  pose proof (gamma_join h 2 H) as J.
++  assert (K : (gamma h+(1+gamma h)*gamma 2)*exact_target
++      <= gamma (h+2)*exact_target).
++  { apply Rmult_le_compat_r; assumption. }
++  replace (computed-exact_target)
++    with ((computed-rounded_target)+(rounded_target-exact_target)) by ring.
++  eapply Rle_trans; [apply Rabs_triang |]. nra.
++Qed.
+diff --git a/formal/fast/FastReduceReferenceBounds.v b/formal/fast/FastReduceReferenceBounds.v
+new file mode 100644
+index 0000000..5a456ca
+--- /dev/null
++++ b/formal/fast/FastReduceReferenceBounds.v
+@@ -0,0 +1,167 @@
++From Coq Require Import Reals ZArith Lia.
++From Binary64 Require Import Reduce Energy.
++Require Import FastReduceGraph FastReduceTree FastReduceBounds FastReduceReferences FastReduceReferenceTargets.
++Open Scope R_scope.
++
++Lemma uniform_positive q width p : (forall i,0<=p i) ->
++  forall r,positive (uniform q width p r).
++Proof. intros P r. apply chain_positive; [exact P|exact I]. Qed.
++Lemma haswell_positive q r p : (forall i,0<=p i) -> positive (haswell_dot q r p).
++Proof.
++  intros P. unfold haswell_dot,haswell_prefix.
++  apply chain_positive; [exact P|].
++  apply merge_positive. intros j. apply uniform_positive,P.
++Qed.
++Lemma arm_positive q r p : (forall i,0<=p i) -> positive (arm_dot q r p).
++Proof.
++  intros P. unfold arm_dot,haswell_prefix.
++  apply chain_positive; [exact P|].
++  apply merge_positive. intros j. apply uniform_positive,P.
++Qed.
++Lemma sk_slot_positive q extra p group lane : (forall i,0<=p i) ->
++  positive (sk_slot q extra p group lane).
++Proof.
++  intros P. unfold sk_slot,sk_fold. destruct extra; cbn [positive].
++  - split; [apply sadd_positive; apply uniform_positive,P | apply P].
++  - apply sadd_positive; apply uniform_positive,P.
++Qed.
++Lemma skylakex_positive q extra r p : (forall i,0<=p i) ->
++  positive (sk_dot q extra r p).
++Proof.
++  intros P. unfold sk_dot. apply chain_positive; [exact P|].
++  unfold sk_prefix,sk_lane.
++  repeat apply sadd_positive; apply sk_slot_positive,P.
++Qed.
++Lemma component_positive q r p c : (forall i,0<=p i) ->
++  positive (component_tail q r p c).
++Proof.
++  intros P. unfold component_tail,component_prefix.
++  apply chain_positive; [exact P|]. apply merge_positive.
++  intros j. apply chain_positive; [exact P|exact I].
++Qed.
++Lemma x86_complex_positive q r p : (forall i,0<=p i) ->
++  positive (x86_conjugate q r p).
++Proof. intros P. apply sadd_positive; apply component_positive,P. Qed.
++Lemma arm_complex_positive q r p : (forall i,0<=p i) ->
++  positive (arm_complex q r p).
++Proof.
++  intros P. unfold arm_complex,arm_complex_prefix.
++  apply chain_positive; [exact P|]. apply merge_positive.
++  intros j. apply uniform_positive,P.
++Qed.
++Lemma pair_chain_positive q offset p : (forall i,0<=p i) ->
++  positive (pair_chain q offset p).
++Proof.
++  intros P. induction q; cbn [pair_chain]; [exact I|].
++  apply sadd_positive; [exact IHq|]. cbn [positive]. split; apply P.
++Qed.
++Lemma strided_positive q r p : (forall i,0<=p i) ->
++  positive (strided_real q r p).
++Proof.
++  intros P. unfold strided_real. apply sadd_positive.
++  - apply chain_positive; [exact P|apply pair_chain_positive,P].
++  - apply pair_chain_positive,P.
++Qed.
++
++Theorem haswell_reference_bound q r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (q+4+r)*u<1 ->
++  Rabs(value (haswell_dot q r p)-indexed_sum (16*q+r) 0 1 p)<=
++    gamma (q+4+r)*indexed_sum (16*q+r) 0 1 p+allowance (q+4+r) (16*q+r).
++Proof.
++  intros Q P H. destruct (haswell_dot_stats q r p Q) as [D M].
++  pose proof (positive_graph_bound _ (haswell_positive q r p P)) as E.
++  rewrite D,M,haswell_original_target in E. exact (E H).
++Qed.
++Theorem arm_reference_bound q r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (2*q+4+r)*u<1 ->
++  Rabs(value (arm_dot q r p)-indexed_sum (32*q+r) 0 1 p)<=
++    gamma (2*q+4+r)*indexed_sum (32*q+r) 0 1 p+allowance (2*q+4+r) (32*q+r).
++Proof.
++  intros Q P H. destruct (arm_dot_stats q r p Q) as [D M].
++  pose proof (positive_graph_bound _ (arm_positive q r p P)) as E.
++  rewrite D,M,arm_original_target in E. exact (E H).
++Qed.
++Theorem skylakex_reference_bound q (extra : bool) r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (q+6+(if extra then 1 else 0)+r)*u<1 ->
++  let n:=(32*q+(if extra then 16 else 0)+r)%nat in
++  let h:=(q+6+(if extra then 1 else 0)+r)%nat in
++  Rabs(value (sk_dot q extra r p)-indexed_sum n 0 1 p)<=
++    gamma h*indexed_sum n 0 1 p+allowance h n.
++Proof.
++  intros Q P H. cbn zeta. destruct (skylakex_dot_stats q extra r p Q) as [D M].
++  pose proof (positive_graph_bound _ (skylakex_positive q extra r p P)) as E.
++  rewrite D,M,skylakex_original_target in E. exact (E H).
++Qed.
++Theorem strided_reference_bound q r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (q+2+r)*u<1 ->
++  Rabs(value (strided_real q r p)-indexed_sum (4*q+r) 0 1 p)<=
++    gamma (q+2+r)*indexed_sum (4*q+r) 0 1 p+allowance (q+2+r) (4*q+r).
++Proof.
++  intros Q P H. destruct (strided_real_stats q r p Q) as [D M].
++  pose proof (positive_graph_bound _ (strided_positive q r p P)) as E.
++  rewrite D,M,strided_real_original_target in E. exact (E H).
++Qed.
++Theorem arm_conjugate_bound q r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (2*q+3+2*r)*u<1 ->
++  Rabs(value (arm_complex q r p)-indexed_sum (16*q+2*r) 0 1 p)<=
++    gamma (2*q+3+2*r)*indexed_sum (16*q+2*r) 0 1 p+
++    allowance (2*q+3+2*r) (16*q+2*r).
++Proof.
++  intros Q P H. destruct (arm_complex_stats q r p Q) as [D M].
++  pose proof (positive_graph_bound _ (arm_complex_positive q r p P)) as E.
++  rewrite D,M,arm_complex_original_target in E. exact (E H).
++Qed.
++Theorem x86_conjugate_bound q r p :
++  (0<q)%nat -> (forall i,0<=p i) -> INR (q+4+r)*u<1 ->
++  let t:=indexed_sum (8*q+r) 0 2 p+indexed_sum (8*q+r) 1 2 p in
++  Rabs(value (x86_conjugate q r p)-t)<=gamma (q+4+r)*t+allowance (q+4+r) (16*q+2*r).
++Proof.
++  intros Q P H. cbn zeta. destruct (x86_conjugate_stats q r p Q) as [D M].
++  pose proof (positive_graph_bound _ (x86_complex_positive q r p P)) as E.
++  rewrite D,M,x86_conjugate_original_target in E. exact (E H).
++Qed.
++
++Theorem scalar_reference_bound n start stride p :
++  (forall i,0<=p i) -> INR n*u<1 ->
++  Rabs(value (chain n start stride p Gzero)-indexed_sum n start stride p)<=
++    gamma n*indexed_sum n start stride p+allowance n n.
++Proof.
++  intros P H.
++  pose proof (positive_graph_bound _ (chain_positive n start stride p Gzero P I)) as E.
++  rewrite chain_depth,chain_count,chain_target in E.
++  cbn [depth products target] in E.
++  rewrite Nat.add_0_r,Rplus_0_l in E. exact (E H).
++Qed.
++
++Theorem skylakex_short_bound r p :
++  (forall i,0<=p i) -> INR (6+r)*u<1 ->
++  Rabs(value (sk_dot 0 true r p)-indexed_sum (16+r) 0 1 p)<=
++    gamma (6+r)*indexed_sum (16+r) 0 1 p+allowance (6+r) (16+r).
++Proof.
++  intros P H.
++  pose proof (positive_graph_bound _ (skylakex_positive 0 true r p P)) as E.
++  rewrite skylakex_original_target in E.
++  assert (D : depth (sk_dot 0 true r p)=(6+r)%nat).
++  { unfold sk_dot. rewrite chain_depth,(proj1 (skylakex_short_prefix p)). lia. }
++  assert (M : products (sk_dot 0 true r p)=(16+r)%nat).
++  { unfold sk_dot. rewrite chain_count,(proj2 (skylakex_short_prefix p)). lia. }
++  rewrite D,M in E. exact (E H).
++Qed.
++
++Theorem x86_conjugate_scalar_bound n p :
++  (0<n)%nat -> (forall i,0<=p i) -> INR (n+1)*u<1 ->
++  let t:=indexed_sum n 0 2 p+indexed_sum n 1 2 p in
++  Rabs(value (x86_conjugate 0 n p)-t)<=gamma (n+1)*t+allowance (n+1) (2*n).
++Proof.
++  intros N P H. cbn zeta.
++  destruct (x86_conjugate_short n p N) as [D M].
++  pose proof (positive_graph_bound _ (x86_complex_positive 0 n p P)) as E.
++  rewrite D,M,x86_conjugate_original_target in E. exact (E H).
++Qed.
++
++Print Assumptions skylakex_reference_bound.
++Print Assumptions strided_reference_bound.
++Print Assumptions x86_conjugate_bound.
++Print Assumptions scalar_reference_bound.
++Print Assumptions skylakex_short_bound.
++Print Assumptions x86_conjugate_scalar_bound.
+diff --git a/formal/fast/FastReduceReferenceTargets.v b/formal/fast/FastReduceReferenceTargets.v
+new file mode 100644
+index 0000000..04497a8
+--- /dev/null
++++ b/formal/fast/FastReduceReferenceTargets.v
+@@ -0,0 +1,292 @@
++From Coq Require Import Reals ZArith Lia List.
++From Binary64 Require Import Reduce.
++Require Import FastReduceGraph FastReduceTree FastReduceReferences.
++Import ListNotations.
++Open Scope R_scope.
++
++Lemma total_append a b : total (a++b)=total a+total b.
++Proof. induction a; cbn [app total]; [ring|rewrite IHa; ring]. Qed.
++
++Lemma total_map_plus {A} (f g : A->R) xs :
++  total (map (fun x=>f x+g x) xs)=total(map f xs)+total(map g xs).
++Proof. induction xs; cbn [map total]; [ring|rewrite IHxs; ring]. Qed.
++Lemma total_map_zero {A} (xs : list A) : total (map (fun _=>0) xs)=0.
++Proof. induction xs; cbn [map total]; [reflexivity|rewrite IHxs;ring]. Qed.
++
++Definition indexed_sum n start stride (p : Z->R) :=
++  total (map (fun i=>p (start+stride*Z.of_nat i)%Z) (seq 0 n)).
++
++Lemma indexed_snoc n start stride p :
++  indexed_sum (S n) start stride p=
++    indexed_sum n start stride p+p (start+stride*Z.of_nat n)%Z.
++Proof.
++  unfold indexed_sum. rewrite seq_S,map_app,total_append.
++  cbn [map total Nat.add]. ring.
++Qed.
++
++Theorem chain_target q start stride p acc :
++  target (chain q start stride p acc)=target acc+indexed_sum q start stride p.
++Proof.
++  induction q; cbn [chain target].
++  - unfold indexed_sum. cbn [seq map total]. ring.
++  - rewrite IHq,indexed_snoc. ring.
++Qed.
++
++Lemma seq_offset len : forall start,
++  seq start len=map (fun i=>(start+i)%nat) (seq 0 len).
++Proof.
++  induction len; intros start; cbn [seq map]; [reflexivity|].
++  rewrite Nat.add_0_r. f_equal.
++  rewrite (IHlen (S start)), (IHlen 1%nat),map_map.
++  apply map_ext. intros i. lia.
++Qed.
++
++Lemma indexed_append n m start p :
++  indexed_sum (n+m) start 1 p =
++    indexed_sum n start 1 p+indexed_sum m (start+Z.of_nat n)%Z 1 p.
++Proof.
++  unfold indexed_sum. rewrite seq_app,map_app,total_append.
++  cbn [Nat.add]. f_equal.
++  rewrite (seq_offset m n),map_map. apply f_equal.
++  apply map_ext. intros i. rewrite Nat2Z.inj_add. f_equal. lia.
++Qed.
++
++Lemma indexed_append_stride n m start stride p :
++  indexed_sum (n+m) start stride p =
++    indexed_sum n start stride p+
++    indexed_sum m (start+stride*Z.of_nat n)%Z stride p.
++Proof.
++  unfold indexed_sum. rewrite seq_app,map_app,total_append.
++  cbn [Nat.add]. f_equal.
++  rewrite (seq_offset m n),map_map. apply f_equal.
++  apply map_ext. intros i. rewrite Nat2Z.inj_add. f_equal. ring.
++Qed.
++
++Lemma chain_affine q start stride p a b acc :
++  chain q start stride (fun i=>p (a*i+b)%Z) acc =
++    chain q (a*start+b)%Z (a*stride)%Z p acc.
++Proof.
++  induction q; cbn [chain]; [reflexivity|].
++  rewrite IHq. f_equal. f_equal. ring.
++Qed.
++
++Definition uniform_target width q p :=
++  total (map (fun r=>target (uniform q (Z.of_nat width) p (Z.of_nat r))) (seq 0 width)).
++
++Theorem uniform_original_target width q p :
++  uniform_target width q p=indexed_sum (width*q) 0 1 p.
++Proof.
++  induction q as [|q IH].
++  - unfold uniform_target,uniform. cbn [chain target].
++    rewrite total_map_zero. replace (width*0)%nat with 0%nat by lia.
++    reflexivity.
++  - unfold uniform_target,uniform in *.
++    cbn [chain target].
++    rewrite total_map_plus,IH.
++    replace (width*S q)%nat with (width*q+width)%nat by lia.
++    rewrite indexed_append. f_equal.
++    unfold indexed_sum. apply f_equal. apply map_ext. intros i.
++    rewrite Nat2Z.inj_mul. f_equal. lia.
++Qed.
++
++Lemma target_fma g p : target (Gfma g p)=target g+p.
++Proof. reflexivity. Qed.
++
++Theorem haswell_prefix_target q p :
++  target (haswell_prefix q p)=indexed_sum (16*q) 0 1 p.
++Proof.
++  rewrite <- uniform_original_target.
++  unfold haswell_prefix. cbn [merge].
++  rewrite !sadd_target.
++  unfold uniform_target.
++  cbv [seq map total Z.of_nat Pos.of_succ_nat Pos.succ Z.add Pos.add Pos.add_carry
++       Z.pow Z.pow_pos Pos.pow Pos.mul Z.mul Z.ltb Z.compare Pos.compare].
++  repeat match goal with
++  | |- context [uniform ?q ?w ?p ?r] =>
++    let s := eval vm_compute in r in
++    progress (change (uniform q w p r) with (uniform q w p s))
++  end.
++  ring.
++Qed.
++
++Theorem arm_original_target q r p :
++  target (arm_dot q r p)=indexed_sum (32*q+r) 0 1 p.
++Proof.
++  unfold arm_dot. rewrite chain_target,haswell_prefix_target.
++  replace (16*(2*q))%nat with (32*q)%nat by lia.
++  rewrite indexed_append. rewrite Nat2Z.inj_mul.
++  reflexivity.
++Qed.
++
++Theorem haswell_original_target q r p :
++  target (haswell_dot q r p)=indexed_sum (16*q+r) 0 1 p.
++Proof.
++  unfold haswell_dot. rewrite chain_target,haswell_prefix_target,indexed_append.
++  rewrite Nat2Z.inj_mul. reflexivity.
++Qed.
++
++Lemma p_offset (p : Z->R) base a b :
++  p (base+a+b)%Z=p (base+(a+b))%Z.
++Proof. f_equal. lia. Qed.
++
++Lemma skylakex_prefix_sum q extra p :
++  target (sk_prefix q extra p)=uniform_target 32 q p+
++    if extra then indexed_sum 16 (32*Z.of_nat q)%Z 1 p else 0.
++Proof.
++  unfold sk_prefix,sk_lane,sk_slot,sk_fold.
++  destruct extra; cbn [target]; rewrite !sadd_target;
++    rewrite ?target_fma; rewrite ?sadd_target.
++  all: unfold uniform_target,indexed_sum;
++    cbn [seq map total]; rewrite ?Z.mul_1_l.
++  all: repeat match goal with
++  | |- context [uniform ?q ?w ?p ?r] =>
++    let s := eval vm_compute in r in
++    progress (change (uniform q w p r) with (uniform q w p s))
++  end.
++  - rewrite !p_offset.
++    repeat match goal with
++    | |- context [p (32*Z.of_nat q+?i)%Z] =>
++      let j := eval vm_compute in i in
++      progress (change (p (32*Z.of_nat q+i)%Z) with (p (32*Z.of_nat q+j)%Z))
++    end.
++    change (Z.of_nat 32) with 32%Z.
++    ring.
++  - change (Z.of_nat 32) with 32%Z. ring.
++Qed.
++
++Theorem skylakex_prefix_target q extra p :
++  target (sk_prefix q extra p)=
++    indexed_sum (32*q+if extra then 16 else 0) 0 1 p.
++Proof.
++  rewrite skylakex_prefix_sum,uniform_original_target.
++  destruct extra.
++  - rewrite indexed_append,Nat2Z.inj_mul. reflexivity.
++  - rewrite Nat.add_0_r. ring.
++Qed.
++
++Theorem skylakex_original_target q extra r p :
++  target (sk_dot q extra r p)=
++    indexed_sum (32*q+(if extra then 16 else 0)+r) 0 1 p.
++Proof.
++  unfold sk_dot. rewrite chain_target,skylakex_prefix_target.
++  rewrite (indexed_append (32*q+if extra then 16 else 0)%nat r 0 p).
++  rewrite Nat2Z.inj_add,Nat2Z.inj_mul.
++  destruct extra; reflexivity.
++Qed.
++
++Theorem arm_complex_prefix_target q p :
++  target (arm_complex_prefix q p)=indexed_sum (16*q) 0 1 p.
++Proof.
++  replace (16*q)%nat with (8*(2*q))%nat by lia.
++  rewrite <- uniform_original_target.
++  unfold arm_complex_prefix. cbn [merge]. rewrite !sadd_target.
++  unfold uniform_target. cbn [seq map total].
++  repeat match goal with
++  | |- context [uniform ?q ?w ?p ?r] =>
++    let s := eval vm_compute in r in
++    progress (change (uniform q w p r) with (uniform q w p s))
++  end.
++  change (Z.of_nat 8) with 8%Z. ring.
++Qed.
++Theorem arm_complex_original_target q r p :
++  target (arm_complex q r p)=indexed_sum (16*q+2*r) 0 1 p.
++Proof.
++  unfold arm_complex. rewrite chain_target,arm_complex_prefix_target,indexed_append.
++  rewrite Nat2Z.inj_mul. reflexivity.
++Qed.
++
++Theorem component_prefix_target q p c :
++  target (component_prefix q p c)=indexed_sum (8*q) c 2 p.
++Proof.
++  set (pc := fun i=>p (2*i+c)%Z).
++  assert (A : indexed_sum (8*q) c 2 p=indexed_sum (8*q) 0 1 pc).
++  { unfold indexed_sum,pc. apply f_equal,map_ext. intros i. f_equal. ring. }
++  rewrite A,<-uniform_original_target.
++  unfold component_prefix. cbn [merge]. rewrite !sadd_target.
++  assert (S : forall r,
++    chain q (2*(if Z.ltb r 4 then 2*r else 2*(r-4)+1)+c)%Z 16 p Gzero =
++    uniform q 8 pc (if Z.ltb r 4 then 2*r else 2*(r-4)+1)%Z).
++  { intros r. unfold uniform,pc. rewrite chain_affine. reflexivity. }
++  rewrite !S.
++  unfold uniform_target. cbn [seq map total].
++  repeat match goal with
++  | |- context [uniform ?q ?w ?p ?r] =>
++    let s := eval vm_compute in r in
++    progress (change (uniform q w p r) with (uniform q w p s))
++  end.
++  change (Z.of_nat 8) with 8%Z. ring.
++Qed.
++
++Theorem component_original_target q r p c :
++  target (component_tail q r p c)=indexed_sum (8*q+r) c 2 p.
++Proof.
++  unfold component_tail. rewrite chain_target,component_prefix_target,indexed_append_stride.
++  rewrite Nat2Z.inj_mul.
++  replace (c+2*(Z.of_nat 8*Z.of_nat q))%Z with (16*Z.of_nat q+c)%Z by ring.
++  reflexivity.
++Qed.
++
++Theorem x86_conjugate_original_target q r p :
++  target (x86_conjugate q r p)=
++    indexed_sum (8*q+r) 0 2 p+indexed_sum (8*q+r) 1 2 p.
++Proof.
++  unfold x86_conjugate. rewrite sadd_target,!component_original_target.
++  reflexivity.
++Qed.
++
++Lemma strided_prefix_original q p :
++  target (pair_chain q 0 p)+target (pair_chain q 1 p)=indexed_sum (4*q) 0 1 p.
++Proof.
++  induction q as [|q IH].
++  - change (0+0=0). ring.
++  - cbn [pair_chain]. rewrite !sadd_target. cbn [target].
++    replace (4*S q)%nat with (4*q+4)%nat by lia.
++    rewrite indexed_append,<-IH.
++    unfold indexed_sum at 1. rewrite Nat2Z.inj_mul.
++    cbn [seq map total]. rewrite !Z.mul_1_l,?Z.add_0_l.
++    rewrite !p_offset.
++    change (Z.of_nat 4) with 4%Z.
++    repeat match goal with
++    | |- context [p (4*Z.of_nat q+?i)%Z] =>
++      let j := eval vm_compute in i in
++      progress (change (p (4*Z.of_nat q+i)%Z) with (p (4*Z.of_nat q+j)%Z))
++    end.
++    ring.
++Qed.
++
++Theorem strided_real_original_target q r p :
++  target (strided_real q r p)=indexed_sum (4*q+r) 0 1 p.
++Proof.
++  unfold strided_real. rewrite sadd_target,chain_target.
++  rewrite indexed_append,Nat2Z.inj_mul.
++  replace (target (pair_chain q 0 p)+indexed_sum r (4*Z.of_nat q) 1 p+
++    target (pair_chain q 1 p)) with
++    ((target (pair_chain q 0 p)+target (pair_chain q 1 p))+
++      indexed_sum r (4*Z.of_nat q) 1 p) by ring.
++  rewrite strided_prefix_original. reflexivity.
++Qed.
++
++(** A block prefix and its scalar tail cover consecutive original indices.
++    Uniform lanes partition a prefix exactly, without duplicated ownership. *)
++Theorem prefix_index_ownership width q i :
++  (0<width)%Z -> (0<=q)%Z -> (0<=i<width*q)%Z ->
++  (0<=i mod width<width /\ 0<=i/width<q /\
++   i=width*(i/width)+i mod width)%Z.
++Proof.
++  intros W Q I.
++  pose proof (Z.div_mod i width ltac:(lia)) as D.
++  pose proof (Z.mod_pos_bound i width W) as M.
++  repeat split; nia.
++Qed.
++Theorem prefix_index_unique width k r l s :
++  (0<width)%Z -> (0<=r<width)%Z -> (0<=s<width)%Z ->
++  (width*k+r=width*l+s)%Z -> k=l /\ r=s.
++Proof.
++  intros W R S E. destruct (Z_lt_ge_dec k l); [exfalso;nia|].
++  destruct (Z_lt_ge_dec l k); [exfalso;nia|]. split; nia.
++Qed.
++
++Print Assumptions uniform_original_target.
++Print Assumptions arm_original_target.
++Print Assumptions haswell_original_target.
++Print Assumptions prefix_index_ownership.
+diff --git a/formal/fast/FastReduceReferences.v b/formal/fast/FastReduceReferences.v
+new file mode 100644
+index 0000000..f02b2da
+--- /dev/null
++++ b/formal/fast/FastReduceReferences.v
+@@ -0,0 +1,314 @@
++(** Pinned single-threaded reference arithmetic shapes, not a compiler or
++    whole-BLAS verification. q is the number of prefix blocks; every source
++    scalar FMA introduces its exact product at the indicated logical index. *)
++From Coq Require Import Reals ZArith Lia List.
++Require Import FastReduceGraph FastReduceTree.
++Open Scope R_scope.
++
++Fixpoint chain (q : nat) (start stride : Z) (p : Z->R) acc :=
++  match q with
++  | O => acc
++  | S k => Gfma (chain k start stride p acc) (p (start+stride*Z.of_nat k)%Z)
++  end.
++Lemma chain_depth q start stride p acc :
++  depth (chain q start stride p acc)=(q+depth acc)%nat.
++Proof. induction q; cbn [chain depth]; lia. Qed.
++Lemma chain_count q start stride p acc :
++  products (chain q start stride p acc)=(q+products acc)%nat.
++Proof. induction q; cbn [chain products]; lia. Qed.
++Lemma chain_positive q start stride p acc :
++  (forall i,0<=p i) -> positive acc -> positive (chain q start stride p acc).
++Proof. intros P A. induction q; cbn [chain positive]; auto. Qed.
++
++Definition uniform q width p : state := fun r=>chain q r width p Gzero.
++
++(** Haswell's even-lane/odd-lane consolidation is a balanced permutation
++    of the sixteen scalar partials. *)
++Definition haswell_prefix q p :=
++  merge 4 (fun r=>uniform q 16 p
++    (if Z.ltb r 8 then 2*r else 2*(r-8)+1)%Z) 0.
++
++Lemma equal_depth_merge levels s start d :
++  (0<d)%nat -> (forall r,depth (s r)=d) ->
++  depth (merge levels s start)=(d+levels)%nat.
++Proof.
++  intros D H. revert start. induction levels; intros start; cbn [merge].
++  - rewrite H. lia.
++  - apply Nat2Z.inj.
++    change (gd (sadd (merge levels s start)
++      (merge levels s (start+2^Z.of_nat levels)%Z))=Z.of_nat (d+S levels)).
++    rewrite sadd_depth. unfold gd. rewrite !IHlevels.
++    unfold FastReduceResidues.merge_depth.
++    destruct (Z.eqb_spec (Z.of_nat (d+levels)) 0); [lia|].
++    rewrite Z.max_id. lia.
++Qed.
++
++Lemma merge_count_uniform levels s start m :
++  (forall r,products (s r)=m) ->
++  products (merge levels s start)=(Nat.pow 2 levels*m)%nat.
++Proof.
++  intros H. revert start. induction levels; intros start; cbn [merge].
++  - rewrite H. cbn [Nat.pow]. lia.
++  - rewrite sadd_products,!IHlevels. cbn [Nat.pow]. lia.
++Qed.
++
++Theorem haswell_prefix_stats q p : (0<q)%nat ->
++  depth (haswell_prefix q p)=(q+4)%nat /\
++  products (haswell_prefix q p)=(16*q)%nat.
++Proof.
++  intros Q. unfold haswell_prefix. split.
++  - apply equal_depth_merge; [exact Q|].
++    intros r. unfold uniform. rewrite chain_depth. cbn [depth]. lia.
++  - apply merge_count_uniform. intros r. unfold uniform.
++    rewrite chain_count. cbn [products]. lia.
++Qed.
++
++(** VORTEXM4 has sixteen scalar chains updated twice per 32-real prefix
++    block, a four-level sum, then scalar FMA remainder updates. A balanced
++    lane permutation has the same depth/count and original product multiset. *)
++Definition arm_dot q r p :=
++  chain r (32*Z.of_nat q)%Z 1 p (haswell_prefix (2*q) p).
++Definition haswell_dot q r p :=
++  chain r (16*Z.of_nat q)%Z 1 p (haswell_prefix q p).
++
++Theorem arm_dot_stats q r p : (0<q)%nat ->
++  depth (arm_dot q r p)=(2*q+4+r)%nat /\
++  products (arm_dot q r p)=(32*q+r)%nat.
++Proof.
++  intros Q. unfold arm_dot.
++  destruct (haswell_prefix_stats (2*q) p ltac:(lia)).
++  rewrite chain_depth,chain_count,H,H0. split; lia.
++Qed.
++Theorem haswell_dot_stats q r p : (0<q)%nat ->
++  depth (haswell_dot q r p)=(q+4+r)%nat /\
++  products (haswell_dot q r p)=(16*q+r)%nat.
++Proof.
++  intros Q. unfold haswell_dot.
++  destruct (haswell_prefix_stats q p Q).
++  rewrite chain_depth,chain_count,H,H0. split; lia.
++Qed.
++
++(** SkylakeX: four eight-lane groups, 512->256 fold, optional sixteen-real
++    update, left-associated group consolidation, two horizontal stages. *)
++Definition sk_fold q p group lane :=
++  sadd (uniform q 32 p (group+lane)%Z)
++       (uniform q 32 p (group+lane+4)%Z).
++Definition sk_slot q (extra : bool) p group lane :=
++  let a:=sk_fold q p group lane in
++  if extra then Gfma a (p (32*Z.of_nat q+group/2+lane)%Z) else a.
++Definition sk_lane q extra p lane :=
++  sadd (sadd (sadd (sk_slot q extra p 0 lane) (sk_slot q extra p 8 lane))
++    (sk_slot q extra p 16 lane)) (sk_slot q extra p 24 lane).
++Definition sk_prefix q extra p :=
++  sadd (sadd (sk_lane q extra p 0) (sk_lane q extra p 2))
++       (sadd (sk_lane q extra p 1) (sk_lane q extra p 3)).
++Definition sk_dot q (extra : bool) r p :=
++  chain r (32*Z.of_nat q+if extra then 16 else 0)%Z 1 p (sk_prefix q extra p).
++
++Lemma sadd_nonempty_depth a b d e :
++  depth a=d -> depth b=e -> (0<d)%nat -> (0<e)%nat ->
++  depth (sadd a b)=S (Nat.max d e).
++Proof.
++  intros A B D E.
++  apply Nat2Z.inj. change (gd (sadd a b)=Z.of_nat (S (Nat.max d e))).
++  rewrite sadd_depth. unfold gd. rewrite A,B.
++  unfold FastReduceResidues.merge_depth.
++  destruct (Z.eqb_spec (Z.of_nat d) 0); [lia|].
++  destruct (Z.eqb_spec (Z.of_nat e) 0); [lia|].
++  rewrite Nat2Z.inj_succ,Nat2Z.inj_max. reflexivity.
++Qed.
++
++Lemma sk_slot_stats q extra p group lane : (0<q)%nat ->
++  depth (sk_slot q extra p group lane)=(q+1+if extra then 1 else 0)%nat /\
++  products (sk_slot q extra p group lane)=(2*q+if extra then 1 else 0)%nat.
++Proof.
++  intros Q. unfold sk_slot,sk_fold,uniform.
++  assert (D : forall r,depth (chain q r 32 p Gzero)=q).
++  { intros r. rewrite chain_depth. cbn [depth]. lia. }
++  assert (P : forall r,products (chain q r 32 p Gzero)=q).
++  { intros r. rewrite chain_count. cbn [products]. lia. }
++  destruct extra; cbn [depth products]; rewrite ?sadd_products,?P;
++    rewrite (sadd_nonempty_depth _ _ q q (D _) (D _) Q Q);
++    rewrite Nat.max_id; split; lia.
++Qed.
++
++Lemma sk_lane_stats q extra p lane : (0<q)%nat ->
++  depth (sk_lane q extra p lane)=(q+4+if extra then 1 else 0)%nat /\
++  products (sk_lane q extra p lane)=(8*q+if extra then 4 else 0)%nat.
++Proof.
++  intros Q.
++  destruct (sk_slot_stats q extra p 0 lane Q) as [D0 P0].
++  destruct (sk_slot_stats q extra p 8 lane Q) as [D1 P1].
++  destruct (sk_slot_stats q extra p 16 lane Q) as [D2 P2].
++  destruct (sk_slot_stats q extra p 24 lane Q) as [D3 P3].
++  unfold sk_lane.
++  assert (A : depth (sadd (sk_slot q extra p 0 lane) (sk_slot q extra p 8 lane))=
++    (q+2+if extra then 1 else 0)%nat).
++  { rewrite (sadd_nonempty_depth _ _ _ _ D0 D1 ltac:(lia) ltac:(lia)).
++    rewrite Nat.max_id. lia. }
++  assert (B : depth (sadd (sadd (sk_slot q extra p 0 lane) (sk_slot q extra p 8 lane))
++      (sk_slot q extra p 16 lane))=(q+3+if extra then 1 else 0)%nat).
++  { rewrite (sadd_nonempty_depth _ _ _ _ A D2 ltac:(lia) ltac:(lia)).
++    rewrite Nat.max_l by lia. lia. }
++  rewrite !sadd_products,P0,P1,P2,P3.
++  rewrite (sadd_nonempty_depth _ _ _ _ B D3 ltac:(lia) ltac:(lia)).
++  rewrite Nat.max_l by lia. destruct extra; split; lia.
++Qed.
++
++Theorem skylakex_prefix_stats q extra p : (0<q)%nat ->
++  depth (sk_prefix q extra p)=(q+6+if extra then 1 else 0)%nat /\
++  products (sk_prefix q extra p)=(32*q+if extra then 16 else 0)%nat.
++Proof.
++  intros Q.
++  destruct (sk_lane_stats q extra p 0 Q) as [D0 P0].
++  destruct (sk_lane_stats q extra p 1 Q) as [D1 P1].
++  destruct (sk_lane_stats q extra p 2 Q) as [D2 P2].
++  destruct (sk_lane_stats q extra p 3 Q) as [D3 P3].
++  unfold sk_prefix.
++  assert (A : depth (sadd (sk_lane q extra p 0) (sk_lane q extra p 2))=
++    (q+5+if extra then 1 else 0)%nat).
++  { rewrite (sadd_nonempty_depth _ _ _ _ D0 D2 ltac:(lia) ltac:(lia)).
++    rewrite Nat.max_id. lia. }
++  assert (B : depth (sadd (sk_lane q extra p 1) (sk_lane q extra p 3))=
++    (q+5+if extra then 1 else 0)%nat).
++  { rewrite (sadd_nonempty_depth _ _ _ _ D1 D3 ltac:(lia) ltac:(lia)).
++    rewrite Nat.max_id. lia. }
++  rewrite !sadd_products,P0,P1,P2,P3.
++  rewrite (sadd_nonempty_depth _ _ _ _ A B ltac:(lia) ltac:(lia)).
++  rewrite Nat.max_id. destruct extra; split; lia.
++Qed.
++
++Theorem skylakex_dot_stats q extra r p : (0<q)%nat ->
++  depth (sk_dot q extra r p)=(q+6+(if extra then 1 else 0)+r)%nat /\
++  products (sk_dot q extra r p)=(32*q+(if extra then 16 else 0)+r)%nat.
++Proof.
++  intros Q. unfold sk_dot.
++  destruct (skylakex_prefix_stats q extra p Q).
++  rewrite chain_depth,chain_count,H,H0. split; lia.
++Qed.
++
++Theorem skylakex_short_prefix p :
++  depth (sk_prefix 0 true p)=6%nat /\ products (sk_prefix 0 true p)=16%nat.
++Proof. vm_compute. split; reflexivity. Qed.
++Theorem skylakex_empty_prefix p : sk_prefix 0 false p=Gzero.
++Proof. reflexivity. Qed.
++Theorem haswell_empty_prefix p : haswell_prefix 0 p=Gzero.
++Proof. reflexivity. Qed.
++
++Definition component_prefix q p component :=
++  merge 3 (fun r=>chain q
++    (2*(if Z.ltb r 4 then 2*r else 2*(r-4)+1)+component)%Z 16 p Gzero) 0.
++Definition component_tail q r p component :=
++  chain r (16*Z.of_nat q+component)%Z 2 p (component_prefix q p component).
++Definition x86_conjugate q r p :=
++  sadd (component_tail q r p 0) (component_tail q r p 1).
++
++Lemma component_stats q r p component : (0<q)%nat ->
++  depth (component_tail q r p component)=(q+3+r)%nat /\
++  products (component_tail q r p component)=(8*q+r)%nat.
++Proof.
++  intros Q. unfold component_tail. rewrite chain_depth,chain_count.
++  assert (D : depth (component_prefix q p component)=(q+3)%nat).
++  { apply equal_depth_merge; [exact Q|].
++    intros j. rewrite chain_depth. cbn [depth]. lia. }
++  assert (P : products (component_prefix q p component)=(8*q)%nat).
++  { apply merge_count_uniform. intros j. rewrite chain_count. cbn [products]. lia. }
++  rewrite D,P. split; lia.
++Qed.
++
++Theorem x86_conjugate_stats q r p : (0<q)%nat ->
++  depth (x86_conjugate q r p)=(q+4+r)%nat /\
++  products (x86_conjugate q r p)=(16*q+2*r)%nat.
++Proof.
++  intros Q. destruct (component_stats q r p 0 Q) as [D0 P0].
++  destruct (component_stats q r p 1 Q) as [D1 P1].
++  unfold x86_conjugate.
++  rewrite sadd_products,P0,P1.
++  rewrite (sadd_nonempty_depth _ _ _ _ D0 D1 ltac:(lia) ltac:(lia)).
++  rewrite Nat.max_id. split; lia.
++Qed.
++
++Theorem x86_conjugate_short r p : (0<r)%nat ->
++  depth (x86_conjugate 0 r p)=(r+1)%nat /\
++  products (x86_conjugate 0 r p)=(2*r)%nat.
++Proof.
++  intros R. unfold x86_conjugate,component_tail.
++  assert (Z0 : forall c,component_prefix 0 p c=Gzero) by (intros; reflexivity).
++  rewrite !Z0,sadd_products,!chain_count.
++  assert (D : forall c,depth (chain r c 2 p Gzero)=r).
++  { intros c. rewrite chain_depth. cbn [depth]. lia. }
++  rewrite (sadd_nonempty_depth _ _ r r (D _) (D _) R R),Nat.max_id.
++  cbn [products]. split; lia.
++Qed.
++
++(** The ARM complex-real prefix has eight scalar chains, two products per
++    lane per eight-complex block, three merge levels, and a 2*r scalar tail. *)
++Definition arm_complex_prefix q p :=
++  merge 3 (fun r=>uniform (2*q) 8 p (r/2+4*(r mod 2))%Z) 0.
++Definition arm_complex q r p :=
++  chain (2*r) (16*Z.of_nat q)%Z 1 p (arm_complex_prefix q p).
++Theorem arm_complex_stats q r p : (0<q)%nat ->
++  depth (arm_complex q r p)=(2*q+3+2*r)%nat /\
++  products (arm_complex q r p)=(16*q+2*r)%nat.
++Proof.
++  intros Q. unfold arm_complex. rewrite chain_depth,chain_count.
++  assert (D : depth (arm_complex_prefix q p)=(2*q+3)%nat).
++  { unfold arm_complex_prefix. apply equal_depth_merge; [lia|].
++    intros j. unfold uniform. rewrite chain_depth. cbn [depth]. lia. }
++  assert (P : products (arm_complex_prefix q p)=(16*q)%nat).
++  { unfold arm_complex_prefix.
++    replace (16*q)%nat with (Nat.pow 2 3*(2*q))%nat by (cbn; lia).
++    apply merge_count_uniform. intros j. unfold uniform.
++    rewrite chain_count. cbn [products]. lia. }
++  rewrite D,P. split; lia.
++Qed.
++
++Fixpoint pair_chain q offset p :=
++  match q with
++  | O => Gzero
++  | S k => sadd (pair_chain k offset p)
++      (Gadd (Gproduct (p (4*Z.of_nat k+offset)%Z))
++            (Gproduct (p (4*Z.of_nat k+offset+2)%Z)))
++  end.
++Lemma pair_chain_stats q offset p : (0<q)%nat ->
++  depth (pair_chain q offset p)=(q+1)%nat /\
++  products (pair_chain q offset p)=(2*q)%nat.
++Proof.
++  induction q as [|q IH]; intros Q; [lia|].
++  destruct q as [|q].
++  - split; reflexivity.
++  - destruct (IH ltac:(lia)) as [D P].
++    change (depth (sadd (pair_chain (S q) offset p)
++      (Gadd (Gproduct (p (4*Z.of_nat (S q)+offset)%Z))
++            (Gproduct (p (4*Z.of_nat (S q)+offset+2)%Z))))=(S (S q)+1)%nat /\
++      products (sadd (pair_chain (S q) offset p)
++      (Gadd (Gproduct (p (4*Z.of_nat (S q)+offset)%Z))
++            (Gproduct (p (4*Z.of_nat (S q)+offset+2)%Z))))=(2*S (S q))%nat).
++    rewrite sadd_products,P.
++    assert (T : depth (Gadd (Gproduct (p (4*Z.of_nat (S q)+offset)%Z))
++      (Gproduct (p (4*Z.of_nat (S q)+offset+2)%Z)))=2%nat) by reflexivity.
++    rewrite (sadd_nonempty_depth _ _ _ 2 D T ltac:(lia) ltac:(lia)).
++    cbn [products Nat.max]. split; lia.
++Qed.
++
++Definition strided_real q r p :=
++  sadd (chain r (4*Z.of_nat q)%Z 1 p (pair_chain q 0 p)) (pair_chain q 1 p).
++Theorem strided_real_stats q r p : (0<q)%nat ->
++  depth (strided_real q r p)=(q+2+r)%nat /\
++  products (strided_real q r p)=(4*q+r)%nat.
++Proof.
++  intros Q. destruct (pair_chain_stats q 0 p Q) as [D0 P0].
++  destruct (pair_chain_stats q 1 p Q) as [D1 P1].
++  assert (D : depth (chain r (4*Z.of_nat q)%Z 1 p (pair_chain q 0 p))=(q+1+r)%nat).
++  { rewrite chain_depth,D0. lia. }
++  unfold strided_real. rewrite sadd_products,chain_count,P0,P1.
++  rewrite (sadd_nonempty_depth _ _ _ _ D D1 ltac:(lia) ltac:(lia)).
++  rewrite Nat.max_l by lia. split; lia.
++Qed.
++
++Print Assumptions arm_dot_stats.
++Print Assumptions haswell_dot_stats.
++Print Assumptions sk_slot_stats.
++Print Assumptions skylakex_dot_stats.
++Print Assumptions x86_conjugate_stats.
++Print Assumptions strided_real_stats.
+diff --git a/formal/fast/FastReduceResidues.v b/formal/fast/FastReduceResidues.v
+new file mode 100644
+index 0000000..4110a47
+--- /dev/null
++++ b/formal/fast/FastReduceResidues.v
+@@ -0,0 +1,112 @@
++From Coq Require Import ZArith Lia.
++Require Import FastReduceArmDepths FastReduceDepths.
++Open Scope Z_scope.
++
++Definition occupancy n r := Z.max 0 ((n+31-r)/32).
++Definition ceil32 n := (n+31)/32.
++
++Theorem residue_owns_exactly n r k :
++  0 <= n -> 0 <= r < 32 -> 0 <= k ->
++  (k < occupancy n r <-> 32*k+r < n).
++Proof.
++  intros N R K. unfold occupancy.
++  destruct (div_bounds (n+31-r) 32 ltac:(lia)) as [D M].
++  assert (0 <= (n+31-r)/32) by lia.
++  rewrite Z.max_r by lia. lia.
++Qed.
++
++Theorem every_index_owned n i : 0 <= i < n ->
++  0 <= i mod 32 < 32 /\
++  0 <= i/32 < occupancy n (i mod 32) /\
++  i = 32*(i/32)+i mod 32.
++Proof.
++  intros I. destruct (div_bounds i 32 ltac:(lia)) as [D M].
++  assert (0 <= i/32) by lia.
++  split; [exact M |]. split; [split; [lia |] | exact D].
++  apply (proj2 (residue_owns_exactly n (i mod 32) (i/32)
++    ltac:(lia) M ltac:(lia))). lia.
++Qed.
++
++Theorem no_duplicate_ownership i j :
++  i/32 = j/32 -> i mod 32 = j mod 32 -> i=j.
++Proof.
++  intros Q R.
++  destruct (div_bounds i 32 ltac:(lia)) as [I _].
++  destruct (div_bounds j 32 ltac:(lia)) as [J _]. lia.
++Qed.
++
++Theorem residue_order r k l : k < l -> 32*k+r < 32*l+r.
++Proof. lia. Qed.
++
++Lemma occupancy_bound n r : 0 <= n -> 0 <= r ->
++  0 <= occupancy n r <= ceil32 n.
++Proof.
++  intros N R. unfold occupancy, ceil32.
++  destruct (div_bounds (n+31-r) 32 ltac:(lia)) as [D M].
++  destruct (div_bounds (n+31) 32 ltac:(lia)) as [C S].
++  split; [apply Z.le_max_l | apply Z.max_lub; lia].
++Qed.
++
++Definition merge_depth a b :=
++  if a =? 0 then b else if b =? 0 then a else Z.max a b+1.
++
++Fixpoint balanced_depth (levels : nat) n start :=
++  match levels with
++  | O => occupancy n start
++  | S k => merge_depth (balanced_depth k n start)
++      (balanced_depth k n (start+2^(Z.of_nat k)))
++  end.
++
++Lemma merge_depth_bound a b h :
++  0 <= a <= h -> 0 <= b <= h -> 0 <= merge_depth a b <= h+1.
++Proof.
++  intros A B. unfold merge_depth.
++  destruct (Z.eqb_spec a 0); [lia |].
++  destruct (Z.eqb_spec b 0); [lia |].
++  pose proof (Z.le_max_l a b). pose proof (Z.le_max_r a b).
++  assert (Z.max a b <= h) by (apply Z.max_lub; lia). lia.
++Qed.
++
++Lemma balanced_depth_bound levels n start : 0 <= n -> 0 <= start ->
++  0 <= balanced_depth levels n start <= ceil32 n+Z.of_nat levels.
++Proof.
++  revert start. induction levels as [|k IH]; intros start N S.
++  - simpl. pose proof (occupancy_bound n start N S). lia.
++  - simpl balanced_depth.
++    pose proof (IH start N S) as A.
++    assert (P : 0 <= 2^Z.of_nat k) by (apply Z.pow_nonneg; lia).
++    pose proof (IH (start+2^Z.of_nat k) N ltac:(lia)) as B.
++    pose proof (merge_depth_bound _ _ _ A B) as M.
++    rewrite Nat2Z.inj_succ. lia.
++Qed.
++
++Ltac small_cases n k fuel :=
++  lazymatch fuel with
++  | O => lia
++  | S ?rest =>
++    let E := fresh "case" in
++    destruct (Z.eq_dec n k) as [E|E];
++    [subst n; vm_compute; reflexivity |
++     assert (k < n) by lia; small_cases n (k+1) rest]
++  end.
++
++Theorem short_depth n : 0 <= n < 32 -> balanced_depth 5 n 0 = K n.
++Proof. intros N. small_cases n 0%Z 32%nat. Qed.
++
++Theorem thirtytwo_depth n : 0 < n -> balanced_depth 5 n 0 <= K n.
++Proof.
++  intros N. destruct (Z_lt_ge_dec n 32).
++  - rewrite short_depth by lia. lia.
++  - pose proof (balanced_depth_bound 5 n 0 ltac:(lia) ltac:(lia)).
++    unfold FastReduceDepths.K.
++    destruct (Z.leb_spec n 0); [lia |].
++    destruct (Z.ltb_spec n 32); [lia |].
++    unfold ceil32 in *. cbn [Z.of_nat] in *. lia.
++Qed.
++
++Theorem empty_depth : balanced_depth 5 0 0=0.
++Proof. vm_compute. reflexivity. Qed.
++
++Print Assumptions residue_owns_exactly.
++Print Assumptions every_index_owned.
++Print Assumptions thirtytwo_depth.
+diff --git a/formal/fast/FastReduceTree.v b/formal/fast/FastReduceTree.v
+new file mode 100644
+index 0000000..2830131
+--- /dev/null
++++ b/formal/fast/FastReduceTree.v
+@@ -0,0 +1,289 @@
++From Coq Require Import Reals ZArith Lia Lra List.
++From Flocq Require Import Core.
++From Binary64 Require Import Binary64Add Reduce Energy.
++Require Import FastReduceGraph FastReduceArmDepths FastReduceDepths FastReduceResidues.
++Import ListNotations.
++Open Scope R_scope.
++
++Definition sadd a b :=
++  match a,b with
++  | Gzero,g => g
++  | g,Gzero => g
++  | _,_ => Gadd a b
++  end.
++
++Lemma sadd_target a b : target (sadd a b)=target a+target b.
++Proof. destruct a,b; cbn [sadd target]; ring. Qed.
++Lemma sadd_products a b : products (sadd a b)=(products a+products b)%nat.
++Proof. destruct a,b; cbn [sadd products]; lia. Qed.
++Lemma sadd_positive a b : positive a -> positive b -> positive (sadd a b).
++Proof. destruct a,b; cbn [sadd positive]; tauto. Qed.
++
++Lemma rnd_value g : rndF (value g)=value g.
++Proof. apply round_generic; auto using value_format with typeclass_instances. Qed.
++
++Lemma sadd_value a b : value (sadd a b)=rndF (value a+value b).
++Proof.
++  destruct a,b; cbn [sadd value];
++  rewrite ?Rplus_0_l, ?Rplus_0_r;
++  try reflexivity; symmetry; apply round_generic;
++  auto using generic_format_0, generic_format_round with typeclass_instances.
++Qed.
++
++Definition gd g := Z.of_nat (depth g).
++Lemma sadd_depth a b : gd (sadd a b)=merge_depth (gd a) (gd b).
++Proof.
++  destruct a,b; unfold gd; cbn [sadd depth]; unfold merge_depth;
++    rewrite ?Nat2Z.inj_succ, ?Nat2Z.inj_max;
++    repeat match goal with
++    | |- context [if ?x =? ?y then _ else _] => destruct (Z.eqb_spec x y)
++    end; try lia.
++Qed.
++
++Definition inflate extra h := if Z.eqb h 0 then 0%Z else (h+extra)%Z.
++
++Lemma merge_inflate extra a b : (0<=extra)%Z -> (0<=a)%Z -> (0<=b)%Z ->
++  merge_depth (inflate extra a) (inflate extra b)=inflate extra (merge_depth a b).
++Proof.
++  intros X A B. unfold inflate, merge_depth.
++  pose proof (Z.le_max_l a b). pose proof (Z.le_max_r a b).
++  destruct (Z.eqb_spec a 0); destruct (Z.eqb_spec b 0).
++  all: repeat match goal with
++  | |- context [if ?x =? ?y then _ else _] => destruct (Z.eqb_spec x y)
++  end; try lia.
++  all: try (rewrite <- Z.add_max_distr_r; lia).
++Qed.
++
++Lemma add_depth extra count a term :
++  (0<=extra)%Z -> (0<=count)%Z ->
++  gd a=inflate extra count -> gd term=(extra+1)%Z ->
++  gd (sadd a term)=inflate extra (count+1).
++Proof.
++  intros X C A T. rewrite sadd_depth, A, T.
++  unfold inflate, merge_depth.
++  destruct (Z.eqb_spec count 0).
++  all: repeat match goal with
++  | |- context [if ?x =? ?y then _ else _] => destruct (Z.eqb_spec x y)
++  end; try lia.
++  all: rewrite Z.max_l by lia; lia.
++Qed.
++
++Definition state := Z -> graph.
++Definition initial : state := fun _ => Gzero.
++Definition update (s : state) i term : state :=
++  fun r => if Z.eqb r i then sadd (s r) term else s r.
++Fixpoint feed i (terms : list graph) (s : state) : state :=
++  match terms with
++  | [] => s
++  | a::rest => feed (i+1)%Z rest (update s (i mod 32)%Z a)
++  end.
++Fixpoint merge (levels : nat) (s : state) start : graph :=
++  match levels with
++  | O => s start
++  | S k => sadd (merge k s start) (merge k s (start+2^Z.of_nat k)%Z)
++  end.
++Definition reduction terms := merge 5 (feed 0 terms initial) 0.
++
++Lemma occupancy_step i r : (0<=i)%Z -> (0<=r<32)%Z ->
++  occupancy (i+1) r =
++    (occupancy i r + if Z.eqb r (i mod 32) then 1 else 0)%Z.
++Proof.
++  intros I R. unfold occupancy.
++  destruct (div_bounds (i+31-r) 32 ltac:(lia)) as [A B].
++  destruct (div_bounds (i+1+31-r) 32 ltac:(lia)) as [C D].
++  destruct (div_bounds i 32 ltac:(lia)) as [E F].
++  rewrite !Z.max_r by lia.
++  destruct (Z.eqb_spec r (i mod 32)); lia.
++Qed.
++
++Definition invariant extra i (s : state) :=
++  forall r, (0<=r<32)%Z -> gd (s r)=inflate extra (occupancy i r).
++
++Lemma initial_invariant extra : invariant extra 0 initial.
++Proof.
++  intros r R. unfold initial, gd, depth, inflate, occupancy.
++  destruct (div_bounds (0+31-r) 32 ltac:(lia)) as [D M].
++  assert ((0+31-r)/32=0)%Z by lia.
++  rewrite H. reflexivity.
++Qed.
++
++Lemma update_invariant extra i s term :
++  (0<=extra)%Z -> (0<=i)%Z -> invariant extra i s ->
++  gd term=(extra+1)%Z ->
++  invariant extra (i+1) (update s (i mod 32) term).
++Proof.
++  intros X I Inv T r R. unfold update.
++  rewrite occupancy_step by assumption.
++  destruct (Z.eqb_spec r (i mod 32)).
++  - apply add_depth; try assumption; [apply Z.le_max_l | apply Inv, R].
++  - rewrite Z.add_0_r. apply Inv, R.
++Qed.
++
++Lemma feed_invariant terms extra : (0<=extra)%Z ->
++  Forall (fun g=>gd g=(extra+1)%Z) terms ->
++  forall i s, (0<=i)%Z -> invariant extra i s ->
++  invariant extra (i+Z.of_nat (length terms)) (feed i terms s).
++Proof.
++  intros X F. induction F; intros i s I Inv; cbn [feed length].
++  - rewrite Z.add_0_r. exact Inv.
++  - rewrite Nat2Z.inj_succ.
++    replace (i+Z.succ (Z.of_nat (length l)))%Z
++      with (i+1+Z.of_nat (length l))%Z by lia.
++    apply IHF; [lia | apply update_invariant; assumption].
++Qed.
++
++Lemma merge_depth_instantiated levels n s start extra :
++  (0<=n)%Z -> (0<=extra)%Z -> invariant extra n s ->
++  (0<=start /\ start+2^Z.of_nat levels<=32)%Z ->
++  gd (merge levels s start)=inflate extra (balanced_depth levels n start).
++Proof.
++  revert start. induction levels as [|k IH]; intros start N X Inv Range.
++  - cbn [merge balanced_depth]. apply Inv. cbn in Range. lia.
++  - cbn [merge balanced_depth]. rewrite sadd_depth.
++    assert (P : (0<2^Z.of_nat k)%Z) by (apply Z.pow_pos_nonneg; lia).
++    rewrite Nat2Z.inj_succ, Z.pow_succ_r in Range by lia.
++    rewrite (IH start N X Inv ltac:(lia)).
++    rewrite (IH (start+2^Z.of_nat k)%Z N X Inv ltac:(lia)).
++    apply merge_inflate; [exact X | |].
++    + exact (proj1 (balanced_depth_bound k n start N ltac:(lia))).
++    + exact (proj1 (balanced_depth_bound k n (start+2^Z.of_nat k)%Z N ltac:(lia))).
++Qed.
++
++Theorem reduction_depth terms extra :
++  (0<=extra)%Z ->
++  Forall (fun g=>gd g=(extra+1)%Z) terms ->
++  terms<>[] ->
++  (gd (reduction terms)<=K (Z.of_nat (length terms))+extra)%Z.
++Proof.
++  intros X F NE.
++  pose proof (feed_invariant terms extra X F 0 initial ltac:(lia)
++    (initial_invariant extra)) as Inv.
++  rewrite Z.add_0_l in Inv.
++  unfold reduction.
++  rewrite (merge_depth_instantiated 5 (Z.of_nat (length terms))
++    (feed 0 terms initial) 0 extra ltac:(lia) X Inv ltac:(vm_compute; easy)).
++  assert (N : (0<Z.of_nat (length terms))%Z).
++  { destruct terms; [contradiction | cbn [length]; lia]. }
++  pose proof (thirtytwo_depth _ N).
++  pose proof (balanced_depth_bound 5 (Z.of_nat (length terms)) 0 ltac:(lia) ltac:(lia)).
++  unfold inflate.
++  destruct (Z.eqb_spec (balanced_depth 5 (Z.of_nat (length terms)) 0) 0); lia.
++Qed.
++
++Definition sum_target (s : state) :=
++  total (map (fun r=>target (s (Z.of_nat r))) (seq 0 32)).
++Definition sum_products (s : state) :=
++  fold_right Nat.add 0%nat (map (fun r=>products (s (Z.of_nat r))) (seq 0 32)).
++
++Ltac index_cases i k fuel finish :=
++  lazymatch fuel with
++  | O => lia
++  | S ?rest =>
++    let E := fresh "index" in
++    let next := eval vm_compute in (k+1)%Z in
++    destruct (Z.eq_dec i k) as [E|E];
++    [subst i; finish |
++     assert (k<i)%Z by lia; index_cases i next rest finish]
++  end.
++
++Lemma update_target s i term : (0<=i<32)%Z ->
++  sum_target (update s i term)=sum_target s+target term.
++Proof.
++  intros I.
++  index_cases i 0%Z 32%nat ltac:(
++    cbv [sum_target update map seq total Z.of_nat Pos.of_succ_nat Pos.succ
++         Z.add Pos.add Pos.add_carry Z.eqb Pos.eqb];
++    rewrite !sadd_target; ring).
++Qed.
++
++Lemma update_products s i term : (0<=i<32)%Z ->
++  sum_products (update s i term)=(sum_products s+products term)%nat.
++Proof.
++  intros I.
++  index_cases i 0%Z 32%nat ltac:(
++    cbv [sum_products update map seq fold_right Z.of_nat Pos.of_succ_nat Pos.succ
++         Z.add Pos.add Pos.add_carry Z.eqb Pos.eqb];
++    rewrite !sadd_products; lia).
++Qed.
++
++Lemma feed_target terms : forall i s,
++  sum_target (feed i terms s)=sum_target s+total (map target terms).
++Proof.
++  induction terms as [|a rest IH]; intros i s; cbn [feed map total].
++  - ring.
++  - rewrite IH, update_target by (apply Z.mod_pos_bound; lia). ring.
++Qed.
++
++Lemma feed_products terms : forall i s,
++  sum_products (feed i terms s)=
++    (sum_products s+fold_right Nat.add 0%nat (map products terms))%nat.
++Proof.
++  induction terms as [|a rest IH]; intros i s; cbn [feed map fold_right].
++  - lia.
++  - rewrite IH, update_products by (apply Z.mod_pos_bound; lia). lia.
++Qed.
++
++Lemma merge_target_full s : target (merge 5 s 0)=sum_target s.
++Proof.
++  cbn [merge]. rewrite !sadd_target.
++  cbn [sum_target seq map total Z.of_nat].
++  repeat match goal with
++  | |- context [s ?i] =>
++    let j := eval vm_compute in i in progress (change (s i) with (s j))
++  end.
++  ring.
++Qed.
++
++Lemma merge_products_full s : products (merge 5 s 0)=sum_products s.
++Proof.
++  cbn [merge]. rewrite !sadd_products.
++  cbn [sum_products seq map fold_right Z.of_nat].
++  repeat match goal with
++  | |- context [s ?i] =>
++    let j := eval vm_compute in i in progress (change (s i) with (s j))
++  end.
++  lia.
++Qed.
++
++Theorem reduction_target terms : target (reduction terms)=total (map target terms).
++Proof.
++  unfold reduction. rewrite merge_target_full, feed_target.
++  assert (sum_target initial=0) by (cbn [sum_target seq map total initial target]; ring).
++  rewrite H. ring.
++Qed.
++
++Theorem reduction_products terms :
++  products (reduction terms)=fold_right Nat.add 0%nat (map products terms).
++Proof.
++  unfold reduction. rewrite merge_products_full, feed_products.
++  assert (sum_products initial=0%nat) by reflexivity. lia.
++Qed.
++
++Lemma feed_positive terms : Forall positive terms ->
++  forall i s, (forall r, positive (s r)) ->
++  forall r, positive (feed i terms s r).
++Proof.
++  induction 1; intros i s P r; cbn [feed].
++  - apply P.
++  - apply IHForall. intros j. unfold update.
++    destruct (Z.eqb j (i mod 32)); [apply sadd_positive |]; auto.
++Qed.
++
++Lemma merge_positive levels s : (forall r, positive (s r)) ->
++  forall start, positive (merge levels s start).
++Proof.
++  intros P. induction levels; intros start; cbn [merge].
++  - apply P.
++  - apply sadd_positive; apply IHlevels.
++Qed.
++
++Theorem reduction_positive terms : Forall positive terms -> positive (reduction terms).
++Proof.
++  intros P. unfold reduction. apply merge_positive, feed_positive; [exact P |].
++  intros r. exact I.
++Qed.
++
++Print Assumptions reduction_depth.
++Print Assumptions reduction_target.
++Print Assumptions reduction_products.
++Print Assumptions reduction_positive.
+diff --git a/formal/fast/FastReduceViews.v b/formal/fast/FastReduceViews.v
+new file mode 100644
+index 0000000..4f5e71e
+--- /dev/null
++++ b/formal/fast/FastReduceViews.v
+@@ -0,0 +1,61 @@
++From Coq Require Import Reals ZArith Lia List Bool.
++From Binary64 Require Import IEEE64 Reduce Energy ReductionBatch.
++Require Import FastReduceBinary FastReduceEntry.
++Import ListNotations.
++
++Definition shape_ok (real imaginary : view) (out : list f64) :=
++  Nat.eqb (row_count real) (row_count imaginary) &&
++  Nat.eqb (column_count real) (column_count imaginary) &&
++  Nat.eqb (length out) (row_count real).
++
++Definition complex_rows real imaginary :=
++  map (fun r=>fast_complex (combine (row real r) (row imaginary r)))
++    (seq 0 (row_count real)).
++Definition checked_rows real imaginary out :=
++  if shape_ok real imaginary out then (true,complex_rows real imaginary)
++  else (false,out).
++
++Theorem invalid_shape_preserves_output real imaginary out :
++  shape_ok real imaginary out=false ->
++  checked_rows real imaginary out=(false,out).
++Proof. intros H. unfold checked_rows. now rewrite H. Qed.
++
++Theorem accepted_shape real imaginary out : shape_ok real imaginary out=true ->
++  row_count real=row_count imaginary /\
++  column_count real=column_count imaginary /\
++  length out=row_count real.
++Proof.
++  unfold shape_ok. rewrite !andb_true_iff,!Nat.eqb_eq. tauto.
++Qed.
++
++Theorem paired_row_length real imaginary out r :
++  shape_ok real imaginary out=true ->
++  length (combine (row real r) (row imaginary r))=column_count real.
++Proof.
++  intros S. destruct (accepted_shape _ _ _ S) as [_ [C _]].
++  rewrite combine_length,!row_length,C,Nat.min_id. reflexivity.
++Qed.
++
++(** Pointwise lifting has no cross-row state or certificate. *)
++Theorem row_result_independent real imaginary r real' imaginary' r' :
++  row real r=row real' r' -> row imaginary r=row imaginary' r' ->
++  fast_complex (combine (row real r) (row imaginary r)) =
++  fast_complex (combine (row real' r') (row imaginary' r')).
++Proof. intros R I. now rewrite R,I. Qed.
++
++Theorem accepted_read_bounds real imaginary out r c :
++  shape_ok real imaginary out=true ->
++  checked_extent real -> checked_extent imaginary ->
++  (r<length out)%nat -> (c<column_count real)%nat ->
++  (offset real r c<length (storage real) /\
++   offset imaginary r c<length (storage imaginary))%nat.
++Proof.
++  intros S R I Row Col.
++  destruct (accepted_shape _ _ _ S) as [Rows [Cols Out]].
++  split; apply checked_offset; auto; lia.
++Qed.
++
++Print Assumptions invalid_shape_preserves_output.
++Print Assumptions paired_row_length.
++Print Assumptions row_result_independent.
++Print Assumptions accepted_read_bounds.
+diff --git a/formal/fast/FastReduceAccess.v b/formal/fast/FastReduceAccess.v
+new file mode 100644
+index 0000000..e4fcccf
+--- /dev/null
++++ b/formal/fast/FastReduceAccess.v
+@@ -0,0 +1,159 @@
++(** Borrowed storage access for the unchanged fixed-32 tree.
++    The only specialization is the checked representation's component stride;
++    all arithmetic, residue ownership, ordering and entry selection are reused. *)
++From Coq Require Import ZArith Lia List.
++From Binary64 Require Import IEEE64 Reduce ReductionBatch.
++Require Import FastReduceArmDepths FastReduceEntry FastReduceViews.
++Import ListNotations.
++
++Lemma nth_after_skip {A} start index (xs : list A) d :
++  nth index (skipn start xs) d = nth (start+index) xs d.
++Proof.
++  revert xs. induction start; intros xs; [reflexivity|].
++  destruct xs as [|x xs]; cbn [skipn Nat.add nth].
++  - destruct index; reflexivity.
++  - apply IHstart.
++Qed.
++Lemma nth_before_end {A} count index (xs : list A) d :
++  (index<count)%nat -> nth index (firstn count xs) d=nth index xs d.
++Proof.
++  revert index xs. induction count; intros index xs H; [lia|].
++  destruct index, xs; cbn [firstn nth]; try reflexivity.
++  apply IHcount. lia.
++Qed.
++
++Definition row_span v r :=
++  firstn (if Nat.eqb (column_count v) 0 then 0 else
++    Nat.pred (column_count v)*column_stride v+1)
++    (skipn (r*row_stride v) (storage v)).
++Definition span_row v r :=
++  map (fun c=>nth (c*column_stride v) (row_span v r) zero)
++    (seq 0 (column_count v)).
++
++Theorem span_lookup v r c : (c<column_count v)%nat ->
++  nth (c*column_stride v) (row_span v r) zero =
++  nth (offset v r c) (storage v) zero.
++Proof.
++  intros C. unfold row_span,offset.
++  destruct (column_count v) as [|n] eqn:N; [lia|].
++  cbn [Nat.eqb Nat.pred]. rewrite nth_before_end by nia.
++  apply nth_after_skip.
++Qed.
++Theorem span_row_identity v r : span_row v r=row v r.
++Proof.
++  unfold span_row,row. apply map_ext_in. intros c H.
++  apply in_seq in H. apply span_lookup. lia.
++Qed.
++Theorem checked_span_end v r : checked_extent v ->
++  (r<row_count v)%nat -> (0<column_count v)%nat ->
++  (r*row_stride v+Nat.pred (column_count v)*column_stride v+1<=length (storage v))%nat.
++Proof.
++  intros E R C.
++  pose proof (checked_offset v r (Nat.pred (column_count v)) E R ltac:(lia)).
++  unfold offset in *. lia.
++Qed.
++Theorem same_entry_from_borrowed_spans real imaginary r :
++  fast_complex (combine (span_row real r) (span_row imaginary r)) =
++  fast_complex (combine (row real r) (row imaginary r)).
++Proof. now rewrite !span_row_identity. Qed.
++Theorem zero_stride_repeats v r c :
++  column_stride v=0%nat -> (c<column_count v)%nat ->
++  nth (c*column_stride v) (row_span v r) zero =
++  nth (r*row_stride v) (storage v) zero.
++Proof. intros S C. rewrite span_lookup by exact C. unfold offset. rewrite S. f_equal. lia. Qed.
++
++Open Scope Z_scope.
++Definition span_size n stride := (n-1)*stride+1.
++Definition tail_offset n stride :=
++  if Z.eqb (n mod 32) 0 then None else Some (32*(n/32)*stride).
++
++Theorem stride_iteration_count n s : 0<n -> 0<s ->
++  (span_size n s-1)/s+1=n.
++Proof.
++  intros N S. unfold span_size.
++  replace ((n-1)*s+1-1) with ((n-1)*s) by ring.
++  rewrite Z.div_mul by lia. lia.
++Qed.
++Theorem stride_index_in_span n s i : 0<n -> 0<s -> 0<=i ->
++  (i*s<span_size n s <-> i<n).
++Proof. unfold span_size. intros. nia. Qed.
++Theorem logical_partition n : 0<=n ->
++  0<=n/32 /\ 0<=n mod 32<32 /\ n=32*(n/32)+n mod 32.
++Proof.
++  intros N. pose proof (Z.div_pos n 32 N ltac:(lia)).
++  destruct (div_bounds n 32 ltac:(lia)) as [D M].
++  tauto.
++Qed.
++Theorem logical_block_extent n s b : 0<n -> 0<s -> 0<=b<n/32 ->
++  0<=32*b*s /\ 32*b*s+(31*s+1)<=span_size n s.
++Proof.
++  intros N S B. destruct (logical_partition n ltac:(lia)) as [Q [R D]].
++  unfold span_size. split; nia.
++Qed.
++Theorem terminal_block_needs_no_partner n s : 0<n -> 0<s -> n mod 32=0 ->
++  32*(n/32-1)*s+(31*s+1)=span_size n s.
++Proof.
++  intros N S R. destruct (logical_partition n ltac:(lia)) as [Q [M D]].
++  unfold span_size. nia.
++Qed.
++Theorem empty_tail_forms_no_offset n s : n mod 32=0 -> tail_offset n s=None.
++Proof. intros R. unfold tail_offset. now rewrite R. Qed.
++Theorem nonempty_tail_starts_in_span n s : 0<=n -> 0<s -> n mod 32<>0 ->
++  tail_offset n s=Some (32*(n/32)*s) /\
++  0<=32*(n/32)*s<span_size n s.
++Proof.
++  intros N S R. unfold tail_offset. destruct (Z.eqb_spec (n mod 32) 0); [contradiction|].
++  split; [reflexivity|].
++  destruct (logical_partition n N) as [Q [M D]]. unfold span_size. nia.
++Qed.
++Theorem chunk_address start stride block lane :
++  start+block*(32*stride)+lane*stride=start+(32*block+lane)*stride.
++Proof. ring. Qed.
++Theorem logical_chunk_residue block lane : 0<=lane<32 ->
++  (32*block+lane) mod 32=lane.
++Proof.
++  intros L. replace (32*block+lane) with (lane+block*32) by ring.
++  rewrite Z.mod_add by lia. apply Z.mod_small,L.
++Qed.
++Theorem chunk_order b b' j j' : 0<=j<32 -> 0<=j'<32 -> b<b' ->
++  32*b+j<32*b'+j'.
++Proof. lia. Qed.
++Theorem tail_address start stride q lane :
++  start+(32*q)*stride+lane*stride=start+(32*q+lane)*stride.
++Proof. ring. Qed.
++
++Theorem complete_columns n q : (32*q<=n)%nat ->
++  seq 0 (32*q) ++ seq (32*q) (n-32*q)=seq 0 n.
++Proof.
++  intros Q. pose proof (seq_app (32*q) (n-32*q) 0) as E.
++  replace (32*q+(n-32*q))%nat with n in E by lia.
++  exact (eq_sym E).
++Qed.
++
++Definition component_block {A} (storage : list A) block stride :=
++  firstn (31*stride+1) (skipn (32*block*stride) storage).
++Theorem block_component_lookup {A} (storage : list A) block stride lane d :
++  (lane<32)%nat ->
++  nth (lane*stride) (component_block storage block stride) d =
++  nth ((32*block+lane)*stride) storage d.
++Proof.
++  intros L. unfold component_block.
++  rewrite nth_before_end by nia. rewrite nth_after_skip.
++  f_equal. nia.
++Qed.
++Theorem borrowed_block_original_lookup v r b j :
++  (j<32)%nat -> (32*b+j<column_count v)%nat ->
++  nth (j*column_stride v) (component_block (row_span v r) b (column_stride v)) zero =
++  nth (offset v r (32*b+j)) (storage v) zero.
++Proof.
++  intros J C. rewrite block_component_lookup by exact J.
++  apply span_lookup,C.
++Qed.
++
++Print Assumptions same_entry_from_borrowed_spans.
++Print Assumptions checked_span_end.
++Print Assumptions logical_block_extent.
++Print Assumptions empty_tail_forms_no_offset.
++Print Assumptions nonempty_tail_starts_in_span.
++Print Assumptions borrowed_block_original_lookup.
++Print Assumptions complete_columns.

@@ -8,9 +8,11 @@
 //! present; every operation takes the token, so no operation can run on a CPU
 //! without its instructions. [`dispatch`] picks the widest available backend.
 //!
-//! Every operation is an IEEE 754 binary64 operation on each lane,
-//! round-to-nearest-even, exactly as the scalar `f64` operation computes it:
-//! the backends differ in width, never in a lane's result.
+//! Arithmetic uses IEEE 754 binary64, round-to-nearest-even, exactly as the
+//! scalar `f64` operations compute it. Pointwise operations differ in width,
+//! never in a lane's result. [`Simd::pairwise_add`] and
+//! [`Simd::horizontal_adjacent`] combine lanes using their specified adjacent
+//! rounding trees; kernels must preserve their logical tree across widths.
 //! [`Simd::mul_add`] is fused (one rounding) and returns `None` on backends
 //! without a hardware fused multiply-add ([`Simd::FMA`]); it is never emulated.
 //!
@@ -84,10 +86,12 @@ pub trait WithSimd {
 /// A backend's lanes and their operations.
 ///
 /// `F` holds [`LANES`](Simd::LANES) binary64 numbers, `U` as many 64-bit words
-/// and `M` as many booleans. Each operation acts on every lane independently,
-/// as the scalar operation it names: `add` is `a + b` rounded to nearest, ties
-/// to even, and so on, with IEEE 754 special values. Comparisons are ordered:
-/// false when either operand is NaN.
+/// and `M` as many booleans. Pointwise operations act on every lane independently,
+/// as the scalar operation they name: `add` is `a + b` rounded to nearest, ties
+/// to even, and so on, with IEEE 754 special values. The explicitly cross-lane
+/// [`pairwise_add`](Simd::pairwise_add) and
+/// [`horizontal_adjacent`](Simd::horizontal_adjacent) have fixed adjacent-tree
+/// semantics. Comparisons are ordered: false when either operand is NaN.
 pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static {
     /// The number of lanes.
     const LANES: usize;
@@ -164,6 +168,11 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
 
     /// `a` where `m` is true, else `b`.
     fn select(self, m: Self::M, a: Self::F, b: Self::F) -> Self::F;
+    /// `a` where `m` is true, else `+0`.
+    #[inline(always)]
+    fn keep(self, m: Self::M, a: Self::F) -> Self::F {
+        self.select(m, a, self.splat(0.0))
+    }
 
     /// The encoding of `a` (`f64::to_bits`).
     fn to_bits(self, a: Self::F) -> Self::U;
@@ -254,6 +263,83 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
         a.as_mut()[..values.len()].copy_from_slice(values);
         self.load(a)
     }
+    /// Adjacent rounded sums of `a`, followed by adjacent rounded sums of `b`.
+    /// For width one, returns `a + b`. No fusion or reassociation is permitted.
+    fn pairwise_add(self, a: Self::F, b: Self::F) -> Self::F;
+    /// Lane `i` is `values[i * stride]`.
+    ///
+    /// # Panics
+    /// Unless `(LANES - 1) * stride < values.len()`.
+    #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> Self::F {
+        let mut a = Self::Array::default();
+        for (i, lane) in a.as_mut().iter_mut().enumerate() {
+            *lane = values[i * stride];
+        }
+        self.load(a)
+    }
+    /// The even-indexed lanes of `a`, then those of `b`, in order: the
+    /// components of a stride-two view loaded as two contiguous vectors.
+    ///
+    /// # Panics
+    /// If `LANES < 2`.
+    #[inline(always)]
+    fn even_lanes(self, a: Self::F, b: Self::F) -> Self::F {
+        assert!(Self::LANES >= 2, "even lanes need at least two lanes");
+        let (a, b, half) = (self.store(a), self.store(b), Self::LANES / 2);
+        let mut out = Self::Array::default();
+        for i in 0..half {
+            out.as_mut()[i] = a.as_ref()[2 * i];
+            out.as_mut()[half + i] = b.as_ref()[2 * i];
+        }
+        self.load(out)
+    }
+
+    /// Lanes `0..LANES/2` from `low` and lanes `LANES/2..` from `high`, each a
+    /// prefix of at most `LANES/2` values; remaining lanes are positive zero.
+    ///
+    /// # Panics
+    /// If `LANES < 4`, or either slice is longer than `LANES/2`.
+    #[inline(always)]
+    fn load_halves(self, low: &[f64], high: &[f64]) -> Self::F {
+        let half = Self::LANES / 2;
+        assert!(Self::LANES >= 4, "halves need at least four lanes");
+        assert!(
+            low.len() <= half && high.len() <= half,
+            "half load exceeds half width"
+        );
+        let mut a = Self::Array::default();
+        a.as_mut()[..low.len()].copy_from_slice(low);
+        a.as_mut()[half..half + high.len()].copy_from_slice(high);
+        self.load(a)
+    }
+    /// [`Simd::pairwise_add`] within each half of the lanes: in each half, the
+    /// adjacent rounded sums of that half of `a`, then of that half of `b`.
+    /// At width four, `[a0+a1, b0+b1, a2+a3, b2+b3]`. No fusion or
+    /// reassociation is permitted.
+    ///
+    /// # Panics
+    /// If `LANES < 4`.
+    #[inline(always)]
+    fn pairwise_add_halves(self, a: Self::F, b: Self::F) -> Self::F {
+        assert!(Self::LANES >= 4, "halves need at least four lanes");
+        let (a, b, half) = (self.store(a), self.store(b), Self::LANES / 2);
+        let (a, b) = (a.as_ref(), b.as_ref());
+        let mut out = Self::Array::default();
+        for h in [0, half] {
+            for i in 0..half / 2 {
+                out.as_mut()[h + i] = a[h + 2 * i] + a[h + 2 * i + 1];
+                out.as_mut()[h + half / 2 + i] = b[h + 2 * i] + b[h + 2 * i + 1];
+            }
+        }
+        self.load(out)
+    }
+
+    /// Reduce by the balanced adjacent tree, preserving every rounding edge.
+    /// Width one returns its lane unchanged, including its original NaN bits.
+    /// Arithmetic NaN payloads at wider widths are not specified.
+    fn horizontal_adjacent(self, value: Self::F) -> f64;
+
     /// Store only the prefix selected by the output slice's length.
     ///
     /// # Panics

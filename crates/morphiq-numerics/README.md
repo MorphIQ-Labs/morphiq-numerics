@@ -12,8 +12,8 @@ CDFs, log-space and double-word arithmetic, seeded random streams, reductions,
 finite intervals and checked tridiagonal solves. It requires Rust 1.89 or later.
 
 It is `no_std`, allocates no heap memory, forbids `unsafe` and never calls a
-platform math library. Its default configuration has no dependencies. The
-optional first-party `morphiq-numerics-arch` dependency supplies SIMD intrinsics
+platform math library. Its only dependency, the mandatory first-party
+`morphiq-numerics-arch`, supplies SIMD intrinsics
 behind a safe CPU-capability API.
 
 ```rust

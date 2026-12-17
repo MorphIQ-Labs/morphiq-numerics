@@ -92,6 +92,9 @@ impl Simd for Sse2 {
         fn load_bits(a: [u64; 2]) -> __m128i;
         fn store(v: __m128d) -> [f64; 2];
         fn add(a: __m128d, b: __m128d) -> __m128d;
+        fn pairwise_add(a: __m128d, b: __m128d) -> __m128d;
+        fn even_lanes(a: __m128d, b: __m128d) -> __m128d;
+        fn horizontal_adjacent(value: __m128d) -> f64;
         fn sub(a: __m128d, b: __m128d) -> __m128d;
         fn mul(a: __m128d, b: __m128d) -> __m128d;
         fn div(a: __m128d, b: __m128d) -> __m128d;
@@ -104,6 +107,7 @@ impl Simd for Sse2 {
         fn not_m(a: Sse2Mask) -> Sse2Mask;
         fn mask_bits(m: Sse2Mask) -> u64;
         fn select(m: Sse2Mask, a: __m128d, b: __m128d) -> __m128d;
+        fn keep(m: Sse2Mask, a: __m128d) -> __m128d;
         fn to_bits(a: __m128d) -> __m128i;
         fn to_float(a: __m128i) -> __m128d;
         fn and_u(a: __m128i, b: __m128i) -> __m128i;
@@ -175,6 +179,66 @@ impl Simd for Avx2 {
         Some(unsafe { avx2::mul_add(a, b, c) })
     }
 
+    #[inline(always)]
+    fn load_halves(self, low: &[f64], high: &[f64]) -> __m256d {
+        if let (Ok(low), Ok(high)) = (<&[f64; 2]>::try_from(low), <&[f64; 2]>::try_from(high)) {
+            // SAFETY: this token establishes AVX2; the helper reads exactly the
+            // two borrowed pairs.
+            return unsafe { avx2::load_halves(low, high) };
+        }
+        let mut a = [0.0; 4];
+        assert!(
+            low.len() <= 2 && high.len() <= 2,
+            "half load exceeds half width"
+        );
+        a[..low.len()].copy_from_slice(low);
+        a[2..2 + high.len()].copy_from_slice(high);
+        self.load(a)
+    }
+    #[inline(always)]
+    fn pairwise_add_halves(self, a: __m256d, b: __m256d) -> __m256d {
+        // SAFETY: the helper's only precondition is the CPU features this
+        // token proves.
+        unsafe { avx2::pairwise_add_halves(a, b) }
+    }
+    #[inline(always)]
+    fn load_partial(self, values: &[f64]) -> __m256d {
+        // A full slice is a plain vector load; keeping that case here keeps
+        // the masked helper small enough to inline into every kernel.
+        if let Ok(full) = <&[f64; 4]>::try_from(values) {
+            return self.load(*full);
+        }
+        // SAFETY: this token establishes AVX2; the helper checks the length
+        // and enables memory accesses only for the supplied slice elements.
+        unsafe { avx2::load_partial(values) }
+    }
+    #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> __m256d {
+        let fits = stride
+            .checked_mul(3)
+            .is_some_and(|last| last < values.len());
+        assert!(fits, "strided load exceeds the slice");
+        let p = values.as_ptr();
+        // SAFETY: each index i*stride, i <= 3, is at most 3*stride, which was
+        // just checked to be in bounds without overflow, so the pointer stays
+        // inside the slice. Volatile keeps four scalar loads: the vectorizer
+        // would otherwise form a gather, which is microcoded and several
+        // times slower on current Intel cores.
+        let at = |i: usize| unsafe { p.wrapping_add(i * stride).read_volatile() };
+        // SAFETY: this token establishes AVX2.
+        unsafe { avx2::from_lanes([at(0), at(1), at(2), at(3)]) }
+    }
+    #[inline(always)]
+    fn store_partial(self, value: __m256d, out: &mut [f64]) {
+        if let Ok(full) = <&mut [f64; 4]>::try_from(&mut *out) {
+            *full = self.store(value);
+            return;
+        }
+        // SAFETY: this token establishes AVX2; the helper checks the length
+        // and stores only to the supplied slice elements.
+        unsafe { avx2::store_partial(value, out) }
+    }
+
     forward! { avx2;
         fn splat(x: f64) -> __m256d;
         fn splat_bits(x: u64) -> __m256i;
@@ -182,6 +246,9 @@ impl Simd for Avx2 {
         fn load_bits(a: [u64; 4]) -> __m256i;
         fn store(v: __m256d) -> [f64; 4];
         fn add(a: __m256d, b: __m256d) -> __m256d;
+        fn pairwise_add(a: __m256d, b: __m256d) -> __m256d;
+        fn even_lanes(a: __m256d, b: __m256d) -> __m256d;
+        fn horizontal_adjacent(value: __m256d) -> f64;
         fn sub(a: __m256d, b: __m256d) -> __m256d;
         fn mul(a: __m256d, b: __m256d) -> __m256d;
         fn div(a: __m256d, b: __m256d) -> __m256d;
@@ -194,6 +261,7 @@ impl Simd for Avx2 {
         fn not_m(a: Avx2Mask) -> Avx2Mask;
         fn mask_bits(m: Avx2Mask) -> u64;
         fn select(m: Avx2Mask, a: __m256d, b: __m256d) -> __m256d;
+        fn keep(m: Avx2Mask, a: __m256d) -> __m256d;
         fn to_bits(a: __m256d) -> __m256i;
         fn to_float(a: __m256i) -> __m256d;
         fn and_u(a: __m256i, b: __m256i) -> __m256i;
@@ -271,6 +339,23 @@ impl Simd for Avx512 {
         unsafe { avx512::load_partial(values) }
     }
     #[inline(always)]
+    fn load_strided(self, values: &[f64], stride: usize) -> __m512d {
+        let fits = stride
+            .checked_mul(7)
+            .is_some_and(|last| last < values.len());
+        assert!(fits, "strided load exceeds the slice");
+        let p = values.as_ptr();
+        // SAFETY: each index i*stride, i <= 7, is at most 7*stride, which
+        // was just checked to be in bounds without overflow, so the pointer
+        // stays inside the slice. Volatile keeps eight scalar loads: the
+        // vectorizer would otherwise form a gather, which is microcoded and
+        // several times slower on current Intel cores.
+        let at = |i: usize| unsafe { p.wrapping_add(i * stride).read_volatile() };
+        let (low, high) = ([at(0), at(1), at(2), at(3)], [at(4), at(5), at(6), at(7)]);
+        // SAFETY: this token establishes AVX-512F.
+        unsafe { avx512::from_quarters(low, high) }
+    }
+    #[inline(always)]
     fn store_partial(self, value: __m512d, out: &mut [f64]) {
         // SAFETY: this token establishes AVX-512F; the helper checks the length
         // and stores only to the supplied slice elements.
@@ -299,6 +384,9 @@ impl Simd for Avx512 {
         fn load_bits(a: [u64; 8]) -> __m512i;
         fn store(v: __m512d) -> [f64; 8];
         fn add(a: __m512d, b: __m512d) -> __m512d;
+        fn pairwise_add(a: __m512d, b: __m512d) -> __m512d;
+        fn even_lanes(a: __m512d, b: __m512d) -> __m512d;
+        fn horizontal_adjacent(value: __m512d) -> f64;
         fn sub(a: __m512d, b: __m512d) -> __m512d;
         fn mul(a: __m512d, b: __m512d) -> __m512d;
         fn div(a: __m512d, b: __m512d) -> __m512d;
@@ -307,6 +395,7 @@ impl Simd for Avx512 {
         fn lt(a: __m512d, b: __m512d) -> Avx512Mask;
         fn le(a: __m512d, b: __m512d) -> Avx512Mask;
         fn select(m: Avx512Mask, a: __m512d, b: __m512d) -> __m512d;
+        fn keep(m: Avx512Mask, a: __m512d) -> __m512d;
         fn to_bits(a: __m512d) -> __m512i;
         fn to_float(a: __m512i) -> __m512d;
         fn and_u(a: __m512i, b: __m512i) -> __m512i;
@@ -355,6 +444,7 @@ mod helpers {
             _mm_srl_epi64, _mm_storeu_pd, _mm_sub_epi64, _mm_sub_pd, _mm_xor_pd,
         };
         use core::arch::x86_64::{_mm_add_epi64, _mm_sll_epi64};
+        use core::arch::x86_64::{_mm_add_sd, _mm_cvtsd_f64, _mm_unpackhi_pd, _mm_unpacklo_pd};
 
         use super::super::Sse2Mask;
 
@@ -392,6 +482,22 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m128d, b: __m128d) -> __m128d {
             _mm_add_pd(a, b)
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m128d, b: __m128d) -> __m128d {
+            // SSE2 only: HADD would incorrectly require SSE3.
+            _mm_add_pd(_mm_unpacklo_pd(a, b), _mm_unpackhi_pd(a, b))
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m128d, b: __m128d) -> __m128d {
+            _mm_unpacklo_pd(a, b)
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m128d) -> f64 {
+            _mm_cvtsd_f64(_mm_add_sd(value, _mm_unpackhi_pd(value, value)))
         }
         #[target_feature(enable = "sse2")]
         #[inline]
@@ -464,6 +570,11 @@ mod helpers {
         }
         #[target_feature(enable = "sse2")]
         #[inline]
+        pub(in super::super) fn keep(m: Sse2Mask, a: __m128d) -> __m128d {
+            _mm_and_pd(m.0, a)
+        }
+        #[target_feature(enable = "sse2")]
+        #[inline]
         pub(in super::super) fn to_bits(a: __m128d) -> __m128i {
             _mm_castpd_si128(a)
         }
@@ -521,10 +632,18 @@ mod helpers {
             _mm256_castpd_si256, _mm256_castsi256_pd, _mm256_cmp_pd, _mm256_cmpeq_epi64,
             _mm256_div_pd, _mm256_fmadd_pd, _mm256_loadu_pd, _mm256_loadu_si256,
             _mm256_movemask_pd, _mm256_mul_pd, _mm256_or_pd, _mm256_or_si256, _mm256_set1_epi64x,
-            _mm256_set1_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64, _mm256_sub_pd,
-            _mm256_xor_pd,
+            _mm256_set1_pd, _mm256_setr_pd, _mm256_srl_epi64, _mm256_storeu_pd, _mm256_sub_epi64,
+            _mm256_sub_pd, _mm256_xor_pd,
+        };
+        use core::arch::x86_64::{
+            _mm_add_sd, _mm_cvtsd_f64, _mm256_castpd256_pd128, _mm256_extractf128_pd,
+            _mm256_hadd_pd, _mm256_permute4x64_pd, _mm256_unpacklo_pd,
         };
         use core::arch::x86_64::{_mm256_add_epi64, _mm256_sll_epi64};
+        use core::arch::x86_64::{
+            _mm256_cmpgt_epi64, _mm256_loadu2_m128d, _mm256_maskload_pd, _mm256_maskstore_pd,
+            _mm256_setr_epi64x,
+        };
 
         use super::super::Avx2Mask;
 
@@ -537,6 +656,50 @@ mod helpers {
         #[inline]
         pub(in super::super) fn splat_bits(x: u64) -> __m256i {
             _mm256_set1_epi64x(x.cast_signed())
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn load_halves(low: &[f64; 2], high: &[f64; 2]) -> __m256d {
+            // SAFETY: each pointer is a borrowed [f64; 2], the 16 bytes each
+            // unaligned 128-bit load reads.
+            unsafe { _mm256_loadu2_m128d(high.as_ptr(), low.as_ptr()) }
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn pairwise_add_halves(a: __m256d, b: __m256d) -> __m256d {
+            _mm256_hadd_pd(a, b)
+        }
+        /// Lanes `0..len` all ones, the rest zero: the `vmaskmovpd` lane enables.
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        fn lane_enables(len: usize) -> __m256i {
+            #[allow(clippy::cast_possible_wrap)] // len <= 4
+            let len = len as i64;
+            _mm256_cmpgt_epi64(_mm256_set1_epi64x(len), _mm256_setr_epi64x(0, 1, 2, 3))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn load_partial(values: &[f64]) -> __m256d {
+            assert!(values.len() <= 4, "partial load exceeds lane width");
+            let enables = lane_enables(values.len());
+            // SAFETY: only the first values.len() lanes are enabled, each in
+            // the live slice; disabled lanes read nothing, fault-free, and are zero.
+            unsafe { _mm256_maskload_pd(values.as_ptr(), enables) }
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn from_lanes(lanes: [f64; 4]) -> __m256d {
+            let [a, b, c, d] = lanes;
+            _mm256_setr_pd(a, b, c, d)
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn store_partial(value: __m256d, out: &mut [f64]) {
+            assert!(out.len() <= 4, "partial store exceeds lane width");
+            let enables = lane_enables(out.len());
+            // SAFETY: enabled lanes are exactly the elements of the exclusive
+            // output slice; disabled lanes write nothing and cannot fault.
+            unsafe { _mm256_maskstore_pd(out.as_mut_ptr(), enables, value) }
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
@@ -562,6 +725,27 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m256d, b: __m256d) -> __m256d {
             _mm256_add_pd(a, b)
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m256d, b: __m256d) -> __m256d {
+            // HADD interleaves the a/b pairs across its 128-bit halves.
+            _mm256_permute4x64_pd::<0xd8>(_mm256_hadd_pd(a, b))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m256d, b: __m256d) -> __m256d {
+            // UNPCKLPD gives [a0, b0, a2, b2]; the permutation restores order.
+            _mm256_permute4x64_pd::<0xd8>(_mm256_unpacklo_pd(a, b))
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m256d) -> f64 {
+            let pairs = _mm256_hadd_pd(value, value);
+            _mm_cvtsd_f64(_mm_add_sd(
+                _mm256_castpd256_pd128(pairs),
+                _mm256_extractf128_pd::<1>(pairs),
+            ))
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
@@ -637,6 +821,11 @@ mod helpers {
         }
         #[target_feature(enable = "avx2,fma")]
         #[inline]
+        pub(in super::super) fn keep(m: Avx2Mask, a: __m256d) -> __m256d {
+            _mm256_and_pd(m.0, a)
+        }
+        #[target_feature(enable = "avx2,fma")]
+        #[inline]
         pub(in super::super) fn to_bits(a: __m256d) -> __m256i {
             _mm256_castpd_si256(a)
         }
@@ -688,9 +877,9 @@ mod helpers {
             __m512d, __m512i, _CMP_LE_OQ, _CMP_LT_OQ, _mm_cvtsi64_si128, _mm512_abs_pd,
             _mm512_add_pd, _mm512_and_si512, _mm512_castpd_si512, _mm512_castsi512_pd,
             _mm512_cmp_pd_mask, _mm512_cmpeq_epi64_mask, _mm512_div_pd, _mm512_fmadd_pd,
-            _mm512_loadu_pd, _mm512_loadu_si512, _mm512_mask_blend_pd, _mm512_mul_pd,
-            _mm512_or_si512, _mm512_set1_epi64, _mm512_set1_pd, _mm512_srl_epi64, _mm512_storeu_pd,
-            _mm512_sub_epi64, _mm512_sub_pd, _mm512_xor_si512,
+            _mm512_loadu_pd, _mm512_loadu_si512, _mm512_mask_blend_pd, _mm512_maskz_mov_pd,
+            _mm512_mul_pd, _mm512_or_si512, _mm512_set1_epi64, _mm512_set1_pd, _mm512_setr_pd,
+            _mm512_srl_epi64, _mm512_storeu_pd, _mm512_sub_epi64, _mm512_sub_pd, _mm512_xor_si512,
         };
         use core::arch::x86_64::{
             _mm512_add_epi64, _mm512_mask_storeu_pd, _mm512_maskz_loadu_pd, _mm512_sll_epi64,
@@ -702,6 +891,7 @@ mod helpers {
         };
 
         use core::arch::x86_64::{_mm256_storeu_si256, _mm512_cvtepi64_epi32};
+        use core::arch::x86_64::{_mm512_cvtsd_f64, _mm512_permutex2var_pd, _mm512_setr_epi64};
 
         use super::super::Avx512Mask;
 
@@ -797,6 +987,13 @@ mod helpers {
         }
         #[target_feature(enable = "avx512f")]
         #[inline]
+        pub(in super::super) fn from_quarters(low: [f64; 4], high: [f64; 4]) -> __m512d {
+            let [a, b, c, d] = low;
+            let [e, f, g, h] = high;
+            _mm512_setr_pd(a, b, c, d, e, f, g, h)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
         pub(in super::super) fn store_partial(value: __m512d, out: &mut [f64]) {
             assert!(out.len() <= 8, "partial store exceeds lane width");
             #[allow(clippy::cast_possible_truncation)] // len <= 8, so the mask fits u8
@@ -839,6 +1036,30 @@ mod helpers {
         #[inline]
         pub(in super::super) fn add(a: __m512d, b: __m512d) -> __m512d {
             _mm512_add_pd(a, b)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn pairwise_add(a: __m512d, b: __m512d) -> __m512d {
+            // All three operations require F only, not AVX-512DQ.
+            let even = _mm512_setr_epi64(0, 2, 4, 6, 8, 10, 12, 14);
+            let odd = _mm512_setr_epi64(1, 3, 5, 7, 9, 11, 13, 15);
+            _mm512_add_pd(
+                _mm512_permutex2var_pd(a, even, b),
+                _mm512_permutex2var_pd(a, odd, b),
+            )
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn even_lanes(a: __m512d, b: __m512d) -> __m512d {
+            let even = _mm512_setr_epi64(0, 2, 4, 6, 8, 10, 12, 14);
+            _mm512_permutex2var_pd(a, even, b)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn horizontal_adjacent(value: __m512d) -> f64 {
+            let pairs = pairwise_add(value, value);
+            let quads = pairwise_add(pairs, pairs);
+            _mm512_cvtsd_f64(pairwise_add(quads, quads))
         }
         #[target_feature(enable = "avx512f")]
         #[inline]
@@ -891,6 +1112,11 @@ mod helpers {
         pub(in super::super) fn select(m: Avx512Mask, a: __m512d, b: __m512d) -> __m512d {
             // VBLENDMPD takes its second operand where the mask bit is set.
             _mm512_mask_blend_pd(m.0, b, a)
+        }
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        pub(in super::super) fn keep(m: Avx512Mask, a: __m512d) -> __m512d {
+            _mm512_maskz_mov_pd(m.0, a)
         }
         #[target_feature(enable = "avx512f")]
         #[inline]

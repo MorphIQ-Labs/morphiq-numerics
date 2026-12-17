@@ -90,7 +90,7 @@ record its exact source, hash, changes and license. The repository-hygiene gate
 checks that the notice is included in the library package.
 
 Published dependencies of the library crate: `morphiq-numerics-arch`, this
-repository's own crate under the same license, optional behind `simd`; it has
+repository's own crate under the same license, mandatory for safe lane access; it has
 none of its own. The test and tooling crates'
 licenses are checked by `cargo-deny` against the allowlist in `deny.toml`. MPFR
 (LGPL) is a test-only oracle in an unpublished crate and is never distributed
