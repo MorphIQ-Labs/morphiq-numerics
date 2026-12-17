@@ -343,6 +343,29 @@ impl Factored {
         )
     }
 
+    // Twice the real τ in the published contract, not twice the rounded
+    // decision threshold from `check_row`. Form even the scale sums exactly.
+    fn twice_published_bound(&self, rhs: &[f64], x: &[f64], i: usize) -> Dy {
+        let abs = |v: f64| Dy::from_f64(v.abs());
+        let (l, xm, cm) = i.checked_sub(1).map_or((0.0, 0.0, 0.0), |j| {
+            (self.lower[j], x[j], self.normalized[j])
+        });
+        let xp = x.get(i + 1).copied().unwrap_or(0.0);
+        let c = self.normalized.get(i).copied().unwrap_or(0.0);
+        let xi = abs(x[i]);
+        let p = abs(self.pivots[i]);
+        let m = abs(l)
+            .mul(&abs(xm).add(&abs(cm).mul(&xi)))
+            .add(&p.mul(&xi.add(&abs(c).mul(&abs(xp)))));
+        let scales = Dy::one()
+            .add(&abs(l))
+            .add(&p)
+            .mul(&Dy::one().add(&abs(xm)).add(&xi).add(&abs(xp)));
+        let relative = Dy::from_f64(5.0 * f64::EPSILON).mul(&m.add(&abs(rhs[i])));
+        let underflow = Dy::from_f64(8.0 * f64::from_bits(1)).mul(&scales);
+        Dy::from_f64(2.0).mul(&relative.add(&underflow))
+    }
+
     // The first row the check refuses, recomputed here: it must be the row
     // the library reports.
     fn first_refused(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Option<usize> {
@@ -410,6 +433,12 @@ struct Refusal {
     // the theorem needs).
     domain_ratio: f64,
     domain_ratio_nondegenerate: f64,
+    // Input inequalities checked in exact dyadic arithmetic, using the returned
+    // vector only to propose a witness for `barrier_policy_succeeds`.
+    barrier_check: &'static str,
+    // A row excluding *every* witness, if `barrier_witness_obstruction`'s
+    // separate certificate passed. A failed positive check alone is not one.
+    barrier_obstruction_row: Option<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -457,16 +486,9 @@ fn fallback(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> (Fallback, Vec<
 // bound off the obstacle.
 fn exactly_within_twice_bound(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> bool {
     let n = x.len();
-    let f = Dy::from_f64;
     (0..n).all(|i| {
-        let mut residual = f(system.diagonal[i]).mul(&f(x[i])).sub(&f(rhs[i]));
-        if i > 0 {
-            residual = residual.add(&f(system.lower[i - 1]).mul(&f(x[i - 1])));
-        }
-        if i + 1 < n {
-            residual = residual.add(&f(system.upper[i]).mul(&f(x[i + 1])));
-        }
-        let twice = f(2.0 * system.check_row(rhs, x, i).1);
+        let residual = exact_row_residual(system, rhs, x, i, x[i]);
+        let twice = system.twice_published_bound(rhs, x, i);
         x[i] >= obstacle[i]
             && residual.add(&twice).sign() >= 0
             && (x[i] == obstacle[i] || twice.sub(&residual).sign() >= 0)
@@ -528,6 +550,241 @@ fn domain_ratio(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> 
         })
 }
 
+// Original coefficients, with zero for missing neighbours. Substitute `center`
+// only on this row (the obstruction checker tries a one-value change).
+fn exact_row_residual(a: &Factored, b: &[f64], x: &[f64], i: usize, center: f64) -> Dy {
+    let f = Dy::from_f64;
+    let mut r = f(a.diagonal[i]).mul(&f(center)).sub(&f(b[i]));
+    if i > 0 {
+        r = r.add(&f(a.lower[i - 1]).mul(&f(x[i - 1])));
+    }
+    if i + 1 < x.len() {
+        r = r.add(&f(a.upper[i]).mul(&f(x[i + 1])));
+    }
+    r
+}
+
+// R(s,X) and T[i] in the derivation. Keep their underflow terms in exact
+// dyadic arithmetic even when X = 0.
+fn barrier_bounds(s: &Dy, abs_b: &Dy, x: &Dy) -> (Dy, Dy) {
+    let f = Dy::from_f64;
+    let u = f(f64::EPSILON / 2.0);
+    let relative = u.mul(s).mul(x);
+    let underflow = f(f64::from_bits(1))
+        .mul(&Dy::one().add(s))
+        .mul(&Dy::one().add(x));
+    let rho = f(6.0).mul(&relative).add(&f(20.0).mul(&underflow));
+    let tau2 = f(40.0)
+        .mul(&relative)
+        .add(&f(20.0).mul(&u).mul(abs_b))
+        .add(&f(50.0).mul(&underflow));
+    (rho, tau2)
+}
+
+// The original computed pivot bounds every free policy pivot from below.
+// For a negative RHS, test the actual binary64 division (including ties to
+// signed zero), not a tolerance or the quotient by the unfactored diagonal.
+fn prefix_rhs(b: f64, pivot: f64) -> bool {
+    b >= 0.0 || b / pivot == 0.0
+}
+
+// See #437. For a witness y >= g, bound all finite policy iterates above by
+// y + upper_error. At a refused iterate with no policy change, bound them
+// below by y - lower_error. A zero floor needs no lower-error margin when the
+// Thomas recurrence preserves nonnegativity. Do not omit a row merely because
+// it is near a tie. All comparisons below are exact; floats propose bounds.
+fn barrier_check(system: &Factored, rhs: &[f64], g: &[f64], y: &[f64]) -> &'static str {
+    let f = Dy::from_f64;
+    let one = Dy::one();
+    // Forward substitution preserves nonnegativity through this prefix for
+    // *every* policy, regardless of which rows to its right get pinned.
+    let prefix = rhs
+        .iter()
+        .zip(g)
+        .zip(&system.pivots)
+        .take_while(|&((&b, &g), &p)| prefix_rhs(b, p) && g >= 0.0)
+        .count();
+    let mut rows = Vec::with_capacity(y.len());
+    let mut scale = 1.0_f64;
+    for (i, &b) in rhs.iter().enumerate() {
+        let l = i.checked_sub(1).map_or(0.0, |j| system.lower[j]);
+        let v = system.upper.get(i).copied().unwrap_or(0.0);
+        if l > 0.0 || v > 0.0 || y[i] < g[i] {
+            return "shape-or-witness";
+        }
+        let off = f(-l).add(&f(-v));
+        let d = f(system.diagonal[i]);
+        let m = d.sub(&off);
+        if m.sign() <= 0 {
+            return "dominance";
+        }
+        let s = d.add(&off);
+        let r = exact_row_residual(system, rhs, y, i, y[i]);
+        let abs_b = f(b.abs());
+        scale = scale.max(g[i].abs()).max(ratio_trunc(&abs_b, &m));
+        rows.push((m, s, abs_b, r));
+    }
+    // Slack in the proposal is not a numerical tolerance. If any inequality
+    // fails, this certificate says nothing about the solver's outcome.
+    let scale = 2.0 * scale;
+    if !scale.is_finite() {
+        return "scale";
+    }
+    let x = f(scale);
+    let mut errors = Vec::with_capacity(rows.len());
+    let mut uniform = 0.0_f64;
+    let mut upper = Vec::with_capacity(y.len());
+    let mut lower = Vec::with_capacity(y.len());
+    let mut diag = system.diagonal.clone();
+    let (mut lo, mut hi) = (system.lower.clone(), system.upper.clone());
+    for (i, (m, s, b, r)) in rows.iter().enumerate() {
+        let (rho, tau2) = barrier_bounds(s, b, &x);
+        if m.mul(&x).sub(&b.add(&rho)).sign() < 0 {
+            return "scale";
+        }
+        let up = rho.sub(r);
+        let down = tau2.add(r); // tau2 >= rho
+        uniform = uniform.max(ratio_trunc(&up, m));
+        let held = g[i] == y[i] && !(i < prefix && g[i] == 0.0);
+        if held {
+            diag[i] = 1.0;
+            if i > 0 {
+                lo[i - 1] = 0.0;
+            }
+            if i < hi.len() {
+                hi[i] = 0.0;
+            }
+        }
+        let load = |v: &Dy| {
+            if held {
+                0.0
+            } else {
+                1.001 * ratio_trunc(v, &one).max(ratio_trunc(&rho, &one))
+            }
+        };
+        lower.push(load(&down));
+        upper.push(load(&up));
+        errors.push((rho, up, down, held));
+    }
+    // Propose both barriers with zero Dirichlet data on C, then verify
+    // the inequalities against the original coefficients, including on C.
+    let mut pivots = vec![0.0; diag.len()];
+    let mut normalized = vec![0.0; hi.len()];
+    let Ok(factors) = DominantTridiagonal::new(&lo, &diag, &hi)
+        .and_then(|a| a.factor_into(&mut pivots, &mut normalized))
+    else {
+        return "error-scale";
+    };
+    for bound in [&mut upper, &mut lower] {
+        let load = bound.clone();
+        if factors.solve_into(&load, bound).is_err()
+            || bound.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return "error-scale";
+        }
+    }
+    // At a stalled policy z >= y-D. A nonnegative right boundary lets
+    // backward substitution preserve the sign through all earlier rows.
+    let protected = if prefix == y.len() {
+        prefix
+    } else {
+        (0..=prefix).rev().find(|&i| y[i] >= lower[i]).unwrap_or(0)
+    };
+    // The local solve can lose a tiny RHS in cancellation. Keep the uniform
+    // upper barrier as an alternative, but require one barrier to pass *all*
+    // its rows; do not mix choices row by row.
+    let uniform = uniform.next_up();
+    let mut uniform_ok = uniform.is_finite();
+    let uniform = f(if uniform_ok { uniform } else { 0.0 });
+    let mut local_ok = true;
+    for (i, ((m, _, _, r), (rho, up, down, held))) in rows.iter().zip(errors).enumerate() {
+        let neighbours = |v: &[f64]| {
+            let mut sum = f(0.0);
+            if i > 0 {
+                sum = f(-system.lower[i - 1]).mul(&f(v[i - 1]));
+            }
+            if i + 1 < y.len() {
+                sum = sum.add(&f(-system.upper[i]).mul(&f(v[i + 1])));
+            }
+            sum
+        };
+        let nu = neighbours(&upper);
+        if held {
+            let off = f(system.diagonal[i]).sub(m);
+            uniform_ok &= r.sub(&off.mul(&uniform).add(&rho)).sign() > 0;
+            local_ok &= r.sub(&nu.add(&rho)).sign() > 0;
+            if !local_ok && !uniform_ok {
+                return "contact";
+            }
+        } else if f(system.diagonal[i])
+            .mul(&f(lower[i]))
+            .sub(&neighbours(&lower))
+            .sub(&down)
+            .sign()
+            < 0
+        {
+            return "error-scale";
+        }
+        local_ok &= f(system.diagonal[i])
+            .mul(&f(upper[i]))
+            .sub(&nu)
+            .sub(&up)
+            .sign()
+            >= 0;
+        uniform_ok &= m.mul(&uniform).sub(&up).sign() >= 0;
+        if !uniform_ok && !local_ok {
+            return "error-scale";
+        }
+        if !held
+            && !(i < protected && g[i] == 0.0)
+            && f(y[i]).sub(&f(g[i])).sub(&f(lower[i])).sign() < 0
+        {
+            return "gap";
+        }
+    }
+    "pass"
+}
+
+// Seek the negative certificate on a strictly dominant Z-matrix. Set X0 to
+// max |g|. Start v at the supplied feasible vector and lower one component
+// below its floor. All neighbouring residuals can only increase, so one pass
+// verifying the original residuals and the changed row suffices.
+fn barrier_obstruction_row(a: &Factored, b: &[f64], g: &[f64], proposal: &[f64]) -> Option<usize> {
+    let f = Dy::from_f64;
+    let x0 = f(g.iter().map(|v| v.abs()).fold(0.0, f64::max));
+    let mut obstruction = None;
+    for (i, &rhs) in b.iter().enumerate() {
+        let l = i.checked_sub(1).map_or(0.0, |p| a.lower[p]);
+        let u = a.upper.get(i).copied().unwrap_or(0.0);
+        let off = f(-l).add(&f(-u));
+        let d = f(a.diagonal[i]);
+        if l > 0.0 || u > 0.0 || d.sub(&off).sign() <= 0 || proposal[i] < g[i] {
+            return None;
+        }
+        let (rho, t) = barrier_bounds(&d.add(&off), &f(rhs.abs()), &x0);
+        if exact_row_residual(a, b, proposal, i, proposal[i])
+            .add(&t)
+            .sign()
+            < 0
+        {
+            return None;
+        }
+        // If even the rounded quotient is negative, prefix protection fails.
+        // If even A*g-b misses the strict contact margin, it must instead
+        // carry a lower gap. The dipped comparison vector rules that out.
+        let dip = g[i].next_down();
+        if obstruction.is_none()
+            && !prefix_rhs(rhs, a.pivots[i])
+            && dip.is_finite()
+            && exact_row_residual(a, b, g, i, g[i]).sub(&rho).sign() <= 0
+            && exact_row_residual(a, b, proposal, i, dip).add(&t).sign() >= 0
+        {
+            obstruction = Some(i);
+        }
+    }
+    obstruction
+}
+
 fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: usize) -> Refusal {
     assert_eq!(
         system.first_refused(rhs, obstacle, out),
@@ -566,6 +823,11 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
     } else {
         (f64::NAN, f64::NAN)
     };
+    let barrier_check = if fallback.admitted {
+        barrier_check(system, rhs, obstacle, &repaired)
+    } else {
+        "no-witness"
+    };
     let before = row.checked_sub(1);
     Refusal {
         row,
@@ -587,22 +849,38 @@ fn classify(system: &Factored, rhs: &[f64], obstacle: &[f64], out: &[f64], row: 
         fallback_error,
         domain_ratio: domain.0,
         domain_ratio_nondegenerate: domain.1,
+        barrier_check,
+        barrier_obstruction_row: if fallback.admitted && barrier_check != "pass" {
+            barrier_obstruction_row(system, rhs, obstacle, &repaired)
+        } else {
+            None
+        },
     }
 }
 
 impl Refusal {
     fn json(&self) -> String {
+        // Missing measurements (NaN) and unbounded ratios (for example, a
+        // minimum over no nondegenerate rows) are not JSON numbers.
+        let metric = |v: f64| {
+            if v.is_finite() {
+                format!("{v:e}")
+            } else {
+                "null".into()
+            }
+        };
         format!(
-            "\"row\":{},\"order\":{},\"excess\":{:e},\"refused_in_contact\":{},\
+            "\"row\":{},\"order\":{},\"excess\":{},\"refused_in_contact\":{},\
              \"predecessor_in_contact\":{},\"exact_solves\":{},\"exact_bad_row\":{},\
              \"exact_contact_rows\":{},\"exact_contact_is_final_interval\":{},\
-             \"falsely_raised\":{},\"gap_before\":{:e},\"obstacle_before\":{:e},\
-             \"forward_error\":{:e},\"solution_scale\":{:e},\"fallback_admitted\":{},\
-             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{:e},\
-             \"domain_ratio\":{:e},\"domain_ratio_nondegenerate\":{:e}",
+             \"falsely_raised\":{},\"gap_before\":{},\"obstacle_before\":{},\
+             \"forward_error\":{},\"solution_scale\":{},\"fallback_admitted\":{},\
+             \"fallback_iterations\":{},\"fallback_exact\":{},\"fallback_error\":{},\
+             \"domain_ratio\":{},\"domain_ratio_nondegenerate\":{},\"barrier_check\":\"{}\",\
+             \"barrier_obstruction_row\":{}",
             self.row,
             self.order,
-            self.excess,
+            metric(self.excess),
             self.refused_in_contact,
             self.predecessor_in_contact,
             self.exact_solves,
@@ -611,18 +889,20 @@ impl Refusal {
             self.exact_contact_rows,
             self.exact_contact_is_final_interval,
             self.falsely_raised,
-            self.gap_before,
-            self.obstacle_before,
-            self.forward_error,
-            self.solution_scale,
+            metric(self.gap_before),
+            metric(self.obstacle_before),
+            metric(self.forward_error),
+            metric(self.solution_scale),
             self.fallback.admitted,
             self.fallback.iterations,
             self.fallback_exact,
-            self.fallback_error,
-            self.domain_ratio,
-            self.domain_ratio_nondegenerate,
+            metric(self.fallback_error),
+            metric(self.domain_ratio),
+            metric(self.domain_ratio_nondegenerate),
+            self.barrier_check,
+            self.barrier_obstruction_row
+                .map_or("null".to_string(), |i| i.to_string()),
         )
-        .replace("NaN", "null")
     }
 }
 
@@ -1724,6 +2004,141 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_allowance_is_not_the_published_tolerance() {
+        let system = Factored::new(vec![], vec![9.0 / 128.0], vec![]).unwrap();
+        let x = [f64::from_bits(250)];
+        // In units of η: the planted residual is 17.578125. The rounded
+        // allowance doubled is 18, but the published 2τ is about 17.125.
+        assert_eq!(2.0 * system.check_row(&[0.0], &x, 0).1, f64::from_bits(18));
+        assert!(!exactly_within_twice_bound(&system, &[0.0], &[0.0], &x));
+        assert!(exactly_within_twice_bound(
+            &system,
+            &[0.0],
+            &[0.0],
+            &[f64::from_bits(240)]
+        ));
+    }
+
+    #[test]
+    fn unbounded_refusal_metrics_are_json_null_not_infinity_tokens() {
+        let mut r = witness();
+        r.domain_ratio_nondegenerate = f64::INFINITY;
+        r.domain_ratio = f64::NEG_INFINITY;
+        r.fallback_error = f64::NAN;
+        let obj: serde_json::Value = serde_json::from_str(&format!("{{{}}}", r.json())).unwrap();
+        for key in [
+            "domain_ratio_nondegenerate",
+            "domain_ratio",
+            "fallback_error",
+        ] {
+            assert_eq!(obj.get(key), Some(&serde_json::Value::Null));
+        }
+    }
+
+    #[test]
+    #[ignore = "replay two 1,600-row grids with exact classification"]
+    fn rounded_prefix_certifies_the_six_subnormal_band_put_cases() {
+        let all = extension_matrix(false);
+        for id in [2759, 2783] {
+            let p = &all[id];
+            let results = step(&extension_grid(p), p.maturity, p.steps, p.theta, 4);
+            assert_eq!(results.confirmed.len(), 4);
+            for (expected, (step, r)) in results.confirmed.iter().enumerate() {
+                assert_eq!(*step, expected);
+                assert!(r.fallback.admitted && r.fallback_exact);
+                assert_eq!(r.barrier_check, "pass", "run {id}, step {step}");
+                assert_eq!(r.barrier_obstruction_row, None);
+            }
+        }
+    }
+
+    #[test]
+    fn excluding_a_witness_needs_all_rows_not_just_a_weak_contact() {
+        let a = Factored::new(vec![0.0], vec![1.0; 2], vec![0.0]).unwrap();
+        let tiny = f64::from_bits(1);
+        let zero = [0.0; 2];
+        assert_eq!(
+            barrier_obstruction_row(&a, &[-tiny, 0.0], &zero, &zero),
+            Some(0)
+        );
+        // Same local evidence at row 0, but this comparison vector fails
+        // A*v >= b-T on row 1. A better vector supplies the missing bound.
+        assert_eq!(
+            barrier_obstruction_row(&a, &[-tiny, 1.0], &zero, &zero),
+            None
+        );
+        assert_eq!(
+            barrier_obstruction_row(&a, &[-tiny, 1.0], &zero, &[0.0, 1.0]),
+            Some(0)
+        );
+        // Negative zero does not exclude a prefix. An ordinary negative RHS
+        // need not exclude designation as a contact either.
+        assert_eq!(
+            barrier_obstruction_row(&a, &[-0.0, 0.0], &zero, &zero),
+            None
+        );
+        assert_eq!(
+            barrier_obstruction_row(&a, &[-1.0, 0.0], &zero, &zero),
+            None
+        );
+    }
+
+    #[test]
+    fn zero_floor_needs_no_positive_gap_but_its_neighbours_still_count() {
+        let a = Factored::new(vec![-1.0], vec![2.0, 2.0], vec![-1.0]).unwrap();
+        // Exactly tied at zero, including a negative zero in the input.
+        assert_eq!(
+            barrier_check(&a, &[-0.0, 0.0], &[0.0; 2], &[0.0; 2]),
+            "pass"
+        );
+        // Sign protection does not apply to a tiny positive obstacle.
+        let tiny = f64::from_bits(1);
+        assert_eq!(
+            barrier_check(&a, &[0.0; 2], &[0.0, tiny], &[0.0, tiny]),
+            "contact"
+        );
+        // At row 0 -η/2 is an exact tie and rounds to -0. At row 1 the
+        // diagonal is also 2, but the pivot is 1.5: -η/1.5 stays negative.
+        assert_eq!(
+            barrier_check(&a, &[-tiny, 0.0], &[0.0; 2], &[0.0; 2]),
+            "pass"
+        );
+        assert_eq!(
+            barrier_check(&a, &[0.0, -tiny], &[0.0; 2], &[0.0; 2]),
+            "contact"
+        );
+        assert!(!prefix_rhs(-tiny, 2.0_f64.next_down()));
+        assert!(!prefix_rhs(-f64::MAX, tiny));
+    }
+
+    #[test]
+    fn a_nonnegative_prefix_needs_a_nonnegative_boundary() {
+        let a = Factored::new(vec![-1.0; 2], vec![3.0; 3], vec![-1.0; 2]).unwrap();
+        assert_eq!(
+            barrier_check(&a, &[0.0, 0.0, -1.0], &[0.0, 0.0, 1.0], &[0.0, 0.0, 1.0]),
+            "pass"
+        );
+        let a = Factored::new(vec![-1.0], vec![2.0; 2], vec![-1.0]).unwrap();
+        // Forward substitution gives zero at the first row; backward
+        // substitution can import a negative value from the second.
+        assert_eq!(
+            barrier_check(&a, &[0.0, -1.0], &[0.0, -2.0], &[0.0, -0.5]),
+            "gap"
+        );
+    }
+
+    #[test]
+    fn a_barrier_witness_need_not_be_a_solution() {
+        let a = Factored::new(vec![], vec![2.0], vec![]).unwrap();
+        // Exact solution 1, witness 1.125. No call to the obstacle solver.
+        assert_eq!(barrier_check(&a, &[2.0], &[0.5], &[1.125]), "pass");
+        assert_eq!(
+            barrier_check(&a, &[2.0], &[0.5], &[0.25]),
+            "shape-or-witness"
+        );
+    }
 
     #[test]
     fn the_exact_sweep_solves_a_two_row_problem_by_hand() {
