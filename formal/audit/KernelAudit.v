@@ -2026,6 +2026,29 @@ Require TridiagonalPolicy.
 Print Assumptions TridiagonalPolicy.checked_sound.
 Print Assumptions TridiagonalPolicy.policy_sound.
 Print Assumptions TridiagonalPolicy.policy_keeps_sweep.
+Require TridiagonalPolicySuccess.
+Print Assumptions TridiagonalPolicySuccess.free_row_admitted.
+Print Assumptions TridiagonalPolicySuccess.policy_free_row.
+Print Assumptions TridiagonalPolicySuccess.policy_refusal_pinned.
+Print Assumptions TridiagonalPolicySuccess.pinned_free_row.
+Require TridiagonalPolicyDomain.
+Print Assumptions TridiagonalPolicyDomain.free_residual.
+Print Assumptions TridiagonalPolicyDomain.iterate_bounded.
+Print Assumptions TridiagonalPolicyDomain.error_above.
+Print Assumptions TridiagonalPolicyDomain.contact_held.
+Print Assumptions TridiagonalPolicyDomain.contact_taken.
+Print Assumptions TridiagonalPolicyDomain.release_exists.
+Print Assumptions TridiagonalPolicyDomain.accepted_free.
+Print Assumptions TridiagonalPolicyDomain.contact_passes.
+Print Assumptions TridiagonalPolicyDomain.contact_refused.
+Print Assumptions TridiagonalPolicyDomain.step_lowers.
+Print Assumptions TridiagonalPolicyDomain.loop_succeeds.
+Print Assumptions TridiagonalPolicyDomain.policy_succeeds.
+Require TridiagonalPolicyBarrier.
+Print Assumptions TridiagonalPolicyBarrier.free_pivot_lower.
+Print Assumptions TridiagonalPolicyBarrier.policy_prefix_sign.
+Print Assumptions TridiagonalPolicyBarrier.barrier_policy_succeeds.
+Print Assumptions TridiagonalPolicyBarrier.barrier_witness_obstruction.
 
 (* exp and exp2 on SIMD lanes (formal/binary64/LaneModel.v, LaneDecide.v, LaneTwoProd.v, formal/exp/LaneStaged.v, LaneExp.v, LaneExp2.v) *)
 Require LaneExp LaneExp2 LaneExpm1 LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLnStageB LaneLogRadix LaneAsinh LaneAsin LaneAtan2 LaneTridiagonal LaneErfcxTable LaneErfcxMiddle LaneErfcxTail LaneErfcxReflect LaneErfcxRegions LaneErfcxYb LaneErfcxN LaneErfcx LaneNormalEntry LaneNormalPdf LaneNormalFinite LaneNormalPdfTop LaneTrig LaneNormalCenter LaneNormalRn LaneNormalCentral LaneNormalTail LaneNormalGuard LaneNormalOuter LaneNormalOuterLane LaneNormalRegular LaneNormalFiniteTail LaneNormalFirst LaneNormalCdfTop LaneNormalCdfKernel LaneNormalLogTail LaneNormalLogCdf.

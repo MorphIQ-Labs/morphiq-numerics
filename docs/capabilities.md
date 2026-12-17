@@ -143,7 +143,7 @@ lists.
 | `solve_into`, `solve_many_into`, `factor_solve_into` | the fixed-order Thomas recurrence's bits; batched columns equal the scalar solve | proved | the solution is not claimed correctly rounded |
 | `certify`, `certify_residual` | an enclosure of the residual, and for dominant matrices of the solution error | proved | can refuse a finite candidate |
 | `solve_obstacle_into` | an admitted result is the exact solution of the problem with each right-hand side moved by at most `2τ` | proved | solves contact sets that are a final interval of rows; refuses others; can refuse a near-contact row on an ill-conditioned matrix |
-| `solve_obstacle_policy_into` | a returned result carries the same `2τ` guarantee, for any contact set | proved | that a result is returned is tested, not proved; at most 64 policy solves; no batched form |
+| `solve_obstacle_policy_into` | a returned result carries the same `2τ` guarantee, for any contact set | proved | returns a result or `Range` under the [exact-solution margins or row-local witness conditions](tridiagonal.md#policy-iteration); elsewhere success is tested; at most `max(64, 6n + 1)` policy solves; no batched form |
 
 ## What is not established
 

@@ -353,7 +353,11 @@ fn accurate_solution(a: &System, rhs: &[f64]) -> Vec<Float> {
 /// right-hand side moved by at most `2 tau`.
 fn check_complementarity(a: &System, p: &[f64], c: &[f64], rhs: &[f64], g: &[f64], x: &[f64]) {
     let n = x.len();
-    let abs = |v: f64| magnitude(v);
+    // The bound has triple products of binary64 inputs. Including 5ε,
+    // its terms are multiples of 2^-3274 and the sum is below 2^3076.
+    // 6400 bits therefore suffice for the exact sum, including subnormals.
+    let wide = |v: f64| Float::with_val(6400, v);
+    let abs = |v: f64| wide(v.abs());
     for i in 0..n {
         let (l, xm, cm) = if i > 0 {
             (a.lower[i - 1], x[i - 1], c[i - 1])
@@ -362,20 +366,11 @@ fn check_complementarity(a: &System, p: &[f64], c: &[f64], rhs: &[f64], g: &[f64
         };
         let xp = if i + 1 < n { x[i + 1] } else { 0.0 };
         let ci = if i + 1 < n { c[i] } else { 0.0 };
-        let m = add(
-            &mul(&abs(l), &add(&abs(xm), &mul(&abs(cm), &abs(x[i])))),
-            &mul(&abs(p[i]), &add(&abs(x[i]), &mul(&abs(ci), &abs(xp)))),
-        );
-        let relative = mul(&add(&m, &abs(rhs[i])), &(exact(5.0) >> 52));
-        let scales = mul(
-            &add(
-                &add(&exact(1.0), &abs(l)),
-                &add(&abs(a.diagonal[i]), &abs(p[i])),
-            ),
-            &add(&add(&exact(1.0), &abs(xm)), &add(&abs(x[i]), &abs(xp))),
-        );
-        let tau = add(&relative, &mul(&scales, &(exact(8.0) >> 1074)));
-        let allowed = add(&tau, &tau);
+        let m =
+            abs(l) * (abs(xm) + abs(cm) * abs(x[i])) + abs(p[i]) * (abs(x[i]) + abs(ci) * abs(xp));
+        let relative = (m + abs(rhs[i])) * (5.0 * f64::EPSILON);
+        let scales = (wide(1.0) + abs(l) + abs(p[i])) * (wide(1.0) + abs(xm) + abs(x[i]) + abs(xp));
+        let allowed = (relative + scales * (8.0 * f64::from_bits(1))) * 2.0_f64;
         let r = residual(a, rhs, x, i);
         assert!(x[i] >= g[i], "below the obstacle at row {i}");
         if x[i] == g[i] {
@@ -457,7 +452,10 @@ macro_rules! solves {
                 }
             }
             (Ok(solves), Err(Error::NotComplementary(_))) => {
-                assert!((1..=64).contains(&solves), "policy solves {solves}");
+                assert!(
+                    (1..=64.max(6 * n + 1)).contains(&solves),
+                    "policy solves {solves}"
+                );
                 check_complementarity($a, $p, $c, $rhs, $obstacle, &policy);
             }
             (Err(Error::NotComplementary(_)), Err(Error::NotComplementary(_))) => (),
@@ -727,6 +725,17 @@ mod tests {
                 check_input(&packet(1, order + 16 * shape, &hard));
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "continuation row 0 residual")]
+    fn the_obstacle_oracle_rejects_a_residual_above_the_published_tolerance() {
+        let a = System {
+            lower: vec![],
+            diagonal: vec![9.0 / 128.0],
+            upper: vec![],
+        };
+        check_complementarity(&a, &a.diagonal, &[], &[0.0], &[0.0], &[f64::from_bits(250)]);
     }
 
     #[test]

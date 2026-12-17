@@ -341,8 +341,13 @@ Definition certify (a : matrix) (margin : f64) (rhs x : list f64) : res (f64 * f
 
 (** * Policy iteration after a refused sweep *)
 
-(** The most policy solves [solve_obstacle_policy_into] runs. *)
+(** The fewest policy solves [solve_obstacle_policy_into] allows, and how many
+    times it may release a row before it never takes the row again. Each row
+    then changes at most [2 * policy_releases] times, so the loop allows
+    [2 * policy_releases * n + 1] solves where that is more ([policy_limit]). *)
 Definition policy_solves : nat := 64.
+Definition policy_releases : nat := 3.
+Definition policy_limit (n : nat) : nat := Nat.max policy_solves (2 * policy_releases * n + 1).
 
 (** The system whose flagged rows are [x = obstacle]: the row [(0, 1, 0)] and
     the obstacle as right-hand side. *)
@@ -395,19 +400,35 @@ Fixpoint same_flags (p q : list bool) : bool :=
   | _, _ => false
   end.
 
+(** The next policy: a row the policy holds stays where [next_flag] takes it;
+    another row is taken where [next_flag] takes it, unless it has been released
+    [policy_releases] times. *)
+Definition next_policy (takes flags : list bool) (releases : list nat) (n : nat) : list bool :=
+  map (fun i => nth i takes false && (nth i flags false || Nat.ltb (nth i releases O) policy_releases))
+    (seq 0 n).
+
+(** Each row's releases so far: one more where this policy holds the row and the
+    next does not. *)
+Definition next_releases (flags next : list bool) (releases : list nat) (n : nat) : list nat :=
+  map (fun i => if nth i flags false && negb (nth i next false) then S (nth i releases O) else nth i releases O)
+    (seq 0 n).
+
 (** [count] is the number of this policy solve, [refused] the row the last
-    iterate (or the sweep) failed at. *)
+    iterate (or the sweep) failed at, [flags] the policy and [releases] how many
+    times each row has been released. *)
 Fixpoint policy_loop (fuel count refused : nat) (a : matrix) (pivots cs rhs obstacle : list f64)
-  (flags : list bool) : res (list f64 * nat) :=
+  (flags : list bool) (releases : list nat) : res (list f64 * nat) :=
   match fuel with
   | O => inl (TdNotComplementary refused)
   | S fuel' =>
       let n := order a in
       let? x := policy_solve a flags rhs obstacle in
       let continue row :=
-        let? next := collect (next_flag a pivots cs rhs obstacle x) (seq 0 n) in
-        if same_flags next (contacts x obstacle n) then inl (TdNotComplementary row)
-        else policy_loop fuel' (S count) row a pivots cs rhs obstacle next in
+        let? takes := collect (next_flag a pivots cs rhs obstacle x) (seq 0 n) in
+        let next := next_policy takes flags releases n in
+        if same_flags next flags then inl (TdNotComplementary row)
+        else policy_loop fuel' (S count) row a pivots cs rhs obstacle next
+               (next_releases flags next releases n) in
       match check_rows (check_row a pivots cs rhs obstacle x) (seq 0 n), first_below x obstacle n with
       | inr tt, None => inr (x, count)
       | inr tt, Some row => continue row
@@ -424,6 +445,7 @@ Definition solve_obstacle_policy (a : matrix) (pivots cs rhs obstacle : list f64
   | inl e => inl e
   | inr (x, inr tt) => inr (x, O)
   | inr (x, inl (TdNotComplementary row)) =>
-      policy_loop policy_solves 1 row a pivots cs rhs obstacle (contacts x obstacle (order a))
+      policy_loop (policy_limit (order a)) 1 row a pivots cs rhs obstacle (contacts x obstacle (order a))
+        (repeat O (order a))
   | inr (_, inl e) => inl e
   end.

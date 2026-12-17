@@ -350,24 +350,48 @@ fault, which returns the sweep unchecked, must fail the enumeration test.
 
 `solve_obstacle_policy_into(rhs, obstacle, pivots, normalized_upper, out)`, on
 every factor type, serves contact sets the sweep does not solve: an interior
-block of rows, or several. It takes workspace for one more set of factors (`n`
-pivots, `n − 1` normalized upper coefficients) and allocates nothing.
+block of rows, or several. It takes workspace of `n` entries for the policy, one
+state per row, and `n − 1` for the policy solve's normalized upper coefficients,
+and allocates nothing.
 
 1. Run the sweep. If its result is admitted, return it with a count of 0: the
    bits are `solve_obstacle_into`'s (`policy_keeps_sweep`).
-2. Otherwise take as policy the rows the sweep left at their obstacle, and
-   repeat, at most 64 times:
+2. Otherwise take as policy the rows the sweep left at their obstacle, with no
+   row released, and repeat, at most `max(64, 6n + 1)` times:
    - **Policy solve.** Solve the system whose policy rows are replaced by
      `x = obstacle`, that is by the row `(0, 1, 0)` with the obstacle as
      right-hand side, with the factor and substitution steps of the unmodified
-     kernel in the workspace. A policy row's value is its obstacle.
+     kernel. A policy row's value is its obstacle.
    - **Acceptance.** If the iterate is at or above the obstacle on every row
      and passes the complementarity check above, on the original matrix and
      its factors, return it with the number of policy solves so far.
    - **Next policy.** A row at its obstacle stays unless its residual is below
-     `−τ`; any other row enters if it is below its obstacle. If no row changes,
-     stop.
+     `−τ`; any other row enters if it is below its obstacle, unless it has been
+     released three times. A policy row that does not stay is released. If the
+     policy does not change, stop.
 3. Otherwise return `NotComplementary` at the last iterate's first failing row.
+
+**Why a row is released at most three times.** In exact arithmetic policy
+iteration on an M-matrix only raises the iterate (`x^{k+1} ≥ x^k`): every policy
+solution lies below the solution, and each change of policy moves it up. A
+released row therefore stays at or above its obstacle and is never taken again,
+so the limit never acts. In binary64 a row that the solution passes within
+rounding of its obstacle can be released, fall just below its obstacle and be
+taken again, and the policy can cycle. With the limit each row changes state at
+most six times, so the policy stops changing within `6n + 1` policy solves,
+which is the loop's limit. The count of three is measured, not derived
+(`release_limit_measurement`, an ignored test run by hand). On random
+near-degenerate M-matrix systems (orders 3 to 42; obstacles within 16 to 10⁵
+ulps of the computed unconstrained solution; dominance margins from 10⁻⁹ to
+10⁻³; six families, 739,123 systems that reached policy iteration), allowing one
+release refused 1.6 to 3.5 times as many systems as unlimited releases in five
+families and 3% more in the loosest; two releases refused 0.2% to 26% more;
+three differed in total refusals by at most three per family. Those are net
+counts. Paired by input against the previous 64-solve implementation, eight
+previous successes became `NotComplementary` and seven previous refusals
+became successes across the six families. Neither change occurred in the
+76,649 confirmed band-put cases. The one-solve `policy-cost` timing below
+does not measure repeated policy updates.
 
 An unrepresentable step or a zero pivot in a policy solve is `Range`. On
 `Range` or `NotComplementary` the output and workspace hold no result.
@@ -380,10 +404,131 @@ sweep's guarantee. The proof rests on the check alone (`checked_sound`: any
 finite vector that passes it meets the `2τ` conditions), so it does not depend
 on how the iterate was reached.
 
-**Not proved: that an iterate is accepted.** In exact arithmetic policy
+**Proved: on a Z-matrix only a pinned row is refused**
+(`formal/ln/TridiagonalPolicySuccess.v`). For a matrix whose off-diagonals are
+nonpositive and whose every row has `|l| + |u| ≤ d` (`z_row`; with strict
+dominance, an M-matrix), the check passes a policy solve's iterate, or reports
+`Range`, on every row the policy leaves free (`policy_free_row`). Only a
+pinned row can therefore fail the residual check (`policy_refusal_pinned`).
+The separate obstacle check can reject a rounded iterate even if the policy
+is the exact contact set: in the 41-row example above the exact all-free
+solution is above its obstacle, but the computed all-free solution is below it.
+
+The iterate uses the pinned factors; the check uses the original factors.
+For a free row, `pinned_M` proves
+`(1 − u) M_p ≤ (1 + u) M_o + h (4 S_o + S_p)`, where `M` is the factored
+magnitude `m[i]`, `S` is the underflow scale product, `p` and `o` denote
+pinned and original factors, and `h = η/2`. With `pinned_S`, this bounds the
+free row's residual inside the original allowance (`free_row_admitted`).
+
+**Proved: success on a nondegenerate M-matrix problem**
+(`formal/ln/TridiagonalPolicyDomain.v`, `policy_succeeds`). Let the matrix be a
+strictly dominant Z-matrix, with margin `μ[i] = d[i] − |l[i]| − |u[i]| > 0` and
+row size `s[i] = |l[i]| + d[i] + |u[i]|`, and let `x*` be the exact solution of
+the obstacle problem with residual `r* = A x* − rhs`. Write
+
+    R(s, X) = 6u s X + 20η (1 + s)(1 + X)
+    T[i]    = 40u s[i] X + 20u |rhs[i]| + 50η (1 + s[i])(1 + X)
+
+with `u` and `η` as above. Take any `X` and `E` with, on every row,
+
+- `|g[i]| ≤ X` and `|rhs[i]| + R(s[i], X) ≤ μ[i] X`, which bounds every
+  policy solve's values by `X` (`iterate_bounded`), and
+- `R(s[i], X) ≤ μ[i] E`, which bounds how far a policy solve can lie above `x*`
+  (`error_above`).
+
+If every row of `x*` is clear of degeneracy, either at its obstacle with
+`r*[i] > (|l[i]| + |u[i]|) E + R(s[i], X)`, or above it with
+`x*[i] − g[i] > E` and `μ[i] (x*[i] − g[i]) > T[i]`, then
+`solve_obstacle_policy_into` returns a vector, or `Range` if an intermediate
+value overflows. With `policy_sound` that vector carries the `2τ` guarantee.
+The smallest `X` is about `max(‖g‖, max |rhs[i]| / μ[i])`, and `E` about
+`6u κ X` with `κ = max s[i] / μ[i]`. So a row above its obstacle needs a gap of
+roughly `40u κ X`, and a row in contact a residual of roughly `6u κ X` times
+its off-diagonal size.
+
+The proof follows the policy, not exact arithmetic:
+
+- The check passes every free row of an iterate (`policy_free_row`).
+- A row of the exact contact set that the policy holds keeps a positive
+  residual, and one it leaves free falls below its obstacle (`contact_held`,
+  `contact_taken`). From the first policy solve on, the policy holds the
+  contact set and never releases a row of it.
+- While the policy holds more, the row where the iterate lies lowest relative
+  to `x*` is one the solution leaves free, and its residual is below the
+  check's bound (`release_exists`), so it is released.
+- At the contact set the iterate is accepted (`accepted_free`).
+- Each change of policy lowers a measure that the loop's limit of `6n + 1`
+  exceeds (`step_lowers`, `loop_succeeds`).
+
+**How much of the measured workload the domain covers.** The hypotheses ask
+every row to be clear of degeneracy, and a typical option grid has rows that
+are not. On the 76,649 band-put refusals below, with the returned vector
+standing in for `x*` (`domain_ratio` in `scripts/obstacle_refusals/README.md`;
+an estimate, not a proof), the hypotheses hold for 19,682 (26%) and fail
+clearly for 55,858. Every failure is at a row degenerate both ways, with gap
+and residual each within twice what the theorem needs; the far-field node,
+where the put is worth about 10⁻⁹⁰ over a payoff of 0, is the usual one. With
+those rows set aside, all 76,649 clear the remaining hypotheses. The theorem
+does not cover such rows: one can be released and taken again, and its share
+of the proof's error bound can exceed the check's tolerance.
+
+**Proved: success with row-local bounds, including zero-payoff rows**
+(`TridiagonalPolicyBarrier.barrier_policy_succeeds`). On the same nonempty
+strictly dominant Z-matrix, the exact solution need not be known. Choose `X`
+satisfying the scale conditions above, a feasible vector `y ≥ g`, and
+nonnegative vectors `U,D`. Write `r = A y − rhs` and `R[i] = R(s[i], X)`.
+The following inequalities suffice:
+
+- On every row, `(A U)[i] ≥ R[i] − r[i]`.
+- On a designated contact row, `y[i] = g[i]` and
+  `r[i] > R[i] + |l[i]| U[i−1] + |u[i]| U[i+1]` (omit absent neighbours).
+- On every other row, `(A D)[i] ≥ T[i] + r[i]` and `y[i] − D[i] ≥ g[i]`.
+  The latter gap check is unnecessary for a zero floor in a prefix `[0,k)`
+  where the obstacle is nonnegative and each RHS is either nonnegative or
+  rounds to zero when divided by its **original computed pivot** (binary64,
+  nearest, ties to even). If `0 < k < n`, the right boundary must satisfy
+  `y[k] − D[k] ≥ 0` too.
+
+`U` bounds every finite policy iterate above by `y + U`. In particular the
+loop takes each designated contact on a policy update and never releases it.
+`D` is needed only if an update would leave the policy unchanged. Then the
+designated contacts are pinned, every pinned row passes its check (otherwise
+it would release), and a free row passes or reports `Range`. If the check
+passes, the minimum principle gives `x ≥ y − D`. On the protected prefix the
+Thomas recurrence preserves nonnegativity, even through underflow to signed
+zero. No row is below its obstacle, so that iterate is accepted. Every actual
+policy change uses up part of the existing finite release budget. Hence the
+bounded loop returns a vector or `Range`; a returned vector has the same `2τ`
+guarantee. This argument does not require the policy to equal an exact contact
+set.
+
+Why the original pivot suffices: pinning a row sets its normalized upper to
+zero. On a subsequent free row, a larger (less negative) previous normalized
+upper gives a larger or equal pivot, since the lower coefficient is
+nonpositive. Dividing the nonpositive upper by that pivot keeps its normalized
+upper at least the original's. These inequalities survive each separate
+rounding (`free_pivot_lower`). With a nonnegative previous forward value the
+rounded numerator is at least the representable RHS. If that RHS is negative
+but its quotient by the original pivot rounds to `−0`, the new numerator and
+the free pivot cannot produce a negative nonzero forward value. A pinned row
+instead uses the nonnegative obstacle. This tests the pivot, not the diagonal,
+and does not treat a negative subnormal result as zero.
+
+The [reference harness](../scripts/obstacle_refusals/README.md) found
+witnesses on all 76,649 confirmed band-put refusals. Six order-1,600 cases
+needed the rounded prefix condition: at row 1 (zero-based), the obstacle is
+zero and the RHS is `−3η`. Dividing by the original pivot (about 7.22) rounds
+to `−0`. The harness uses the returned vector to propose `y`, checks the
+barrier inequalities with exact dyadic arithmetic, and tests the prefix
+division in binary64. Coq proves the implication from those conditions, not
+the harness or a success rate for other systems. Neither the theorem nor the
+experiment rules out `Range` on all inputs.
+
+Outside the proved domains success is not promised. In exact arithmetic policy
 iteration on an M-matrix reaches the solution in finitely many steps (cited:
 Howard's algorithm for a monotone linear complementarity problem). In binary64
-that is tested and measured only:
+that is tested and measured:
 
 - Tests compare it with enumeration of every contact set on 4,000 random
   M-matrix systems of orders 1–9 whose obstacles meet the solution on interior
@@ -684,4 +829,7 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | error indices, one-row and empty admission, `min_abs_pivot`, buffers on failure | tested | unit tests | — |
 | how often the obstacle check refuses a problem the exact sweep solves | tested | the measurement under Obstacle solves; no rate is promised | — |
 | a vector returned by policy iteration is at or above the obstacle and within `2τ` of complementarity; the sweep's bits where the sweep is admitted | proved | `TridiagonalPolicy.policy_sound`, `checked_sound`, `policy_keeps_sweep` | — |
-| policy iteration returns a vector | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |
+| on a Z-matrix, the check refuses a policy iterate only on a row the policy pins | proved | `TridiagonalPolicySuccess.policy_free_row`, `policy_refusal_pinned` | nonpositive off-diagonals, `\|l\| + \|u\| ≤ d` |
+| policy iteration returns a vector (or `Range`) when the exact solution is clear of degeneracy | proved | `TridiagonalPolicyDomain.policy_succeeds`, `loop_succeeds`, `release_exists`, `error_above` | strictly dominant Z-matrix; the margins under Policy iteration |
+| policy iteration returns a vector or `Range` given row-local bounds, without a strict gap on a sign-protected zero floor | proved | `TridiagonalPolicyBarrier.barrier_policy_succeeds`, `fixed_policy`, `policy_prefix_sign` | the row and prefix conditions under Policy iteration |
+| policy iteration returns a vector elsewhere | tested | enumeration tests and the measurement under Policy iteration; convergence in exact arithmetic is cited | — |

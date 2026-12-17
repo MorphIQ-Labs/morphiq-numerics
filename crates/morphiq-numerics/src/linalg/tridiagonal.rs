@@ -68,11 +68,74 @@ pub struct DominantTridiagonal<'a> {
 #[cfg(test)]
 std::thread_local! {
     static COMPLEMENTARITY_UNDERFLOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // Rows policy iteration would have taken again after their last allowed
+    // release.
+    pub(crate) static POLICY_RETAKES_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// The most policy solves `solve_obstacle_policy_into` runs after a refused
-// sweep (`docs/tridiagonal.md`, Policy iteration).
+// A 4-row M-matrix whose obstacle lies within 64 ulps of the computed
+// unconstrained solution, on which policy iteration reaches a row it has
+// released `POLICY_RELEASES` times (lower, diagonal, upper, rhs, obstacle bits).
+#[cfg(test)]
+pub(crate) const RELEASE_LIMIT_WITNESS: [&[u64]; 5] = [
+    &[
+        13828227708424058270,
+        13797651552165536384,
+        13828160698857719659,
+    ],
+    &[
+        4602690747083024630,
+        4607548443586048318,
+        4604077054605547639,
+        4604788665359982283,
+    ],
+    &[
+        13826062779649384199,
+        13823161237775544606,
+        13827389484589250738,
+    ],
+    &[
+        4591385483063834296,
+        4599907678303714030,
+        4600292651011818592,
+        4605852175265527208,
+    ],
+    &[
+        4701936585884370618,
+        4701936589931507697,
+        4701936606227133868,
+        4701936604195751401,
+    ],
+];
+
+// The fewest policy solves `solve_obstacle_policy_into` allows after a refused
+// sweep; it allows `2 * POLICY_RELEASES * n + 1` where that is more
+// (`docs/tridiagonal.md`, Policy iteration).
 const POLICY_SOLVES: usize = 64;
+
+// How many times policy iteration may release a row before it never takes the
+// row again. Each row then changes state at most `2 * POLICY_RELEASES` times.
+const POLICY_RELEASES: usize = 3;
+
+// A row's state in the policy workspace: `1 + r` while the policy holds the row
+// at its obstacle, `-r` while it is free, after `r` releases (small integers,
+// exact in binary64).
+fn policy_state(held: bool, releases: usize) -> f64 {
+    let releases = releases as f64;
+    if held { 1.0 + releases } else { -releases }
+}
+
+fn policy_held(state: f64) -> bool {
+    state >= 1.0
+}
+
+fn policy_releases(state: f64) -> usize {
+    (if policy_held(state) {
+        state - 1.0
+    } else {
+        -state
+    }) as usize
+}
 
 fn complementarity_underflow(matrix_scale: f64, solution_scale: f64) -> f64 {
     #[cfg(test)]
@@ -761,16 +824,20 @@ impl UnpivotedThomasFactors<'_, '_> {
     /// interior block of rows.
     ///
     /// Each policy solve is one Thomas solve of the system with the contact
-    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
-    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// rows replaced by `x = obstacle`, its normalized upper coefficients in
+    /// the workspace `normalized_upper` (`n - 1` entries); `pivots` (`n`
+    /// entries) holds the policy, one state per row. A contact row whose residual
     /// is below its bound is then released and a row below its obstacle is
-    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// taken, unless it has been released three times: such a row is never
+    /// taken again. An iterate is returned only if it is at or above the obstacle on
     /// every row and passes the sweep's check on the original matrix, so
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved, and at
-    /// most 64 policy solves run.
+    /// On strictly dominant M-matrices the exact-solution margins or row-local
+    /// witness conditions in `docs/tridiagonal.md` (Policy iteration) guarantee
+    /// a solution or `Range`; elsewhere success is not promised. At most
+    /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
     /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.
@@ -985,12 +1052,18 @@ impl Factors<'_, '_> {
             Err(Error::NotComplementary(row)) => row,
             other => return other.map(|()| 0),
         };
-        // The policy lives in the pivot workspace, one flag per row, until
-        // that row's pivot overwrites it. The first is the sweep's contact set.
-        for ((flag, &x), &floor) in pivots.iter_mut().zip(out.iter()).zip(obstacle) {
-            *flag = f64::from(u8::from(x == floor));
+        // The policy lives in the pivot workspace, one state per row. The
+        // first is the sweep's contact set, with no row released.
+        for ((state, &x), &floor) in pivots.iter_mut().zip(out.iter()).zip(obstacle) {
+            *state = policy_state(x == floor, 0);
         }
-        for solves in 1..=POLICY_SOLVES {
+        // Each row changes state at most `2 * POLICY_RELEASES` times, so this
+        // many policy solves reach a policy that no longer changes.
+        let limit = n
+            .saturating_mul(2 * POLICY_RELEASES)
+            .saturating_add(1)
+            .max(POLICY_SOLVES);
+        for solves in 1..=limit {
             self.policy_solve(rhs, obstacle, pivots, normalized_upper, out)?;
             let below = out.iter().zip(obstacle).position(|(x, floor)| x < floor);
             match (self.check_complementarity(rhs, obstacle, out), below) {
@@ -999,17 +1072,26 @@ impl Factors<'_, '_> {
                 (Err(error), _) => return Err(error),
             }
             // Release a contact row whose residual is below its bound; take a
-            // row that fell below its obstacle.
+            // row that fell below its obstacle, unless it has been released
+            // `POLICY_RELEASES` times.
             let mut changed = false;
             for i in 0..n {
                 let contact = out[i] == obstacle[i];
-                let next = if contact {
+                let take = if contact {
                     !self.outside_bound(rhs, out, i, true)?.0
                 } else {
                     out[i] < obstacle[i]
                 };
-                changed |= next != contact;
-                pivots[i] = f64::from(u8::from(next));
+                let held = policy_held(pivots[i]);
+                let releases = policy_releases(pivots[i]);
+                let spent = releases >= POLICY_RELEASES;
+                let next = take && (held || !spent);
+                #[cfg(test)]
+                if take && !held && spent {
+                    POLICY_RETAKES_REFUSED.with(|count| count.set(count.get() + 1));
+                }
+                changed |= next != held;
+                pivots[i] = policy_state(next, releases + usize::from(held && !next));
             }
             if !changed {
                 break;
@@ -1033,7 +1115,7 @@ impl Factors<'_, '_> {
         let n = a.len();
         let mut previous = 0.0;
         for i in 0..n {
-            let contact = pivots[i] != 0.0;
+            let contact = policy_held(pivots[i]);
             let (diagonal, value) = if contact {
                 (1.0, obstacle[i])
             } else {
@@ -1056,7 +1138,6 @@ impl Factors<'_, '_> {
                     return Err(Error::Range);
                 }
             }
-            pivots[i] = pivot;
             out[i] = forward;
             previous = forward;
         }
@@ -1281,16 +1362,20 @@ impl ThomasFactors<'_, '_> {
     /// interior block of rows.
     ///
     /// Each policy solve is one Thomas solve of the system with the contact
-    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
-    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// rows replaced by `x = obstacle`, its normalized upper coefficients in
+    /// the workspace `normalized_upper` (`n - 1` entries); `pivots` (`n`
+    /// entries) holds the policy, one state per row. A contact row whose residual
     /// is below its bound is then released and a row below its obstacle is
-    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// taken, unless it has been released three times: such a row is never
+    /// taken again. An iterate is returned only if it is at or above the obstacle on
     /// every row and passes the sweep's check on the original matrix, so
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved, and at
-    /// most 64 policy solves run.
+    /// On strictly dominant M-matrices the exact-solution margins or row-local
+    /// witness conditions in `docs/tridiagonal.md` (Policy iteration) guarantee
+    /// a solution or `Range`; elsewhere success is not promised. At most
+    /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
     /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.
@@ -1462,16 +1547,20 @@ impl SignThomasFactors<'_, '_> {
     /// interior block of rows.
     ///
     /// Each policy solve is one Thomas solve of the system with the contact
-    /// rows replaced by `x = obstacle`, in the workspace `pivots` (`n`
-    /// entries) and `normalized_upper` (`n - 1`). A contact row whose residual
+    /// rows replaced by `x = obstacle`, its normalized upper coefficients in
+    /// the workspace `normalized_upper` (`n - 1` entries); `pivots` (`n`
+    /// entries) holds the policy, one state per row. A contact row whose residual
     /// is below its bound is then released and a row below its obstacle is
-    /// taken. An iterate is returned only if it is at or above the obstacle on
+    /// taken, unless it has been released three times: such a row is never
+    /// taken again. An iterate is returned only if it is at or above the obstacle on
     /// every row and passes the sweep's check on the original matrix, so
     /// success carries [`Self::solve_obstacle_into`]'s guarantee. Returns the
     /// number of policy solves: `0` if the sweep was admitted, with its bits.
     ///
-    /// Success is not promised: convergence is tested, not proved, and at
-    /// most 64 policy solves run.
+    /// On strictly dominant M-matrices the exact-solution margins or row-local
+    /// witness conditions in `docs/tridiagonal.md` (Policy iteration) guarantee
+    /// a solution or `Range`; elsewhere success is not promised. At most
+    /// `max(64, 6n + 1)` policy solves run.
     ///
     /// # Errors
     /// [`Error::Shape`] or [`Error::NonFinite`] leaves output unchanged.

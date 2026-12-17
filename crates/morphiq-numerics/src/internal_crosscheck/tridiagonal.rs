@@ -2,7 +2,9 @@
 //! the admissions, factorization, solve, the combined pass, the obstacle
 //! sweep, its policy iteration and the certificates.
 use super::{SplitMix64, String};
-use crate::linalg::tridiagonal::{DominantTridiagonal, Error, UnpivotedTridiagonal};
+use crate::linalg::tridiagonal::{
+    DominantTridiagonal, Error, POLICY_RETAKES_REFUSED, RELEASE_LIMIT_WITNESS, UnpivotedTridiagonal,
+};
 use std::fmt::Write as _;
 use std::vec;
 use std::vec::Vec;
@@ -285,6 +287,23 @@ pub(super) fn write(out: &mut String) {
             _ => (),
         }
     }
+    // A system on which policy iteration reaches a row after its last allowed
+    // release (`RELEASE_LIMIT_WITNESS`).
+    let [lower, diagonal, upper, rhs, obstacle] = RELEASE_LIMIT_WITNESS;
+    let f = |b: &[u64]| b.iter().map(|&b| f64::from_bits(b)).collect::<Vec<f64>>();
+    POLICY_RETAKES_REFUSED.with(|count| count.set(0));
+    let witness = System {
+        lower: f(lower),
+        diagonal: f(diagonal),
+        upper: f(upper),
+        rhs: f(rhs),
+        obstacle: f(obstacle),
+    };
+    assert!(matches!(
+        emit(out, &witness),
+        Some(Err(Error::NotComplementary(_)))
+    ));
+    assert!(POLICY_RETAKES_REFUSED.with(|count| count.get()) > 0);
     // The comparison covers policy iteration's every outcome.
     assert!(
         coverage.0 > 1000
