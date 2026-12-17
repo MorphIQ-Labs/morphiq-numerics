@@ -2,7 +2,8 @@
 //!
 //! Thirty-two logical residues and an adjacent balanced merge define the bits,
 //! independently of storage layout, SIMD width and enabled features. Products,
-//! pair additions and accumulation additions round separately; no FMA is used.
+//! pair additions and accumulation additions round separately.
+//! The opt-in [`complex_energy_fused`] uses a distinct component graph.
 //!
 //! For an admitted length, each finite tree result has the accelerated bound
 //! in `docs/fast-reductions.md`. Other outputs use their existing ordered owner.
@@ -12,7 +13,10 @@
 use crate::reduce::{ColumnMajorRows, NativePairRows, ReductionError, RowBatch};
 use morphiq_numerics_arch::{Simd, WithSimd};
 
+mod fused;
 mod lanes;
+
+pub use fused::complex_energy_fused;
 
 const PARTIALS: usize = 32;
 // Exactly the common premise (K(n) + 2) * 2^-53 < 1, not a speed cutoff.

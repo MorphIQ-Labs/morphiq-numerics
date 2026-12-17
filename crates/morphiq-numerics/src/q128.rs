@@ -114,8 +114,7 @@ impl Q128 {
         }
     }
 
-    /// `(negative, m, e)`, for the tests' exact checks.
-    #[cfg(test)]
+    /// Normalized sign, significand and exponent for exact alignment.
     pub(crate) const fn parts(self) -> (bool, u128, i32) {
         (self.negative, self.m, self.e)
     }

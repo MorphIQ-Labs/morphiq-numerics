@@ -19,6 +19,7 @@ functions unnoticed.
 | `double_word` | 20,000 triples of double-word and binary64 operands | every double-word operation, and `DoubleWord::product` |
 | `double_word_checked` | 20,000 triples with exponents in `[−1020, 1020)`, past every operation's domain | every checked operation: the result's words, or a code for the error |
 | `reduce` | slices of every length from 0 to 32, exponents in `[−100, 100]`, mixed signs; one slice holding a NaN | `sum`, `sum2`, `dot`, `dot2`, `sum_squares`, `sum_squares2`, `max_abs` |
+| `fast_fused_complex_energy` | 63, 64, 65, 96 and 256 native pairs with exponents in [−540, −511], [−16, 16] and [−550, 504], then an infinity followed by an original NaN | `fast::reduce::complex_energy_fused` |
 | `exp` | NaN, ±∞, ±0, the extreme encodings, each threshold of [exp.md](exp.md) §1 with its neighbour; 20,000 arguments in `[−746, 710)`; 64 of each binade from `2^−60` to `2^−1`, both signs | `exp` |
 | `ln` | NaN, ±∞, ±0, −1, the extreme encodings, 1 and its neighbours; 20,000 positive encodings, subnormals included; 4,000 arguments in `[0.5, 2)` | `ln` |
 | `ln_1p` | NaN, ±∞, ±0, −1 and its neighbour, −2, each branch edge of [ln.md](ln.md) §7, the largest finite; 20,000 arguments with magnitudes from `2^−60` to `2^1023`, either sign | `ln_1p` |

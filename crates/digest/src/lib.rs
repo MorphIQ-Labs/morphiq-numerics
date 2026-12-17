@@ -1178,7 +1178,7 @@ pub fn corpus_digest() -> [u8; 32] {
 
 fn fast_reduction_section(r: &mut Recorder) {
     use morphiq_numerics::fast::reduce::{
-        complex_energy, complex_energy_rows_into, distance_energy,
+        complex_energy, complex_energy_fused, complex_energy_rows_into, distance_energy,
     };
     use morphiq_numerics::reduce::RowBatch;
 
@@ -1252,6 +1252,20 @@ fn fast_reduction_section(r: &mut Recorder) {
             r.f64(value);
         }
     }
+
+    r.label("fast_fused_complex_energy");
+    let mut pairs = [[0.0; 2]; 256];
+    for (lo, hi) in [(-540, -511), (-16, 16), (-550, 504)] {
+        for pair in &mut pairs {
+            *pair = [normal_in(&mut words, lo, hi), normal_in(&mut words, lo, hi)];
+        }
+        for n in [63, 64, 65, 96, 256] {
+            r.f64(complex_energy_fused(&pairs[..n]));
+        }
+    }
+    pairs[0][1] = f64::INFINITY;
+    pairs[32][0] = f64::from_bits(0xfff0_0000_0000_0042);
+    r.f64(complex_energy_fused(&pairs));
 }
 
 fn reduction_batch_section(r: &mut Recorder) {
