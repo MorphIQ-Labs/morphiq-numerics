@@ -446,7 +446,7 @@ impl Backend {
     }
 
     /// Runs `op` on this backend, inside its feature-enabled wrapper.
-    pub(crate) fn vectorize<W: WithSimd<Output = ()>>(&self, op: W) {
+    pub(crate) fn vectorize<W: WithSimd>(&self, op: W) -> W::Output {
         match self {
             Backend::Scalar(s) => s.vectorize(op),
             #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]

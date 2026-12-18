@@ -9,7 +9,8 @@
 //! Each function's test module names its workloads and its `decided_by`
 //! classifier in its own `native_performance` test; the standard-normal
 //! functions and the cache experiment are here, `native_performance_normal`
-//! and `native_performance_cache`. Proof-bound sources stay unchanged.
+//! and `native_performance_cache`. `native_performance_trig` also measures
+//! the paired `sincos` API, counting one input and both outputs per element.
 //!
 //! Every function runs on fixed-seed workloads in each mode: the scalar
 //! loop, the dispatched cascade (`map`), each backend this CPU has forced
@@ -143,14 +144,19 @@ fn draw_one(draw: &Draw, rng: &mut SplitMix64, i: usize) -> f64 {
 
 /// `n` arguments of `draw`, and for a fallback workload how many distinct
 /// arguments the search found (`n` otherwise).
-fn arguments(draw: &Draw, path: Path, rng: &mut SplitMix64, n: usize) -> (Vec<f64>, usize) {
+fn arguments(
+    draw: &Draw,
+    path: impl Fn(f64) -> &'static str,
+    rng: &mut SplitMix64,
+    n: usize,
+) -> (Vec<f64>, usize) {
     if let Draw::Fallback(inner) = draw {
         let mut found = Vec::new();
         let mut tried = 0;
         while found.len() < n && tried < SEARCH {
             let x = draw_one(inner, rng, found.len());
             tried += 1;
-            let label = path(x).0;
+            let label = path(x);
             if label == "accurate" || label.ends_with("_accurate") {
                 found.push(x);
             }
@@ -181,7 +187,7 @@ fn sample(seconds: f64, run: &mut dyn FnMut()) -> f64 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(crate) enum Mode {
     Scalar,
     Dispatch,
     Forced(usize),
@@ -190,7 +196,14 @@ enum Mode {
 }
 
 /// `out[i] = G::scalar(xs[i])` in `mode`, in consecutive calls of `length`.
-fn evaluate<G: Kernel>(mode: Mode, lanes: &[Backend], length: usize, xs: &[f64], out: &mut [f64]) {
+fn evaluate<G: Kernel>(
+    mode: Mode,
+    lanes: &[Backend],
+    length: usize,
+    xs: &[f64],
+    out: &mut [f64],
+    dispatch: &impl Fn(&[f64], &mut [f64]),
+) {
     for (x, o) in xs.chunks(length).zip(out.chunks_mut(length)) {
         match mode {
             Mode::Scalar => {
@@ -198,7 +211,7 @@ fn evaluate<G: Kernel>(mode: Mode, lanes: &[Backend], length: usize, xs: &[f64],
                     *o = G::scalar(x);
                 }
             }
-            Mode::Dispatch => map::<G>(x, o),
+            Mode::Dispatch => dispatch(x, o),
             Mode::Forced(b) => {
                 let done = lanes[b].chunks::<G>(x, o);
                 for (o, &x) in o[done..].iter_mut().zip(&x[done..]) {
@@ -211,13 +224,12 @@ fn evaluate<G: Kernel>(mode: Mode, lanes: &[Backend], length: usize, xs: &[f64],
 }
 
 /// Each call's argument depends on the preceding result: its last fraction
-/// bit is toggled by the result's, keeping it in the workload's region.
-fn chain(xs: &[f64], f: impl Fn(f64) -> f64) -> f64 {
-    let mut previous = 0.0_f64;
+/// bit is toggled by the parity of the low bits of the previous call's outputs.
+fn chain<const N: usize>(xs: &[f64], f: impl Fn(f64) -> [f64; N]) -> u64 {
+    let mut previous = 0;
     for &x in xs {
-        previous = f(f64::from_bits(
-            x.to_bits() ^ (black_box(previous).to_bits() & 1),
-        ));
+        let input = f64::from_bits(x.to_bits() ^ (black_box(previous) & 1));
+        previous = f(input).into_iter().fold(0, |bits, y| bits ^ y.to_bits());
     }
     previous
 }
@@ -253,6 +265,35 @@ fn mode_name(mode: Mode, lanes: &[Backend]) -> String {
 /// Times `G` on each workload, in every mode and length, after checking each
 /// mode's bits and counting which path, per `path`, decides each argument.
 pub(crate) fn function<G: Kernel>(name: &str, path: Path, workloads: &[(&str, Draw)]) {
+    unary::<G>(name, path, workloads, map::<G>);
+}
+
+pub(crate) fn unary<G: Kernel>(
+    name: &str,
+    path: Path,
+    workloads: &[(&str, Draw)],
+    dispatch: impl Fn(&[f64], &mut [f64]),
+) {
+    measure(
+        name,
+        workloads,
+        |x| [G::scalar(x)],
+        |x| {
+            let (label, y) = path(x);
+            (label, [y])
+        },
+        |mode, lanes, length, xs, [out]| evaluate::<G>(mode, lanes, length, xs, out, &dispatch),
+    );
+}
+
+/// Keep the same workload, checks and timing protocol for one or two outputs.
+pub(crate) fn measure<const N: usize>(
+    name: &str,
+    workloads: &[(&str, Draw)],
+    scalar: impl Fn(f64) -> [f64; N],
+    path: impl Fn(f64) -> (&'static str, [f64; N]),
+    batch: impl Fn(Mode, &[Backend], usize, &[f64], [&mut [f64]; N]),
+) {
     let settings = &settings();
     let lanes = &lanes();
     if !selected(settings.functions.as_ref(), name) {
@@ -264,13 +305,17 @@ pub(crate) fn function<G: Kernel>(name: &str, path: Path, workloads: &[(&str, Dr
         }
         let largest = settings.lengths.iter().copied().max().unwrap_or(POOL);
         let mut rng = SplitMix64::new(seed(name, workload));
-        let (all, distinct) = arguments(&draw, path, &mut rng, largest.max(POOL));
+        let (all, distinct) = arguments(&draw, |x| path(x).0, &mut rng, largest.max(POOL));
         // Paths and bit equality, outside timing.
         let pool = &all[..POOL];
         let mut counts: Vec<(&str, usize)> = Vec::new();
         for &x in pool {
             let (label, y) = path(x);
-            assert_eq!(y.to_bits(), G::scalar(x).to_bits(), "{name} path({x:e})");
+            assert_eq!(
+                y.map(f64::to_bits),
+                scalar(x).map(f64::to_bits),
+                "{name} path({x:e})"
+            );
             match counts.iter_mut().find(|(l, _)| *l == label) {
                 Some((_, c)) => *c += 1,
                 None => counts.push((label, 1)),
@@ -289,16 +334,24 @@ pub(crate) fn function<G: Kernel>(name: &str, path: Path, workloads: &[(&str, Dr
             cells.push((length, Mode::Dispatch));
             cells.extend((0..lanes.len()).map(|b| (length, Mode::Forced(b))));
         }
-        let mut out = vec![0.0; all.len()];
+        let expected: Vec<_> = all.iter().map(|&x| scalar(x).map(f64::to_bits)).collect();
+        let mut outputs: [_; N] = core::array::from_fn(|_| vec![0.0; all.len()]);
         for &(length, mode) in &cells {
             if matches!(mode, Mode::Chain | Mode::ChainIdentity) {
                 continue;
             }
             let xs = &all[..length.max(POOL)];
-            let out = &mut out[..xs.len()];
-            evaluate::<G>(mode, lanes, length, xs, out);
-            for (&x, &y) in xs.iter().zip(out.iter()) {
-                assert_eq!(y.to_bits(), G::scalar(x).to_bits(), "{name}({x:e})");
+            let mut out = outputs.each_mut().map(|ys| &mut ys[..xs.len()]);
+            // A skipped store must not inherit a correct result from the last mode.
+            for (j, ys) in out.iter_mut().enumerate() {
+                for (y, bits) in ys.iter_mut().zip(&expected) {
+                    *y = f64::from_bits(!bits[j]);
+                }
+            }
+            batch(mode, lanes, length, xs, out);
+            for (i, &x) in xs.iter().enumerate() {
+                let got = outputs.each_ref().map(|ys| ys[i].to_bits());
+                assert_eq!(got, expected[i], "{name}({x:e})");
             }
         }
         for round in 0..=settings.rounds {
@@ -311,17 +364,23 @@ pub(crate) fn function<G: Kernel>(name: &str, path: Path, workloads: &[(&str, Dr
                 } else {
                     &all[..length]
                 };
-                let out = &mut out[..xs.len()];
+                let mut out = outputs.each_mut().map(|ys| &mut ys[..xs.len()]);
                 let seconds = sample(settings.seconds, &mut || match mode {
                     Mode::Chain => {
-                        black_box(chain(black_box(xs), G::scalar));
+                        black_box(chain(black_box(xs), &scalar));
                     }
                     Mode::ChainIdentity => {
-                        black_box(chain(black_box(xs), |x| x));
+                        black_box(chain(black_box(xs), |x| [x]));
                     }
                     _ => {
-                        evaluate::<G>(mode, lanes, length, black_box(xs), out);
-                        black_box(&mut *out);
+                        batch(
+                            mode,
+                            lanes,
+                            length,
+                            black_box(xs),
+                            out.each_mut().map(|ys| &mut **ys),
+                        );
+                        black_box(&mut out);
                     }
                 });
                 if round == 0 {
