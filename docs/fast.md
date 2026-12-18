@@ -174,7 +174,16 @@ gate requires the hardware gather in the AVX-512 exp kernels, permits it in
 the AVX-512 CDF and log-CDF kernels that inline the same lookup, and rejects it
 in every other bounded kernel.
 
-**Scaled erfc.** The bounded path retains the original table reduction,
+**Scaled erfc.** The scalar screen splits the domain into `[2^-33, 16)`
+and `[-0.5, -2^-33]`. Positive binary64 encodings are ordered, so the first
+test subtracts the encoding of `2^-33` modulo `2^64` and compares the result
+with the width of the encoding interval. Smaller words wrap above the width;
+sign-set words, infinities and NaNs also fail this test. The negative interval
+uses ordered comparisons. `FastErfcx.fast_erfcx_screen_finite` proves the
+combined screen selects the stated domain, and `fast_erfcx_nonfinite` proves
+nonfinite inputs retain the strong result.
+
+The bounded path retains the original table reduction,
 177 cells, degree-nine polynomials and generated coefficient bits. It evaluates
 only their high words, pairing adjacent coefficients:
 

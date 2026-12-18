@@ -153,10 +153,25 @@ fn unaccelerated_inputs_retain_strong_results() {
             crate::normal::norm_cdf(x).to_bits()
         );
     }
-    for x in [-26.0, -0.5_f64.next_up(), 0.0, -0.0, 16.0, 512.0, f64::MAX] {
+    for x in [
+        -26.0,
+        (-0.5_f64).next_down(),
+        (-normal::MIN_MAGNITUDE).next_up(),
+        -0.0,
+        0.0,
+        normal::MIN_MAGNITUDE.next_down(),
+        16.0,
+        512.0,
+        f64::MAX,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::from_bits(0x7ff8_1234_5678_9abc),
+        f64::from_bits(0xfff0_1234_5678_9abc),
+    ] {
         assert_eq!(
             normal::erfcx(x).to_bits(),
-            crate::normal::erfcx(x).to_bits()
+            crate::normal::erfcx(x).to_bits(),
+            "x={x:?}"
         );
     }
     for x in [
