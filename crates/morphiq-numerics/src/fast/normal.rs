@@ -13,9 +13,13 @@ pub(super) const MIN_MAGNITUDE: f64 = f64::from_bits((1023_u64 - 33) << 52);
 /// the high words of the generated table polynomial in adjacent pairs. All other inputs
 /// use [`crate::normal::erfcx`], retaining its special-value semantics.
 #[must_use]
-#[inline]
+#[inline(always)]
 pub fn erfcx(x: f64) -> f64 {
-    if (-0.5..16.0).contains(&x) && x.abs() >= MIN_MAGNITUDE {
+    // Positive encodings are ordered. Words below the lower limit wrap
+    // above the interval; sign-set words, infinities and NaNs also miss it.
+    let positive = x.to_bits().wrapping_sub(MIN_MAGNITUDE.to_bits())
+        < 16.0_f64.to_bits() - MIN_MAGNITUDE.to_bits();
+    if positive || (-0.5..=-MIN_MAGNITUDE).contains(&x) {
         crate::erfcx::bounded::table(x)
     } else {
         crate::normal::erfcx(x)
