@@ -1,6 +1,6 @@
 (** Nonnegative product/add/FMA graph budgets including product underflow.
-    FMA nodes model admitted external references. The fast reduction itself
-    uses only separately rounded products and additions. *)
+    FMA nodes model the opt-in component graph and admitted references.
+    The original fast reduction rounds products and additions separately. *)
 From Coq Require Import Reals ZArith Lia Lra Psatz.
 From Flocq Require Import Core.
 From Binary64 Require Import Binary64Add Reduce Energy.

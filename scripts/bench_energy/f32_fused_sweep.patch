@@ -1,0 +1,254 @@
+diff --git a/scripts/bench_energy/f32_native.c b/scripts/bench_energy/f32_native.c
+index 64f1c2c..400500c 100644
+--- a/scripts/bench_energy/f32_native.c
++++ b/scripts/bench_energy/f32_native.c
+@@ -156,24 +156,93 @@ static size_t selector(const output_t *out) {
+     for(size_t i=0;i<out->count;i++) s^=(size_t)(word(out->values[i])>>63);
+     return s;
+ }
+-static uint64_t measure(method_t f, uint64_t iterations, int dependent) {
+-    output_t out={0};
++static inline __attribute__((always_inline)) uint64_t measure_range(
++    method_t f, output_t *out, uint64_t first, uint64_t end, int dependent) {
+     size_t index=0;
+     uint64_t c=0;
+-    for(size_t i=0;i<128;i++) { f(banks[i&7],&out); barrier(banks[i&7],&out); }
++    if(first==0 && end!=0) {
++        for(size_t i=0;i<128;i++) { f(banks[i&7],out); barrier(banks[i&7],out); }
++    }
+     uint64_t start=now_ns();
+-    for(uint64_t i=0;i<iterations;i++) {
++    for(uint64_t i=first;i<end;i++) {
+         if(!dependent) index=(size_t)i&7;
+-        barrier(banks[index],&out);
+-        f(banks[index],&out);
+-        barrier(banks[index],&out);
+-        c^=checksum(&out);
+-        if(dependent) index=((size_t)i+1+selector(&out))&7;
++        barrier(banks[index],out);
++        f(banks[index],out);
++        barrier(banks[index],out);
++        c^=checksum(out);
++        if(dependent) index=((size_t)i+1+selector(out))&7;
+     }
+     uint64_t elapsed=now_ns()-start;
+     sink=c;
+     return elapsed;
+ }
++
++#if defined(__x86_64__)
++/* Same padded call and zero-work depth probe as bench_fast/x86/native-matrix.c.
++ * Keep the output in the timer frame, so it moves with the measured stack.
++ * Both methods use this exact call site. No I/O occurs between chunks. */
++enum { PAGE_MASK = 4095, POSITIONS = 256 };
++typedef struct {
++    uintptr_t sp, output;
++    const char *name;
++    uint64_t first, count, elapsed, checksum;
++} chunk_t;
++
++static __attribute__((noinline)) void time_chunk(
++    method_t f, uint64_t first, uint64_t end, chunk_t *chunk) {
++    output_t out={0};
++    __asm__ volatile("mov %%rsp, %0" : "=r"(chunk->sp) :: "memory");
++    chunk->output=(uintptr_t)&out;
++    if(f) {
++        chunk->elapsed=measure_range(f,&out,first,end,0);
++        chunk->checksum=sink;
++    }
++}
++
++static __attribute__((noinline)) void call_padded(
++    method_t f, uint64_t first, uint64_t end, chunk_t *chunk, size_t padding) {
++    volatile unsigned char *pad=__builtin_alloca(padding+64);
++    pad[0]=1;
++    __asm__ volatile("" :: "r"(pad) : "memory");
++    time_chunk(f,first,end,chunk);
++    __asm__ volatile("" :: "r"(pad) : "memory");
++    if(pad[0]!=1) fail("invalid stack padding");
++}
++
++static void sweep(uint64_t count, const char *a, const char *b) {
++    const char *names[2]={a,b};
++    method_t methods[2]={method(a),strcmp(b,"-") ? method(b) : NULL};
++    const int width=methods[1] ? 2 : 1;
++    chunk_t chunks[POSITIONS][2];
++    void (*volatile call)(method_t,uint64_t,uint64_t,chunk_t *,size_t)=call_padded;
++    uint64_t first=0;
++    for(int i=0;i<POSITIONS;i++) {
++        uint64_t end=first+count/POSITIONS+((uint64_t)i<count%POSITIONS);
++        for(int j=0;j<width;j++) {
++            int m=width==2 ? j^(i&1) : 0;
++            chunk_t *chunk=&chunks[i][j];
++            chunk->name=names[m];
++            chunk->first=first;
++            chunk->count=end-first;
++            call(NULL,0,0,chunk,0);
++            size_t padding=(chunk->sp-16*i)&PAGE_MASK;
++            call(methods[m],first,end,chunk,padding);
++        }
++        first=end;
++    }
++    for(int i=0;i<POSITIONS;i++) {
++        for(int j=0;j<width;j++) {
++            const chunk_t *c=&chunks[i][j];
++            printf("{\"method\":\"%s\",\"offset\":%d,\"sp\":%"PRIuPTR",\"output\":%"PRIuPTR
++                   ",\"first\":%"PRIu64",\"iterations\":%"PRIu64",\"elapsed_ns\":%"PRIu64
++                   ",\"checksum\":\"%016"PRIx64"\"}\n",
++                   c->name,16*i,c->sp,c->output,c->first,c->count,c->elapsed,c->checksum);
++        }
++    }
++    printf("{\"chunks\":%d}\n",width*POSITIONS);
++}
++#endif
++
+ static uint64_t read_u64(FILE *f) {
+     uint64_t v;
+     if(fread(&v,sizeof v,1,f)!=1) fail("truncated input bank");
+@@ -208,6 +277,9 @@ int main(int argc,char **argv) {
+     if(argc>1 && !strcmp(argv[1],"--")) { argc--; argv++; }
+     if(argc==2 && !strcmp(argv[1],"--help")) {
+         puts("f32-native distance|complex|complex-vector BANKS.bin; stdin: state, observe METHOD, sample METHOD ITER throughput|chain");
++#if defined(__x86_64__)
++        puts("x86 throughput: sweep ITER METHOD SECOND_METHOD|-");
++#endif
+         return 0;
+     }
+     if(argc==2 && !strcmp(argv[1],"--version")) { puts("f32-native-v1"); return 0; }
+@@ -262,9 +334,14 @@ int main(int argc,char **argv) {
+                 puts("]}");
+             }
+             puts("{\"observed\":8}");
++#if defined(__x86_64__)
++        } else if(sscanf(command,"sweep %"SCNu64" %31s %31s",&iterations,name,mode)==3) {
++            sweep(iterations,name,mode);
++#endif
+         } else if(sscanf(command,"sample %31s %"SCNu64" %31s",name,&iterations,mode)==3) {
+             if(!iterations || (strcmp(mode,"throughput") && strcmp(mode,"chain"))) fail("sample arguments");
+-            uint64_t elapsed=measure(method(name),iterations,!strcmp(mode,"chain"));
++            output_t out={0};
++            uint64_t elapsed=measure_range(method(name),&out,0,iterations,!strcmp(mode,"chain"));
+             printf("{\"elapsed_ns\":%"PRIu64",\"iterations\":%"PRIu64",\"checksum\":\"%016"PRIx64"\"}\n",
+                 elapsed,iterations,sink);
+         } else {
+diff --git a/scripts/bench_energy/f32_run.py b/scripts/bench_energy/f32_run.py
+index d0e2198..25879eb 100644
+--- a/scripts/bench_energy/f32_run.py
++++ b/scripts/bench_energy/f32_run.py
+@@ -1,6 +1,6 @@
+-"""F32 native controller: original-input preflight, unchanged timing protocol.
++"""F32 native controller with original-input preflight and balanced x86 throughput.
+ 
+-Screens use five alternating paired rounds in one process and NEVER qualify.
++The product runner selects the screen shape. Screens never qualify.
+ Qualification uses the existing ten-process/two-round one-sided rule.
+ The old ordered-energy runner and its bit-equality checks are untouched.
+ """
+@@ -21,6 +21,35 @@ from run import upper_ratio, require_pinned_python
+ from protocol import calibrate, MINIMUM_NS, TARGET_NS, PROCESSES, ROUNDS
+ 
+ ROOT = Path(__file__).resolve().parents[2]
++STACK_POLICY = "uniform-4KiB-eight-bank-v1"
++STACK_OFFSETS = range(0, 4096, 16)
++STACK_QUANTUM = 8 * len(STACK_OFFSETS)
++
++
++def sweep_totals(rows, methods, count):
++    """Check the worker log before admitting any duration into a paired sample."""
++    if len(rows) != len(STACK_OFFSETS)*len(methods):
++        raise ValueError("incomplete stack sweep")
++    if len(methods) == 2 and (count <= 0 or count % STACK_QUANTUM):
++        raise ValueError("paired samples require whole bank cycles at every position")
++    totals = dict.fromkeys(methods, 0)
++    quotient, remainder = divmod(count, len(STACK_OFFSETS))
++    chunks = iter(rows)
++    output_delta = None
++    for index, offset in enumerate(STACK_OFFSETS):
++        for name in methods if index % 2 == 0 else reversed(methods):
++            row = next(chunks)
++            if output_delta is None:
++                output_delta = row["output"] - row["sp"]
++            if (row["method"] != name or row["offset"] != offset or row["sp"] % 4096 != offset
++                    or row["output"] - row["sp"] != output_delta
++                    or row["first"] != index*quotient + min(index, remainder)
++                    or row["iterations"] != quotient + (index < remainder)
++                    or row["elapsed_ns"] < 0):
++                raise ValueError("invalid stack placement, order, count or duration")
++            int(row["checksum"], 16)
++            totals[name] += row["elapsed_ns"]
++    return totals
+ 
+ 
+ class Worker:
+@@ -36,6 +65,7 @@ class Worker:
+         self.selector = selectors.DefaultSelector()
+         self.selector.register(self.process.stdout, selectors.EVENT_READ)
+         self.pending = b""
++        self.sweeps = 0
+ 
+     def send(self, command):
+         self.process.stdin.write((command+"\n").encode())
+@@ -70,6 +100,15 @@ class Worker:
+         int(row["checksum"], 16)
+         return row["elapsed_ns"]
+ 
++    def sweep(self, methods, count):
++        self.sweeps += 1
++        second = methods[1] if len(methods) == 2 else "-"
++        self.send(f"sweep {count} {methods[0]} {second}")
++        rows = [self.line() for _ in range(len(STACK_OFFSETS)*len(methods))]
++        if self.line() != {"chunks": len(rows)}:
++            raise ValueError("unexpected stack sweep length")
++        return sweep_totals(rows, methods, count)
++
+     def close(self):
+         try:
+             self.process.stdin.close()
+@@ -193,6 +232,8 @@ def main():
+         p.error("new attempts must remain under target/")
+     out.mkdir(parents=True, exist_ok=False)
+     build = json.loads((args.build/"build.json").read_text())
++    balanced = (build.get("machine") == "x86_64" and args.mode == "throughput"
++                and not args.observe_only)
+     manifest = json.loads((args.banks/"banks.json").read_text())
+     binary, data = args.build.resolve()/"worker", args.banks.resolve()/"banks.bin"
+     assert hashlib.sha256(binary.read_bytes()).hexdigest() == build["binary_sha256"]
+@@ -239,22 +280,28 @@ def main():
+                 def record(kind, method, count, ns, round_number=None):
+                     row = dict(process=process, kind=kind, method=method, iterations=count,
+                                elapsed_ns=ns, ns_per_call=ns/count, round=round_number)
++                    if balanced:
++                        row.update(sweep=worker.sweeps, chunks=len(STACK_OFFSETS))
+                     attempts.append(row)
+                     with (out/"samples.jsonl").open("a") as f:
+                         f.write(json.dumps(row)+"\n")
+                 counts = {}
+                 for method in ["candidate", args.against]:
+                     counts[method] = calibrate(
+-                        lambda n, m=method: worker.measure(m, n, args.mode),
++                        lambda n, m=method: (worker.sweep([m], n)[m] if balanced
++                                             else worker.measure(m, n, args.mode)),
+                         lambda kind, n, ns, m=method: record(kind, m, n, ns),
+                         target_ns=TARGET_NS)
+                 # Identical call count AND bank trace for both paired methods.
+                 count = max(counts.values())
++                if balanced:
++                    count = ((count + STACK_QUANTUM - 1)//STACK_QUANTUM)*STACK_QUANTUM
+                 paired = {"candidate": [], args.against: []}
+                 for r in range(rounds):
+                     order = ["candidate", args.against] if (process+r) % 2 == 0 else [args.against, "candidate"]
++                    totals = worker.sweep(order, count) if balanced else None
+                     for method in order:
+-                        ns = worker.measure(method, count, args.mode)
++                        ns = totals[method] if balanced else worker.measure(method, count, args.mode)
+                         record("measurement", method, count, ns, r)
+                         if ns < MINIMUM_NS:
+                             raise ValueError("measurement below the required minimum; no retry")
+@@ -271,6 +318,7 @@ def main():
+                          for process_coverage in coverage for bank in process_coverage
+                          for domain in bank["reference_domains"])
+         summary = dict(schema="f32-native-v1", revision=build["revision"],
++            stack_policy=STACK_POLICY if balanced else None,
+             operation=args.operation, mode=args.mode, against=args.against,
+             screen=args.screen, observe_only=args.observe_only, features=build["features"],
+             processes=processes, rounds=rounds, cpu=args.cpu, process_pairs=process_pairs,

@@ -1900,6 +1900,9 @@ Print Assumptions FastReduceEntry.fast_D_original_nan.
 Print Assumptions FastReduceEntry.fast_C_original_nan.
 Print Assumptions FastReduceEntry.empty_fast_outputs.
 Print Assumptions FastReduceEntry.failed_length_uses_owner.
+Require FastReduceFused.
+Print Assumptions FastReduceFused.fused_components_bound.
+Print Assumptions FastReduceFused.align_odd_boundaries.
 Require FastReduceScan.
 Print Assumptions FastReduceScan.core_nan_term.
 Print Assumptions FastReduceScan.distance_owner_scan.
@@ -1908,6 +1911,7 @@ Print Assumptions FastReduceScan.complex_owner_scan.
 Print Assumptions FastReduceScan.interleaved_scan.
 Print Assumptions FastReduceScan.dense_block_scan_exact.
 Print Assumptions FastReduceScan.dense_paired_block_scan_exact.
+Print Assumptions FastReduceScan.split_lane_scan_exact.
 Print Assumptions FastReduceScan.pair_scan_entry_eq.
 Print Assumptions FastReduceScan.first_reference_nan_pair.
 Print Assumptions FastReduceScan.complex_scan_entry_eq.

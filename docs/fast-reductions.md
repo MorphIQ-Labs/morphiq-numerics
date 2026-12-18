@@ -128,6 +128,57 @@ strides use bounded iteration; a zero stride repeats its single component.
 `formal/fast/FastReduceAccess.v` proves the span/index and chunk/tail mapping
 to the same entry/tree, not a different numerical grouping.
 
+## Opt-in fused complex energy
+
+`fast::reduce::complex_energy_fused(pairs)` accepts the same borrowed pairs.
+It calls `complex_energy` unless `n = 32q` with `2 <= q <= 32`. On these
+complete blocks it also calls `complex_energy` when any of the first eight
+components has magnitude in `(0, 2^-511]`. The upper endpoint squares to
+the least normal. This enables the original scaled path for leading tiny
+values. Eight words cover the widest existing hint. Every backend uses
+the same fixed prefix, even when its lanes are narrower. Later tiny values
+can still incur hardware assists. All other complete blocks use the fused
+graph below. Both choices retain the same piecewise bound. The separate entry lets a caller choose different low bits within
+the same C error budget. The native-pair and row bit identity above
+continues to apply to `complex_energy`.
+
+Flatten pairs in real-before-imaginary order. For each of the 64 component
+positions, start at positive zero and advance in block order by
+`s = RN(x*x + s)`, with one rounding of the exact square plus the old
+residue. Merge adjacent sums through six levels. The first joins the two
+components of each residue. There are `2n` fused updates and 63 additions.
+A two-, four- or eight-wide backend completes subtrees of eight vectors
+each before adding adjacent roots. The two-block minimum gives at least
+one update of an existing residue. At the upper endpoint the input occupies
+16 KiB. No tail or padding participates in this graph.
+
+All updates are nonnegative for non-NaN inputs. Overflow persists to the
+root, and a NaN input always makes the root NaN. A finite root therefore
+certifies finite inputs and intermediates. A nonfinite root selects the
+same ordered owner as the original entry, including the original NaN
+payload scan. The order of rounding can change which path selects the
+result. A finite ordered result carries only the ordered guarantee.
+
+For finite roots, `FastReduceFused.fused_components_bound` proves the
+real rounding graph targets the sum of all `64q` exact squares. The graph
+has depth `q+6` and `64q` product contributions. Its absolute error is at most
+`gamma_(q+6)*C + 64q*lambda*(1+gamma_(q+5))`, precisely the C budget below
+since `64q*lambda = n*eta`. The proof models the arithmetic graph.
+Implementation checks cover lane ordering and special-value selection.
+
+Without hardware FMA, an exact binary64 square needs at most 106 significant
+bits and fits in Q128. For nonzero finite operands, put the larger leading
+exponent on a 127-bit grid with room for the sum's carry. Its integer is
+even, since at least 21 low bits are zero. Shift the other operand onto
+that grid and set the low bit if any discarded bit was nonzero. This
+rounding to odd preserves all comparisons against even grid points,
+including equality (`FastReduceFused.align_odd_boundaries`). There is no
+cancellation. Binary64 midpoints lie on even grid points throughout the
+sum's binade or the next, including the coarser subnormal grid and
+overflow threshold. Thus exact normalization and Q128 nearest-even
+conversion give the fused result. A zero operand needs only the ordinary
+square or addition. Nonfinite values feed the owner selection above.
+
 ## Certificate and selection
 
 For nonempty length `n`, define
@@ -294,7 +345,15 @@ stride two. On AArch64 the entry is inlined so that a caller can pass these
 slices directly to the selected kernel without a batch dispatch call.
 Those same checked slices feed its grouped arithmetic and, for a NaN
 root, its in-order real-before-imaginary scan. The scan excludes padding past
-the logical end. Infinite outputs still go through the ordered owner.
+the logical end. For a single contiguous AVX2 row, a four-bit mask marks
+columns where either component fails its ordered self-comparison. The lowest
+set bit selects the first such column. Reading its original real component
+when that component is NaN and its original imaginary component otherwise
+preserves signaling bits and payloads. An empty mask advances to the next
+block. The scalar scan handles the final zero to three columns.
+`FastReduceScan.split_lane_scan_exact` proves this first-marked-column rule
+for a block followed by an arbitrary suffix. Infinite roots still go through
+the ordered owner.
 `FastReduceViews.borrowed_split_scan_entry_equivalent` establishes equivalence
 to the original logical row and output selection.
 

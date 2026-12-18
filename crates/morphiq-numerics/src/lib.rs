@@ -36,7 +36,8 @@
 //!   domain and delegates other inputs to the corresponding strong API;
 //!   [`fast::reduce`] provides fixed-grouped borrowed squared energies with
 //!   independent per-output certificates and explicit ordered fallback budgets,
-//!   including [`fast::reduce::complex_energy`] for borrowed native pairs;
+//!   including [`fast::reduce::complex_energy`] for borrowed native pairs and
+//!   [`fast::reduce::complex_energy_fused`] for opt-in component accumulation;
 //! - [`bivariate_normal`]: the bivariate normal distribution function with an
 //!   absolute error bound, and a per-correlation evaluator that reuses its
 //!   quadrature table;
