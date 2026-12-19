@@ -115,6 +115,20 @@ fn ln_slice_rejects_length_mismatch() {
 }
 
 #[test]
+fn erfcx_table_selection_includes_exactly_the_inner_edges() {
+    let min = normal::MIN_MAGNITUDE;
+    for (inside, outside) in [
+        (-0.5, (-0.5_f64).next_down()),
+        (-min, (-min).next_up()),
+        (min, min.next_down()),
+        (16.0_f64.next_down(), 16.0),
+    ] {
+        assert!(normal::erfcx_uses_table(inside), "x={inside:?}");
+        assert!(!normal::erfcx_uses_table(outside), "x={outside:?}");
+    }
+}
+
+#[test]
 fn unaccelerated_inputs_retain_strong_results() {
     for x in [
         -745.0,
@@ -153,10 +167,25 @@ fn unaccelerated_inputs_retain_strong_results() {
             crate::normal::norm_cdf(x).to_bits()
         );
     }
-    for x in [-26.0, -0.5_f64.next_up(), 0.0, -0.0, 16.0, 512.0, f64::MAX] {
+    for x in [
+        -26.0,
+        (-0.5_f64).next_down(),
+        (-normal::MIN_MAGNITUDE).next_up(),
+        -0.0,
+        0.0,
+        normal::MIN_MAGNITUDE.next_down(),
+        16.0,
+        512.0,
+        f64::MAX,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::from_bits(0x7ff8_1234_5678_9abc),
+        f64::from_bits(0xfff0_1234_5678_9abc),
+    ] {
         assert_eq!(
             normal::erfcx(x).to_bits(),
-            crate::normal::erfcx(x).to_bits()
+            crate::normal::erfcx(x).to_bits(),
+            "x={x:?}"
         );
     }
     for x in [

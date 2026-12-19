@@ -187,7 +187,23 @@ gate requires the hardware gather in the AVX-512 exp kernels (alongside their
 scalar-load form), permits it in the AVX-512 CDF and log-CDF kernels that
 inline the same lookup, and rejects it in every other bounded kernel.
 
-**Scaled erfc.** The bounded path retains the original table reduction,
+**Scaled erfc.** The scalar entry selects the table for
+`-0.5 <= x < 16` and `|x| >= 2^-33`. On AArch64 it checks the positive
+interval `[2^-33, 16)` first. Positive binary64 encodings are ordered, so
+subtracting the encoding of `2^-33` modulo `2^64` and comparing with the
+interval width selects exactly these values. Smaller encodings wrap above
+the width. Sign-set words, infinities and NaNs also fail this test. Ordered
+comparisons cover the remaining interval `[-0.5, -2^-33]`. The scalar entry
+stays inline so short slices use the same test without an extra call.
+
+Other targets use ordered comparisons on the argument and its magnitude
+to avoid the extra branch for negative inputs. The choice is made at
+compile time. `FastErfcx.fast_erfcx_screens_agree` proves both tests agree
+on every binary64 input. `fast_erfcx_screen_finite` establishes the finite
+domain and `fast_erfcx_nonfinite` proves nonfinite inputs retain the strong
+result.
+
+The bounded path retains the original table reduction,
 177 cells, degree-nine polynomials and generated coefficient bits. It evaluates
 only their high words, pairing adjacent coefficients:
 

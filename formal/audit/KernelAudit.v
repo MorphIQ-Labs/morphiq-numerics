@@ -977,6 +977,9 @@ Print Assumptions DwExp.dwexp_none.
 Print Assumptions FastExp.fast_exp_entry_ok.
 Print Assumptions FastExp.fast_exp_nonpositive_range.
 Print Assumptions FastErfcx.fast_erfcx_table_ok.
+Print Assumptions FastErfcx.fast_erfcx_screen_finite.
+Print Assumptions FastErfcx.fast_erfcx_screens_agree.
+Print Assumptions FastErfcx.fast_erfcx_nonfinite.
 Print Assumptions FastErfcx.fast_erfcx_entry_ok.
 Print Assumptions FastErfcx.fast_erfcx_fallback_contract.
 Print Assumptions FastNormal.fast_normal_lower_ok.
