@@ -140,14 +140,20 @@ reconstruction bounds to establish the relative `4u` guarantee;
 `fast_exp_public_accelerated` and `fast_exp_public_fallback` cover `exp`'s
 public dispatch.
 
-The slice path evaluates the same operations per lane. AVX-512 reads the table
-with one hardware gather; SSE2 and AVX2 assemble bounded scalar table loads
-into lanes. On AVX-512 that assembly occupies the ports executing 512-bit
-arithmetic, and the gather made the bulk loop 1.4-1.8x faster on Granite Rapids.
-The gather is slower on processors with the Gather Data Sampling microcode
-mitigation ([Intel performance analysis](https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/resources/gds-mitigation-performance-analysis.html))
-and about 5-15% slower on AMD Turin; neither is the qualification profile.
-Both lookups read the same table words, so the choice never changes a result.
+The slice path evaluates the same operations per lane. SSE2 and AVX2 assemble
+bounded scalar table loads into lanes. AVX-512 reads the table with one
+hardware gather on Intel processors without the Gather Data Sampling microcode
+mitigation, where assembly occupies the ports executing 512-bit arithmetic and
+the gather made the bulk loop 1.4-1.8x faster on Granite Rapids. On the
+mitigated models
+([Intel performance analysis](https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/resources/gds-mitigation-performance-analysis.html)),
+on AMD and on other vendors it assembles scalar loads instead: the gather made
+the bulk loop about 30% slower on Cascade Lake and about 5-15% slower on AMD
+Turin. There, packets and slices of two or more vectors request batched reads
+(`Simd::batched`), which reload the indices from memory and leave the shuffle
+port to the arithmetic; single vectors extract them, which avoids a
+store-to-load round trip on their critical path (`docs/arch.md`). Every form
+reads the same table words, so the choice never changes a result.
 A full-vector domain check precedes arithmetic. A packet containing a screened
 input finishes through the scalar fast/strong owners; this preserves the
 scalar bits and keeps invalid intermediates out of inactive lanes. Cold slice
@@ -161,6 +167,13 @@ AVX2/SSE2 tails. Larger AVX-512 remainders use checked partial loads/stores.
 Static AVX builds keep fixed packet kernels outside the dispatcher too; their
 register saves must not burden a short call selecting a different packet.
 Runtime detection already introduces this ISA boundary, so its helper inlines.
+A runtime-dispatched build gives every AVX-512 slice, and one AVX2 vector with
+its short remainders, the same direct entry once an earlier call has detected
+the processor (`Avx512::cached`, `Avx2::cached`): these paths pass slices as
+register arguments and make no detection call, so the entry needs no stack
+frame, and only the general engine is reached through an outlined call. The
+outlined general dispatcher detects on the first call and owns the other
+cases.
 In a static AVX-512 build, one full SSE2, AVX2 or AVX-512 vector and its short
 scalar remainders enter directly, before the general dispatcher. Fixed-size
 references preserve both the prefix and remainder lengths across this boundary.
@@ -170,9 +183,9 @@ and scalar arithmetic, including strong fallback ownership.
 The SSE2 fallback loop and scalar-remainder helper are kept outside the runtime
 dispatcher so their register needs do not burden every selected backend. The architecture
 API owns index masking and prefix-length validation. The lane code-generation
-gate requires the hardware gather in the AVX-512 exp kernels, permits it in
-the AVX-512 CDF and log-CDF kernels that inline the same lookup, and rejects it
-in every other bounded kernel.
+gate requires the hardware gather in the AVX-512 exp kernels (alongside their
+scalar-load form), permits it in the AVX-512 CDF and log-CDF kernels that
+inline the same lookup, and rejects it in every other bounded kernel.
 
 **Scaled erfc.** The bounded path retains the original table reduction,
 177 cells, degree-nine polynomials and generated coefficient bits. It evaluates

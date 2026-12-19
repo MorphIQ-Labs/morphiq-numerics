@@ -130,16 +130,58 @@ pub struct Avx2(());
 
 impl Avx2 {
     /// The AVX2 backend, if this CPU has AVX2 and FMA: detected at run time
-    /// with the `std` feature, else enabled at compile time.
+    /// with the `std` feature, else enabled at compile time. The answer is
+    /// cached on the first call, so later calls cost one relaxed load.
     #[must_use]
+    #[inline]
     pub fn try_new() -> Option<Self> {
-        #[cfg(feature = "std")]
-        let present = std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma");
-        #[cfg(not(feature = "std"))]
-        let present = cfg!(all(target_feature = "avx2", target_feature = "fma"));
-        present.then_some(Self(()))
+        if !cfg!(any(
+            feature = "std",
+            all(target_feature = "avx2", target_feature = "fma")
+        )) {
+            return None;
+        }
+        match AVX2.load(core::sync::atomic::Ordering::Relaxed) {
+            UNKNOWN => detect_avx2(),
+            ABSENT => None,
+            _ => Some(Self(())),
+        }
     }
+
+    /// The token if an earlier [`Avx2::try_new`] found AVX2 and FMA, without
+    /// detecting: `None` before the first detection and on other CPUs. A
+    /// dispatcher can test it with no call on its path, then fall back to
+    /// `try_new`.
+    #[must_use]
+    #[inline]
+    pub fn cached() -> Option<Self> {
+        if !cfg!(any(
+            feature = "std",
+            all(target_feature = "avx2", target_feature = "fma")
+        )) {
+            return None;
+        }
+        (AVX2.load(core::sync::atomic::Ordering::Relaxed) == PRESENT).then_some(Self(()))
+    }
+}
+
+/// [`Avx2::try_new`]'s cached answer: `UNKNOWN`, `ABSENT` or `PRESENT`.
+static AVX2: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(UNKNOWN);
+const PRESENT: u8 = 2;
+
+/// The first [`Avx2::try_new`]: detects AVX2 and FMA, then caches the answer.
+/// Concurrent first calls compute the same answer.
+#[cold]
+#[inline(never)]
+fn detect_avx2() -> Option<Avx2> {
+    #[cfg(feature = "std")]
+    let present =
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
+    #[cfg(not(feature = "std"))]
+    let present = cfg!(all(target_feature = "avx2", target_feature = "fma"));
+    let state = if present { PRESENT } else { ABSENT };
+    AVX2.store(state, core::sync::atomic::Ordering::Relaxed);
+    present.then_some(Avx2(()))
 }
 
 /// Four lane booleans, each lane all ones (true) or all zeros (false). Only
@@ -281,18 +323,208 @@ impl Simd for Avx2 {
 /// [`Avx512::try_new`], which checks that the CPU (and, with `std`, the
 /// operating system) supports AVX-512F.
 #[derive(Clone, Copy, Debug)]
-pub struct Avx512(());
+pub struct Avx512 {
+    /// Read tables with one hardware gather: chosen once per process
+    /// ([`detect_avx512`]).
+    gather: bool,
+    /// Several vectors will read the same tables ([`Simd::batched`]). A
+    /// separate flag rather than part of [`Reads`], so that a caller setting
+    /// it leaves the compiler only the per-CPU choice to branch on.
+    batched: bool,
+}
+
+/// The ways an [`Avx512`] token reads eight table words. All three return the
+/// same words, so the choice changes speed, never a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// One hardware gather (`vgatherqpd`).
+    Gather,
+    /// Eight loads, each index extracted from its vector lane. No memory
+    /// round trip, so the lowest latency for one vector.
+    Extract,
+    /// Eight loads, the indices reloaded from four 128-bit stores. The stores
+    /// avoid the shuffle port that extraction shares with 512-bit arithmetic,
+    /// so throughput is higher when several vectors are in flight.
+    Reload,
+}
 
 impl Avx512 {
     /// The AVX-512F backend, if this CPU has AVX-512F: detected at run time
-    /// with the `std` feature, else enabled at compile time.
+    /// with the `std` feature, else enabled at compile time. The detection and
+    /// the token's table-read form are cached together on the first call, so
+    /// later calls cost one relaxed load.
     #[must_use]
+    #[inline]
     pub fn try_new() -> Option<Self> {
-        #[cfg(feature = "std")]
-        let present = std::arch::is_x86_feature_detected!("avx512f");
-        #[cfg(not(feature = "std"))]
-        let present = cfg!(target_feature = "avx512f");
-        present.then_some(Self(()))
+        if !cfg!(any(feature = "std", target_feature = "avx512f")) {
+            return None;
+        }
+        match AVX512.load(core::sync::atomic::Ordering::Relaxed) {
+            UNKNOWN => detect_avx512(),
+            ABSENT => None,
+            state => Some(Self::from_state(state)),
+        }
+    }
+
+    /// The token if an earlier [`Avx512::try_new`] found AVX-512F, without
+    /// detecting: `None` before the first detection and on other CPUs. A
+    /// dispatcher can test it with no call on its path, then fall back to
+    /// `try_new`.
+    #[must_use]
+    #[inline]
+    pub fn cached() -> Option<Self> {
+        if !cfg!(any(feature = "std", target_feature = "avx512f")) {
+            return None;
+        }
+        let state = AVX512.load(core::sync::atomic::Ordering::Relaxed);
+        (state >= LOADS).then_some(Self::from_state(state))
+    }
+
+    /// The token for a cached presence state, `LOADS` or `GATHER`.
+    #[inline(always)]
+    fn from_state(state: u8) -> Self {
+        Self {
+            gather: state == GATHER,
+            batched: false,
+        }
+    }
+
+    /// This token with the given table-read form, so tests can check every
+    /// form on any AVX-512F host.
+    #[cfg(test)]
+    pub(crate) fn with_reads(self, reads: Reads) -> Self {
+        Self {
+            gather: reads == Reads::Gather,
+            batched: reads == Reads::Reload,
+        }
+    }
+
+    /// This token's table-read form.
+    #[inline(always)]
+    fn reads(self) -> Reads {
+        if self.gather {
+            Reads::Gather
+        } else if self.batched {
+            Reads::Reload
+        } else {
+            Reads::Extract
+        }
+    }
+}
+
+/// [`Avx512::try_new`]'s cached answer: one of the states below.
+static AVX512: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(UNKNOWN);
+const UNKNOWN: u8 = 0;
+const ABSENT: u8 = 1;
+const LOADS: u8 = 2;
+const GATHER: u8 = 3;
+
+/// The first [`Avx512::try_new`]: detects AVX-512F and chooses the table-read
+/// form, then caches both. Concurrent first calls compute the same answer.
+///
+/// The form is the hardware gather where it is faster than per-lane loads;
+/// they return the same words, so the choice changes speed, never a result.
+/// The gather is faster on Intel processors without the Gather Data
+/// Sampling microcode mitigation: 1.4-1.8x for bounded exp on Granite Rapids
+/// (#257). The mitigation makes it slower on the affected models, which follow
+/// the GDS entries of the Linux kernel's `cpu_vuln_blacklist` (Skylake-SP/X
+/// and Cascade Lake, Ice Lake, Tiger Lake, Rocket Lake): about 30% for bounded
+/// exp on Cascade Lake (#243). It is also slower on AMD Turin (#351). Other
+/// vendors take the loads ([`Reads::Extract`], or [`Reads::Reload`] for
+/// batches).
+#[cold]
+#[inline(never)]
+fn detect_avx512() -> Option<Avx512> {
+    #[cfg(feature = "std")]
+    let present = std::arch::is_x86_feature_detected!("avx512f");
+    #[cfg(not(feature = "std"))]
+    let present = cfg!(target_feature = "avx512f");
+    // `__cpuid` is a safe function from Rust 1.94 and `unsafe` before it; the
+    // allow keeps both the declared rust-version and the pinned toolchain
+    // building. Exit condition: rust-version 1.94 or later.
+    #[allow(unused_unsafe)]
+    // SAFETY: every x86-64 processor implements CPUID, and leaves 0 and 1
+    // only read identification registers.
+    let (vendor, signature) = unsafe {
+        (
+            core::arch::x86_64::__cpuid(0),
+            core::arch::x86_64::__cpuid(1).eax,
+        )
+    };
+    let state = if !present {
+        ABSENT
+    } else if gather_is_fast(vendor, signature) {
+        GATHER
+    } else {
+        LOADS
+    };
+    AVX512.store(state, core::sync::atomic::Ordering::Relaxed);
+    present.then(|| Avx512::from_state(state))
+}
+
+/// [`detect_avx512`]'s table-read choice from CPUID leaf 0 and leaf 1's
+/// signature: whether the hardware gather is the faster form.
+fn gather_is_fast(vendor: core::arch::x86_64::CpuidResult, signature: u32) -> bool {
+    // "GenuineIntel", spelled across EBX, EDX and ECX.
+    let intel = (vendor.ebx, vendor.edx, vendor.ecx) == (0x756e_6547, 0x4965_6e69, 0x6c65_746e);
+    let family = (signature >> 8) & 0xf;
+    let model = ((signature >> 4) & 0xf) | ((signature >> 12) & 0xf0);
+    // The AVX-512F models among the kernel's GDS entries: SKYLAKE_X,
+    // ICELAKE_X/_D/_L, TIGERLAKE/_L and ROCKETLAKE.
+    let mitigated = family == 6 && matches!(model, 0x55 | 0x6a | 0x6c | 0x7e | 0x8c | 0x8d | 0xa7);
+    intel && !mitigated
+}
+
+#[cfg(test)]
+mod gather_choice {
+    use super::gather_is_fast;
+    use core::arch::x86_64::CpuidResult;
+
+    fn vendor(name: &[u8; 12]) -> CpuidResult {
+        let word = |i: usize| u32::from_le_bytes(name[i..i + 4].try_into().unwrap());
+        CpuidResult {
+            eax: 0,
+            ebx: word(0),
+            edx: word(4),
+            ecx: word(8),
+        }
+    }
+
+    /// CPUID leaf 1 EAX for a family-6 model with stepping 4.
+    fn family6(model: u32) -> u32 {
+        (6 << 8) | ((model >> 4) << 16) | ((model & 0xf) << 4) | 4
+    }
+
+    #[test]
+    fn cached_tokens_agree_with_detection() {
+        let (avx2, avx512) = (super::Avx2::try_new(), super::Avx512::try_new());
+        assert_eq!(super::Avx2::cached().is_some(), avx2.is_some());
+        assert_eq!(
+            super::Avx512::cached().map(|k| k.reads()),
+            avx512.map(|k| k.reads())
+        );
+        // A later detection answers from the cache, identically.
+        assert_eq!(
+            super::Avx512::try_new().map(|k| k.reads()),
+            avx512.map(|k| k.reads())
+        );
+    }
+
+    #[test]
+    fn hardware_gather_only_on_intel_without_the_gds_mitigation() {
+        let intel = vendor(b"GenuineIntel");
+        // Cascade Lake, Ice Lake-SP/-D/client, Tiger Lake, Rocket Lake.
+        for model in [0x55, 0x6a, 0x6c, 0x7e, 0x8c, 0x8d, 0xa7] {
+            assert!(!gather_is_fast(intel, family6(model)), "model {model:#x}");
+        }
+        // Sapphire, Emerald and Granite Rapids.
+        for model in [0x8f, 0xcf, 0xad, 0xae] {
+            assert!(gather_is_fast(intel, family6(model)), "model {model:#x}");
+        }
+        // AMD family 0x1a (Turin) and an unknown vendor take the loads.
+        let zen5 = (0xf << 8) | (0xb << 20) | (0x1 << 16);
+        assert!(!gather_is_fast(vendor(b"AuthenticAMD"), zen5));
+        assert!(!gather_is_fast(vendor(b"SomeVendorXX"), family6(0x8f)));
     }
 }
 
@@ -365,7 +597,14 @@ impl Simd for Avx512 {
     fn gather_wrapped<const N: usize>(self, table: &[u64; N], index: __m512i) -> __m512d {
         // SAFETY: this token establishes AVX-512F. The helper masks every
         // index by N-1 before its table access.
-        unsafe { avx512::gather_wrapped(table, index) }
+        unsafe { avx512::gather_wrapped(table, index, self.reads()) }
+    }
+    #[inline(always)]
+    fn batched(self) -> Self {
+        Self {
+            batched: true,
+            ..self
+        }
     }
     #[inline(always)]
     fn gather_pair_wrapped<const N: usize>(
@@ -893,23 +1132,69 @@ mod helpers {
         use core::arch::x86_64::{_mm256_storeu_si256, _mm512_cvtepi64_epi32};
         use core::arch::x86_64::{_mm512_cvtsd_f64, _mm512_permutex2var_pd, _mm512_setr_epi64};
 
-        use super::super::Avx512Mask;
+        use super::super::{Avx512Mask, Reads};
 
         #[target_feature(enable = "avx512f")]
         #[inline]
         pub(in super::super) fn gather_wrapped<const N: usize>(
             table: &[u64; N],
             index: __m512i,
+            reads: Reads,
         ) -> __m512d {
+            use core::arch::x86_64::{
+                __m128i, _mm_set_pd, _mm_store_si128, _mm256_set_m128d, _mm512_castpd256_pd512,
+                _mm512_castsi512_si128, _mm512_extracti32x4_epi32, _mm512_insertf64x4,
+            };
+            /// One 16-byte aligned index pair: its store never splits a line.
+            #[repr(C, align(16))]
+            #[derive(Clone, Copy)]
+            struct Pair([u64; 2]);
             assert!(
                 N.is_power_of_two(),
                 "gather table length must be a positive power of two"
             );
+            // Masked once in the vector: per-lane masks would add eight
+            // operations to the ports the per-lane forms already occupy.
             #[allow(clippy::cast_possible_wrap)] // a Rust array cannot exceed isize::MAX bytes
             let index = _mm512_and_si512(index, _mm512_set1_epi64((N - 1) as i64));
-            // SAFETY: masked indices are in 0..N; scale eight addresses exactly
-            // the u64 elements of the live array. This helper has AVX-512F.
-            unsafe { core::arch::x86_64::_mm512_i64gather_pd::<8>(index, table.as_ptr().cast()) }
+            let words = match reads {
+                Reads::Gather => {
+                    // SAFETY: masked indices are in 0..N; scale eight
+                    // addresses exactly the u64 elements of the live array.
+                    // This helper has AVX-512F.
+                    return unsafe {
+                        core::arch::x86_64::_mm512_i64gather_pd::<8>(index, table.as_ptr().cast())
+                    };
+                }
+                Reads::Extract => store(_mm512_castsi512_pd(index)).map(f64::to_bits),
+                Reads::Reload => {
+                    // `black_box` keeps each pair in memory, so the compiler
+                    // can neither merge the stores into one 64-byte store,
+                    // which does not forward to these 8-byte loads, nor turn
+                    // the reloads back into lane extractions.
+                    let reload = |quarter: __m128i| {
+                        let mut pair = Pair([0; 2]);
+                        // SAFETY: `pair` is the 16 aligned bytes this store
+                        // writes.
+                        unsafe { _mm_store_si128(pair.0.as_mut_ptr().cast(), quarter) };
+                        core::hint::black_box(pair).0
+                    };
+                    let [w0, w1] = reload(_mm512_castsi512_si128(index));
+                    let [w2, w3] = reload(_mm512_extracti32x4_epi32::<1>(index));
+                    let [w4, w5] = reload(_mm512_extracti32x4_epi32::<2>(index));
+                    let [w6, w7] = reload(_mm512_extracti32x4_epi32::<3>(index));
+                    [w0, w1, w2, w3, w4, w5, w6, w7]
+                }
+            };
+            #[allow(clippy::cast_possible_truncation)] // masked below N, an array length
+            // SAFETY: each word was masked by N-1 above, so it indexes the
+            // live array.
+            let word =
+                |lane: usize| unsafe { f64::from_bits(*table.get_unchecked(words[lane] as usize)) };
+            let pair = |low: usize, high: usize| _mm_set_pd(word(high), word(low));
+            let low = _mm256_set_m128d(pair(2, 3), pair(0, 1));
+            let high = _mm256_set_m128d(pair(6, 7), pair(4, 5));
+            _mm512_insertf64x4::<1>(_mm512_castpd256_pd512(low), high)
         }
 
         #[target_feature(enable = "avx512f")]
