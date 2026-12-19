@@ -439,12 +439,21 @@ fn detect_avx512() -> Option<Avx512> {
     let present = std::arch::is_x86_feature_detected!("avx512f");
     #[cfg(not(feature = "std"))]
     let present = cfg!(target_feature = "avx512f");
+    // `__cpuid` is a safe function from Rust 1.94 and `unsafe` before it; the
+    // allow keeps both the declared rust-version and the pinned toolchain
+    // building. Exit condition: rust-version 1.94 or later.
+    #[allow(unused_unsafe)]
+    // SAFETY: every x86-64 processor implements CPUID, and leaves 0 and 1
+    // only read identification registers.
+    let (vendor, signature) = unsafe {
+        (
+            core::arch::x86_64::__cpuid(0),
+            core::arch::x86_64::__cpuid(1).eax,
+        )
+    };
     let state = if !present {
         ABSENT
-    } else if gather_is_fast(
-        core::arch::x86_64::__cpuid(0),
-        core::arch::x86_64::__cpuid(1).eax,
-    ) {
+    } else if gather_is_fast(vendor, signature) {
         GATHER
     } else {
         LOADS
