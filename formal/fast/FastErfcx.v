@@ -12,7 +12,7 @@ Open Scope R_scope.
 Definition fast_erfcx_table64 x :=
  let '(i,c,h,e):=table_reduce64 x in fast_table_polynomial64 (Z.to_nat i) h.
 
-(** The scalar Rust screen: unsigned wrapping subtraction for the positive
+(** The AArch64 scalar screen: unsigned wrapping subtraction for the positive
     half-open interval, ordered comparisons for the closed negative one. *)
 Definition erfcx_low_word : Z := ((1023 - 33) * 2^52)%Z.
 Definition erfcx_high_word : Z := ((1023 + 4) * 2^52)%Z.
@@ -22,6 +22,10 @@ Definition fast_erfcx_positive64 x :=
 Definition fast_erfcx_screen64 x :=
   fast_erfcx_positive64 x ||
   (erfcx_le erfcx_negative_half x && erfcx_le x (b64_opp (erfcx_pow2 (-33)))).
+(** The ordered screen used on other targets. *)
+Definition erfcx_ordered_screen64 x :=
+  erfcx_le erfcx_negative_half x && erfcx_lt x (erfcx_pow2 4) &&
+  erfcx_le (erfcx_pow2 (-33)) (b64_abs x).
 Definition fast_erfcx_entry64 x :=
   if fast_erfcx_screen64 x then fast_erfcx_table64 x else erfcx_entry64 x.
 
@@ -123,6 +127,36 @@ Proof.
   destruct (Rcase_abs (B x)); [rewrite Rabs_left | rewrite Rabs_right]; intuition lra.
 Qed.
 
+Local Lemma erfcx_ordered_screen_finite x : finite x ->
+  (erfcx_ordered_screen64 x=true <->
+    -/2<=B x<16 /\ bpow radix2(-33)<=Rabs(B x)).
+Proof.
+  intros Fx.
+  destruct erfcx_negative_half_ok as[Fn N].
+  destruct(erfcx_pow2_ok 4 ltac:(lia))as[F16 V16].
+  destruct(erfcx_pow2_ok(-33)ltac:(lia))as[Fmin Vmin].
+  assert(Fabs : finite(b64_abs x))by(unfold b64_abs;rewrite is_finite_Babs;exact Fx).
+  unfold erfcx_ordered_screen64;rewrite !andb_true_iff.
+  rewrite(erfcx_le_true _ _ Fn Fx),(erfcx_lt_true _ _ Fx F16),
+    (erfcx_le_true _ _ Fmin Fabs),N,V16,Vmin,B_abs.
+  change((-/2<=B x /\ B x<16) /\ bpow radix2(-33)<=Rabs(B x) <->
+    -/2<=B x<16 /\ bpow radix2(-33)<=Rabs(B x)).
+  tauto.
+Qed.
+
+Theorem fast_erfcx_screens_agree x :
+  fast_erfcx_screen64 x = erfcx_ordered_screen64 x.
+Proof.
+  destruct (is_finite 53 1024 x) eqn:Fx.
+  - apply eq_true_iff_eq. rewrite (fast_erfcx_screen_finite x Fx).
+    symmetry. apply erfcx_ordered_screen_finite. exact Fx.
+  - unfold fast_erfcx_screen64. destruct (fast_erfcx_positive64 x) eqn:P.
+    + apply fast_erfcx_positive_ok in P. destruct P as [F _]. congruence.
+    + destruct x as[s|s|s p Hp|s m e Hm];try discriminate.
+      * destruct s;reflexivity.
+      * reflexivity.
+Qed.
+
 Theorem fast_erfcx_entry_ok x : finite x ->
   -/2<=B x<16 -> bpow radix2(-33)<=Rabs(B x) ->
   finite(fast_erfcx_entry64 x) /\
@@ -146,9 +180,7 @@ Proof. intros Screen;rewrite fast_erfcx_fallback by exact Screen;apply erfcx_pub
 Theorem fast_erfcx_nonfinite x : is_finite 53 1024 x=false ->
   fast_erfcx_entry64 x=erfcx_entry64 x.
 Proof.
-  intros Nonfinite. unfold fast_erfcx_entry64, fast_erfcx_screen64.
-  destruct (fast_erfcx_positive64 x) eqn:P.
-  { apply fast_erfcx_positive_ok in P. destruct P as [F _]. congruence. }
+  intros Nonfinite. unfold fast_erfcx_entry64. rewrite fast_erfcx_screens_agree.
   destruct x as[s|s|s p Hp|s m e Hm];try discriminate.
   - destruct s;reflexivity.
   - reflexivity.

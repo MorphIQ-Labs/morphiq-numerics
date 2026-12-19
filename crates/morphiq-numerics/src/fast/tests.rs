@@ -115,6 +115,20 @@ fn ln_slice_rejects_length_mismatch() {
 }
 
 #[test]
+fn erfcx_table_selection_includes_exactly_the_inner_edges() {
+    let min = normal::MIN_MAGNITUDE;
+    for (inside, outside) in [
+        (-0.5, (-0.5_f64).next_down()),
+        (-min, (-min).next_up()),
+        (min, min.next_down()),
+        (16.0_f64.next_down(), 16.0),
+    ] {
+        assert!(normal::erfcx_uses_table(inside), "x={inside:?}");
+        assert!(!normal::erfcx_uses_table(outside), "x={outside:?}");
+    }
+}
+
+#[test]
 fn unaccelerated_inputs_retain_strong_results() {
     for x in [
         -745.0,

@@ -13,16 +13,27 @@ pub(super) const MIN_MAGNITUDE: f64 = f64::from_bits((1023_u64 - 33) << 52);
 /// the high words of the generated table polynomial in adjacent pairs. All other inputs
 /// use [`crate::normal::erfcx`], retaining its special-value semantics.
 #[must_use]
-#[inline(always)]
+#[cfg_attr(target_arch = "aarch64", inline(always))]
+#[cfg_attr(not(target_arch = "aarch64"), inline)]
 pub fn erfcx(x: f64) -> f64 {
-    // Positive encodings are ordered. Words below the lower limit wrap
-    // above the interval; sign-set words, infinities and NaNs also miss it.
-    let positive = x.to_bits().wrapping_sub(MIN_MAGNITUDE.to_bits())
-        < 16.0_f64.to_bits() - MIN_MAGNITUDE.to_bits();
-    if positive || (-0.5..=-MIN_MAGNITUDE).contains(&x) {
+    if erfcx_uses_table(x) {
         crate::erfcx::bounded::table(x)
     } else {
         crate::normal::erfcx(x)
+    }
+}
+
+#[inline(always)]
+pub(super) fn erfcx_uses_table(x: f64) -> bool {
+    if cfg!(target_arch = "aarch64") {
+        // Positive encodings are ordered. Smaller words wrap above the
+        // interval. Sign-set words, infinities and NaNs also miss it.
+        let positive = x.to_bits().wrapping_sub(MIN_MAGNITUDE.to_bits())
+            < 16.0_f64.to_bits() - MIN_MAGNITUDE.to_bits();
+        positive || (-0.5..=-MIN_MAGNITUDE).contains(&x)
+    } else {
+        // Avoid the extra sign-dependent branch on x86.
+        (-0.5..16.0).contains(&x) && x.abs() >= MIN_MAGNITUDE
     }
 }
 
