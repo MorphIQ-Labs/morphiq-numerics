@@ -10,8 +10,8 @@ row links the document that derives its contract. The levels **proved**,
 **cited**, **computed** and **tested**, and what every proof assumes, are
 defined in [assurance.md](assurance.md). In short:
 
-- **proved**: a Coq theorem about a hand transcription of the code, bound by
-  hash to the source and compared with it bit for bit on a corpus;
+- **proved**: a Coq theorem about the stated model. A proof of an arithmetic
+  bound does not by itself verify the Rust implementation;
 - **cited**: a published result taken as a stated hypothesis, chiefly the
   worst-case searches behind every correct-rounding claim;
 - **computed**: an exhaustive computation over every affected input;
@@ -24,12 +24,12 @@ Here `u = 2^−53`, "ulp" is the unit in the last place of the exact result, and
 
 - **The same bits on every target** and with every feature, checked by the
   determinism digest ([determinism.md](determinism.md)).
-- **A slice or batched form returns the scalar function's bits.** Each vector
-  kernel is proved equal to the scalar function for every way of cutting a
-  slice into chunks; that each Rust loop is such a cutting is tested
-  ([lanes.md](lanes.md)).
+- **Elementwise slices return the scalar function's bits.** The
+  [lane proofs](lanes.md) cover segmentation into chunks; that the Rust
+  drivers implement the segmentation is tested. Row reductions instead
+  preserve the specified reduction order within each row.
 - **No platform math library, no allocation, `no_std`,** and no `unsafe`
-  outside the optional `morphiq-numerics-arch` crate ([arch.md](arch.md)).
+  outside the required first-party `morphiq-numerics-arch` crate ([arch.md](arch.md)).
 - **Tested, not proved, everywhere:** panics on mismatched lengths, which error
   and index an invalid input reports, and that buffers are unchanged on failure,
   unless a row says otherwise.
@@ -65,7 +65,8 @@ Each function but `log_norm_pdf` has a `_slice` form.
 ## `fast`: explicit bounded approximations
 
 Separate contracts from the functions above; a `fast` function and its strong
-counterpart need not return the same bits. Each has a `_slice` form.
+counterpart need not return the same bits. The elementary, normal and random
+functions in this table each have a `_slice` form.
 
 | Function | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
@@ -76,6 +77,19 @@ counterpart need not return the same bits. Each has a `_slice` form.
 | `fast::normal::norm_cdf` ([fast_cdf.md](fast_cdf.md)) | absolute error at most `2^−49`, and relative `2^−48` for negative inputs, on the accelerated domain; the strong result elsewhere | proved | |
 | `fast::normal::log_norm_cdf` ([fast_log_cdf.md](fast_log_cdf.md)) | absolute error at most `2^−51 \|ln Φ(x)\| + 2^−48` on the same domain; the strong result elsewhere | proved | |
 | `fast::random::normal_pair` ([fast_random.md](fast_random.md)) | each component within `2^−38` of `random::normal_pair`, with its sign and zeros | proved, cited, computed | `normal_pair_slice` is a scalar loop, tested |
+
+### `fast::reduce`
+
+[Fast energy reductions](fast-reductions.md) select a bound independently
+for each output and row. A finite tree root within the length limit certifies
+the fast absolute bound. An ordered fallback has only its own bound, even
+when the returned value is finite. These APIs can use SIMD without `simd`.
+
+| Function | Guarantee | Level | Limits |
+| --- | --- | --- | --- |
+| `distance_energy` | squared distance and reference energy in `fast::reduce::EnergyPair`; reference energy depends only on `y` for valid shapes | proved | equal lengths; reference energy need not match ordered `sum_squares(y)` bit for bit |
+| `complex_energy`, `complex_energy_rows_into` | fixed 32-residue tree for borrowed pairs or each row of checked component views | proved | the [absolute bounds](fast-reductions.md#bounds-by-selected-domain) account for product underflow; no uniform relative bound |
+| [`complex_energy_fused`](fast-reductions.md#opt-in-fused-complex-energy) | opt-in fused square-adds with the same piecewise absolute error budget, not necessarily the same bits | arithmetic bound proved; implementation and selection tested | multiples of 32 from 64 through 1024 pairs with no nonzero component of magnitude ≤ `2^−511` in the first four pairs; otherwise calls `complex_energy` |
 
 ## `random`
 
@@ -105,6 +119,8 @@ counterpart need not return the same bits. Each has a `_slice` form.
 | `sum`, `dot`, `sum_squares` ([reduce.md](reduce.md)) | the ordered recurrence's bound | proved | a finite result and the stated `n·u` conditions |
 | `sum2`, `dot2`, `sum_squares2` | the compensated bounds | proved | the same, with the product conditions for `dot2` |
 | `max_abs` | exact | proved | |
+| `distance_energy`, `complex_energy` ([ordered energies](energy-reductions.md)) | left-to-right sums with absolute error bounds; `reduce::EnergyPair` includes the exact bits of `sum_squares(y)` | proved | bounds require finite inputs, a finite result for that output and `(n+2)u < 1`; complex terms pair real and imaginary squares before accumulation |
+| `RowBatch`, `sum_rows_into`, `dot_rows_into`, `sum_squares_rows_into`, `max_abs_rows_into`, `complex_energy_rows_into` ([row batches](reduction-batches.md)) | each logical row matches its ordered scalar call bit for bit, including NaN precedence | row contracts and access bounds proved; Rust validation tested | nonnegative strides; dot shares one vector; invalid shapes return `ReductionError::Shape` before any output write |
 | NaN results | the first input NaN, else the canonical quiet NaN | proved | |
 | `Moments2` ([moments.md](moments.md)) | each statistic within its returned radius; refusals are sound | proved | success is not promised |
 

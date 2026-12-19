@@ -10,7 +10,7 @@ bounded approximations.
 The library provides elementary and probability functions, log-space and
 double-word arithmetic, seeded random streams, reductions, finite intervals,
 and checked tridiagonal solves. It is `no_std`, allocates no heap memory,
-forbids `unsafe`, and never calls a platform math library. Optional SIMD
+forbids `unsafe`, and never calls a platform math library. SIMD
 backends preserve each API's scalar result bits.
 
 > **Status: pre-release.** Nothing is on crates.io yet. Releases before 0.1
@@ -65,7 +65,9 @@ assurance limits.
 | `log_space` | Log-sums, log-differences, paired operations, and checked log-weight normalization with a returned error bound. [Arithmetic](docs/log_space.md), [normalization](docs/log_normalize.md). |
 | `eft`, `double_word` | Error-free transforms on their stated domains, double-word arithmetic with proved bounds, and `DoubleWord::exp_split` with a separate binary exponent. [Contracts](docs/double-word.md). |
 | `random` | Seeded SplitMix64 and xoshiro256++ streams, jump operations, exact unit uniforms, and Box–Muller normal pairs. [Contract](docs/random.md). |
-| `reduce`, `ulp` | Ordered sums, dot products and sums of squares, compensated variants, checked mergeable moments, and ULP utilities. [Reductions](docs/reduce.md), [moments](docs/moments.md), [ULPs](docs/ulp.md). |
+| `reduce` | [Ordered and compensated reductions](docs/reduce.md), [squared distance and energy](docs/energy-reductions.md), [checked row batches](docs/reduction-batches.md) and [mergeable moments](docs/moments.md). |
+| `fast::reduce` | [Fixed-group distance and energy reductions](docs/fast-reductions.md), including complex rows and opt-in fused complex energy. The error bound depends on the path selected for each output. |
+| `ulp` | [ULP spacing, ordered encodings and distances](docs/ulp.md). |
 | `interval` | Finite conservative outward enclosures and checked arithmetic, `ln`, `exp`, and `sqrt`, with typed domain/range failures. [Contract and proof boundary](docs/interval.md). |
 | `linalg::tridiagonal` | Reusable Thomas factors and scalar/batched solves for dominant, sign-domain, and general checked unpivoted matrices; residual and solution-error certificates where supported. [Admission rules and certificates](docs/tridiagonal.md). |
 
@@ -93,12 +95,13 @@ including cancellation, tails and inverses.
 
 | Features | Behavior |
 | --- | --- |
-| None (default) | `no_std`, no dependencies, scalar slice evaluation. |
-| `simd` | Adds the first-party `morphiq-numerics-arch` dependency and lane backends enabled by compile-time target features. |
-| `std` | Enables runtime CPU detection, including SIMD backend selection when combined with `simd`; requires the standard library. |
+| None (default) | `no_std`. Elementwise slices use scalar evaluation. `fast::reduce` can use lanes enabled by the compilation target. |
+| `simd` | Enables lane dispatch for supported slice APIs and ordered reductions. |
+| `std` | Enables runtime CPU detection, including for `fast::reduce` without `simd`; requires the standard library. |
 
 Lane backends cover ARM NEON and x86-64 SSE2, AVX2+FMA and AVX-512F, with scalar
-fallbacks. The library forbids `unsafe`; the dependency-free
+fallbacks. Every build depends on the first-party `morphiq-numerics-arch`
+crate. The library forbids `unsafe`; the dependency-free
 [architecture crate](docs/arch.md) confines intrinsics behind a safe,
 CPU-capability-gated interface. No third-party dependency enters either
 library crate.
@@ -116,9 +119,10 @@ their numerical contracts but are not performance targets. Measurements apply
 only to the recorded host, workload, calling interface and contract; an API
 name or SIMD backend does not establish universal speed or competitor parity.
 See the [native benchmark procedure](scripts/bench_fast/README.md) and
-[campaign harness](scripts/bench_campaign/README.md). Per-function evidence
-records identify missing qualification, including native ARM measurements for
-the latest [fast CDF implementation](docs/fast_cdf.md).
+[campaign harness](scripts/bench_campaign/README.md). The
+[qualification record](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/243)
+identifies the exact revisions and workloads measured for fast `exp`, `erfcx`
+and normal CDF.
 
 ## Evidence and provenance
 
