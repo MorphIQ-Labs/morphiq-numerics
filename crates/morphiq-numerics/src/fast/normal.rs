@@ -13,8 +13,8 @@ pub(super) const MIN_MAGNITUDE: f64 = f64::from_bits((1023_u64 - 33) << 52);
 /// the high words of the generated table polynomial in adjacent pairs. All other inputs
 /// use [`crate::normal::erfcx`], retaining its special-value semantics.
 #[must_use]
-#[cfg_attr(target_arch = "aarch64", inline(always))]
-#[cfg_attr(not(target_arch = "aarch64"), inline)]
+// Keep the table evaluator in the scalar wrapper and unrolled short slices.
+#[inline(always)]
 pub fn erfcx(x: f64) -> f64 {
     if erfcx_uses_table(x) {
         crate::erfcx::bounded::table(x)
