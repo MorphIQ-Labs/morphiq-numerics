@@ -28,8 +28,12 @@ A **backend** is a zero-sized token type implementing the sealed trait `Simd`.
 ask `std::arch::is_x86_feature_detected!`, which checks the CPU's CPUID bits
 and that the operating system saves the wider registers (`XGETBV`). Without
 it, they return a token only when the target enables the features at compile
-time (`-C target-feature`, `-C target-cpu`). `Neon` and `Sse2` exist only on
-targets that enable them, so they need no detection. `dispatch` picks the
+time (`-C target-feature`, `-C target-cpu`). Each caches its answer on the
+first call, so later calls cost one relaxed load; concurrent first calls
+compute the same answer. `Avx2::cached` and `Avx512::cached` return the token
+only when an earlier `try_new` has found the features, and never detect, so a
+short-call dispatcher can test them without a call on its path. `Neon` and
+`Sse2` exist only on targets that enable them, so they need no detection. `dispatch` picks the
 widest available backend: AVX-512F, AVX2, SSE2 on x86-64; NEON on aarch64;
 `Scalar` elsewhere.
 
@@ -56,15 +60,28 @@ All rounding edges are separate; these operations never fuse a multiply.
 **Table and prefix memory operations.** `gather_wrapped(table, index)` requires
 a nonempty power-of-two array and masks each lane's index inside the owner,
 returning the selected `u64` word reinterpreted as binary64. Arbitrary input
-indices, including all-ones words, are valid. AVX-512 masks the indices and
-issues one hardware gather (`vgatherqpd`). The other backends perform bounded
-scalar loads and assemble the result into lanes. On AVX-512, assembly costs
-about twenty shuffle and extract operations per vector on the ports that also
-execute 512-bit arithmetic: a hardware gather made bounded exp 1.4-1.8x faster
-on Granite Rapids. The gather costs about 5-15% on AMD Turin and more on Intel
-hosts with the Gather Data Sampling mitigation, where it is not the faster
-choice. The bounded exp code-generation gate requires the AVX-512 gather and
-rejects one elsewhere.
+indices, including all-ones words, are valid. SSE2 and AVX2 perform bounded
+scalar loads and assemble the result into lanes. AVX-512 has three forms, which
+return the same words, so the choice changes speed, never a result:
+one hardware gather (`vgatherqpd`); eight loads whose indices are extracted
+from the vector lanes; and eight loads whose indices are reloaded from four
+16-byte stores. Extraction and assembly cost about twenty shuffle and extract
+operations per vector on the ports that also execute 512-bit arithmetic: the
+gather made bounded exp 1.4-1.8x faster on Granite Rapids, and Intel
+processors take it. The exceptions are the AVX-512F models among the Linux
+kernel's Gather Data Sampling entries (Skylake-SP/X and Cascade Lake, Ice
+Lake, Tiger Lake, Rocket Lake), whose mitigation microcode made the gather
+about 30% slower than loads for bounded exp on Cascade Lake; AMD, where the
+gather costs about 5-15% on Turin; and other vendors. `Avx512::try_new`
+chooses per process from CPUID. Where it chooses loads, a token extracts
+indices, which has the lowest latency for one vector, and `batched()` turns it
+into one that reloads them. Reloading moves the index transfer from the
+shuffle port to the store and load ports: on Cascade Lake, bounded exp ran
+about 16% faster than with extraction at four and eight vectors per call and
+about 24% faster in bulk, but a single vector waits on the store-to-load round
+trip, and its time varied by up to 1.8x with the process's stack position. `batched()` is the identity on
+every other backend and on a gathering token. The bounded exp
+code-generation gate requires the AVX-512 gather and rejects one elsewhere.
 
 `gather_pair_wrapped(table, index)` requires a power-of-two table of at least
 two words. It masks each index by `N-2` and loads that even word and its
@@ -106,7 +123,9 @@ other, and `unsafe_op_in_unsafe_fn` is denied. No public function is
      only from its constructor;
    - `Avx2::try_new` and `Avx512::try_new` return one only after detection
      (above), or when the target enables the features, which the target
-     specification guarantees of every CPU that runs the binary;
+     specification guarantees of every CPU that runs the binary; their caches
+     record presence only from that detection, and `cached` returns a token
+     only when the cache records presence;
    - `Neon::new` and `Sse2::new` exist only where the target enables the
      feature (`cfg(target_feature)`), which is the same guarantee;
    - `Simd` is sealed, so no other type can claim a backend's features.

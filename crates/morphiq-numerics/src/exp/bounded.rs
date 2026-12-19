@@ -177,7 +177,10 @@ impl<E: Kernel> morphiq_numerics_arch::WithSimd for Slice<'_, E> {
     fn with<K: morphiq_numerics_arch::Simd>(self, k: K) {
         assert_eq!(self.input.len(), self.output.len());
         // Two independent vectors expose work across table loads without
-        // changing the operation order within a lane.
+        // changing the operation order within a lane. They overlap their table
+        // reads, so this loop asks for batched reads; the single remainder
+        // vector below is latency-bound and keeps the default.
+        let batch = k.batched();
         let bulk_len = self.input.len() / (2 * K::LANES) * (2 * K::LANES);
         let (bulk, rest) = self.input.split_at(bulk_len);
         let (bulk_out, rest_out) = self.output.split_at_mut(bulk_len);
@@ -191,7 +194,7 @@ impl<E: Kernel> morphiq_numerics_arch::WithSimd for Slice<'_, E> {
                 let output = &mut output[start..start + K::LANES];
                 let mut x = K::Array::default();
                 x.as_mut().copy_from_slice(input);
-                evaluate::<K, E>(k, k.load(x), input, output);
+                evaluate::<K, E>(batch, k.load(x), input, output);
             }
         }
         let inputs = rest.chunks_exact(K::LANES);
@@ -229,6 +232,8 @@ impl<const N: usize, E: Kernel> morphiq_numerics_arch::WithSimd for Packet<'_, N
     fn with<K: morphiq_numerics_arch::Simd>(self, k: K) {
         assert!(N >= K::LANES);
         assert_eq!(N % K::LANES, 0);
+        // Two or more vectors overlap their table reads; one is latency-bound.
+        let k = if N >= 2 * K::LANES { k.batched() } else { k };
         // Every fixed packet is nonempty. Seed with its first domain mask;
         // constructing an all-true mask via a comparison adds real work on
         // static AVX builds because the intrinsic is not constant-folded.
@@ -283,9 +288,13 @@ fn fixed<K: morphiq_numerics_arch::Simd, const N: usize, E: Kernel>(
 
 #[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[inline(never)]
-fn packet<K: morphiq_numerics_arch::Simd, const N: usize, E: Kernel>(k: K, op: Slice<'_, E>) {
-    let (input, tail) = op.input.split_at(N);
-    let (output, rest) = op.output.split_at_mut(N);
+fn packet<K: morphiq_numerics_arch::Simd, const N: usize, E: Kernel>(
+    k: K,
+    input: &[f64],
+    output: &mut [f64],
+) {
+    let (input, tail) = input.split_at(N);
+    let (output, rest) = output.split_at_mut(N);
     let input: &[f64; N] = input.try_into().expect("fixed packet");
     let output: &mut [f64; N] = output.try_into().expect("fixed packet");
     for (&x, y) in tail.iter().zip(rest) {
@@ -293,83 +302,151 @@ fn packet<K: morphiq_numerics_arch::Simd, const N: usize, E: Kernel>(k: K, op: S
     }
     fixed::<K, N, E>(k, input, output);
 }
+// The fixed-length callees take the slices as register arguments; only the
+// general engine builds a `Slice`, so short calls store no operation record.
 #[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[inline(always)]
-fn run<K: morphiq_numerics_arch::Simd, E: Kernel>(k: K, op: Slice<'_, E>) {
-    if op.input.len() >= K::LANES
-        && op.input.len() <= 8 * K::LANES
-        && op.input.len().is_power_of_two()
-    {
+fn run<K: morphiq_numerics_arch::Simd, E: Kernel, const OUTLINE: bool>(
+    k: K,
+    input: &[f64],
+    output: &mut [f64],
+) {
+    let len = input.len();
+    if len >= K::LANES && len <= 8 * K::LANES && len.is_power_of_two() {
         macro_rules! fixed {
             ($n:literal) => {
                 fixed::<K, $n, E>(
                     k,
-                    op.input.try_into().expect("fixed packet"),
-                    op.output.try_into().expect("fixed packet"),
+                    input.try_into().expect("fixed packet"),
+                    output.try_into().expect("fixed packet"),
                 )
             };
         }
-        return match op.input.len() {
+        return match len {
             2 => fixed!(2),
             4 => fixed!(4),
             8 => fixed!(8),
             16 => fixed!(16),
             32 => fixed!(32),
             64 => fixed!(64),
-            _ => k.vectorize(op),
+            _ => bulk::<K, E, OUTLINE>(k, input, output),
         };
     }
-    if op.input.len() > K::LANES && op.input.len() <= 8 * K::LANES + 2 {
-        match op.input.len() {
-            3 => return packet::<K, 2, E>(k, op),
-            5 | 6 => return packet::<K, 4, E>(k, op),
-            9 | 10 => return packet::<K, 8, E>(k, op),
-            17 | 18 => return packet::<K, 16, E>(k, op),
-            33 | 34 => return packet::<K, 32, E>(k, op),
-            65 | 66 => return packet::<K, 64, E>(k, op),
+    if len > K::LANES && len <= 8 * K::LANES + 2 {
+        match len {
+            3 => return packet::<K, 2, E>(k, input, output),
+            5 | 6 => return packet::<K, 4, E>(k, input, output),
+            9 | 10 => return packet::<K, 8, E>(k, input, output),
+            17 | 18 => return packet::<K, 16, E>(k, input, output),
+            33 | 34 => return packet::<K, 32, E>(k, input, output),
+            65 | 66 => return packet::<K, 64, E>(k, input, output),
             _ => (),
         }
     }
-    k.vectorize(op);
+    bulk::<K, E, OUTLINE>(k, input, output);
+}
+
+/// The general slice engine. `OUTLINE` reaches it through a call taking the
+/// slices as register arguments, so a caller without a stack frame keeps none.
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[inline(always)]
+fn bulk<K: morphiq_numerics_arch::Simd, E: Kernel, const OUTLINE: bool>(
+    k: K,
+    input: &[f64],
+    output: &mut [f64],
+) {
+    if OUTLINE {
+        return outlined_bulk::<K, E>(k, input, output);
+    }
+    k.vectorize(Slice::<E> {
+        input,
+        output,
+        kernel: core::marker::PhantomData,
+    });
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[inline(never)]
+fn outlined_bulk<K: morphiq_numerics_arch::Simd, E: Kernel>(
+    k: K,
+    input: &[f64],
+    output: &mut [f64],
+) {
+    bulk::<K, E, false>(k, input, output);
 }
 
 #[cfg(feature = "simd")]
 #[inline]
 pub(crate) fn slice<E: Kernel>(input: &[f64], output: &mut [f64]) {
+    // AVX-512 slices and one AVX2 vector with its short remainders enter
+    // first, as in a static AVX-512 build. `cached` makes no call and every
+    // callee takes register arguments, so these paths need no stack frame;
+    // `general` detects on the first call and owns the other cases.
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if input.len() >= 8
+        && let Some(k) = morphiq_numerics_arch::Avx512::cached()
+    {
+        return run::<_, E, true>(k, input, output);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if (4..=6).contains(&input.len())
+        && let Some(k) = morphiq_numerics_arch::Avx2::cached()
+    {
+        return match input.len() {
+            4 => fixed::<_, 4, E>(
+                k,
+                input.try_into().expect("fixed packet"),
+                output.try_into().expect("fixed packet"),
+            ),
+            _ => packet::<_, 4, E>(k, input, output),
+        };
+    }
+    general::<E>(input, output);
+}
+
+#[cfg(feature = "simd")]
+#[cfg_attr(
+    all(target_arch = "x86_64", target_feature = "sse2", feature = "std"),
+    inline(never)
+)]
+#[cfg_attr(
+    not(all(target_arch = "x86_64", target_feature = "sse2", feature = "std")),
+    inline
+)]
+fn general<E: Kernel>(input: &[f64], output: &mut [f64]) {
     if input.len() <= 1 {
         if let Some(&x) = input.first() {
             output[0] = entry::<E>(x);
         }
         return;
     }
-    let op = Slice::<E> {
-        input,
-        output,
-        kernel: core::marker::PhantomData,
-    };
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         use morphiq_numerics_arch::{Avx2, Avx512};
         if input.len() >= 8
             && let Some(k) = Avx512::try_new()
         {
-            return run(k, op);
+            return run::<_, E, false>(k, input, output);
         }
         if input.len() >= 4
             && let Some(k) = Avx2::try_new()
         {
-            return run(k, op);
+            return run::<_, E, false>(k, input, output);
         }
-        sse2::<E>(op);
+        sse2::<E>(input, output);
     }
     #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
-    morphiq_numerics_arch::dispatch(op);
+    morphiq_numerics_arch::dispatch(Slice::<E> {
+        input,
+        output,
+        kernel: core::marker::PhantomData,
+    });
 }
 
 #[cfg(all(feature = "simd", target_arch = "x86_64", target_feature = "sse2"))]
 #[inline(never)]
-fn sse2<E: Kernel>(op: Slice<'_, E>) {
-    run(morphiq_numerics_arch::Sse2::new(), op);
+fn sse2<E: Kernel>(input: &[f64], output: &mut [f64]) {
+    run::<_, E, false>(morphiq_numerics_arch::Sse2::new(), input, output);
 }
 
 // Static builds select one-vector packets and short remainders before bulk

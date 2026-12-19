@@ -201,6 +201,16 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
         }
         self.load_bits(out)
     }
+    /// This backend for evaluating several independent vectors that read the
+    /// same tables. A backend may then prefer table reads with more throughput
+    /// and more latency; every read still returns the same words, so results
+    /// never change. The default, and every backend but AVX-512F, returns
+    /// `self`.
+    #[must_use]
+    #[inline(always)]
+    fn batched(self) -> Self {
+        self
+    }
     /// Load `table[index % N]` as binary64 bits in each lane.
     ///
     /// # Panics

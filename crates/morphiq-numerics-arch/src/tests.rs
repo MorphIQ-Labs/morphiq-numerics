@@ -256,10 +256,19 @@ impl WithSimd for Check<'_> {
                 0x7ff8_0000_0000_1234,
                 0x0010_0000_0000_0000,
                 0x3ff0_0000_0000_0000,
+                // Signalling NaNs and other words a float move must not alter.
+                0x7ff0_0000_0000_0001,
+                0xfff4_0000_0000_0000,
+                0x7ff7_ffff_ffff_ffff,
+                0xfff0_0000_0000_0000,
+                0x000f_ffff_ffff_ffff,
+                0x8000_0000_0000_0001,
+                0xc000_0000_0000_0000,
+                0x7fef_ffff_ffff_ffff,
             ];
             let gathered = s.store(s.gather_wrapped(&table, ua));
             for (&input, &output) in xs.iter().zip(gathered.as_ref()) {
-                let index = usize::try_from(input.to_bits() & 7).unwrap();
+                let index = usize::try_from(input.to_bits() & 15).unwrap();
                 assert_eq!(
                     output.to_bits(),
                     table[index],
@@ -267,10 +276,27 @@ impl WithSimd for Check<'_> {
                     S::NAME
                 );
             }
+            // Every word reaches every lane unchanged; bits above the mask
+            // must not select or perturb the load.
+            for start in 0..table.len() {
+                let mut index = S::Words::default();
+                for (lane, word) in index.as_mut().iter_mut().enumerate() {
+                    *word = 0xdead_beef_0000_0000 | ((start + lane) % table.len()) as u64;
+                }
+                let gathered = s.store(s.gather_wrapped(&table, s.load_bits(index)));
+                for (lane, &output) in gathered.as_ref().iter().enumerate() {
+                    assert_eq!(
+                        output.to_bits(),
+                        table[(start + lane) % table.len()],
+                        "{}: wrapped gather, lane {lane}",
+                        S::NAME
+                    );
+                }
+            }
             let (first, second) = s.gather_pair_wrapped(&table, ua);
             let (first, second) = (s.store(first), s.store(second));
             for (lane, &input) in xs.iter().enumerate() {
-                let i = usize::try_from(input.to_bits() & 6).unwrap();
+                let i = usize::try_from(input.to_bits() & 14).unwrap();
                 assert_eq!(
                     first.as_ref()[lane].to_bits(),
                     table[i],
@@ -382,7 +408,14 @@ fn x86_lanes_are_scalar_arithmetic() {
         None => std::eprintln!("AVX2 with FMA not present: not checked"),
     }
     match crate::Avx512::try_new() {
-        Some(s) => check(s),
+        // Every table-read form, whichever this processor selects.
+        Some(s) => {
+            use crate::x86_64::Reads;
+            for reads in [Reads::Gather, Reads::Extract, Reads::Reload] {
+                check(s.with_reads(reads));
+                check(s.with_reads(reads).batched());
+            }
+        }
         None => std::eprintln!("AVX-512F not present: not checked"),
     }
 }

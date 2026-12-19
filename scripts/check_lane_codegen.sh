@@ -18,11 +18,13 @@
 # The batched tridiagonal solve must also contain packed division in both
 # vector widths, with no fused operations: scalar-only dispatch would satisfy
 # numerical tests while failing to provide the promised SIMD implementation.
-# Bounded exp's AVX-512 kernels must read their table with a hardware gather:
+# Bounded exp's AVX-512 kernels must contain a hardware gather, which the
+# backend selects on Intel processors without the GDS microcode mitigation:
 # assembling scalar loads occupied the 512-bit arithmetic ports and made them
-# 1.4-1.8x slower on Granite Rapids. Every other bounded kernel must not gather:
-# it regressed on hosts with the GDS microcode mitigation and on AMD Turin. The
-# AVX-512 CDF and log-CDF lanes inline the exp lookup, so they may gather too.
+# 1.4-1.8x slower on Granite Rapids. They keep scalar-load forms for mitigated
+# Intel models and AMD, where the gather is slower (docs/arch.md). Every other
+# bounded kernel must not gather. The AVX-512 CDF and log-CDF lanes inline the
+# exp lookup, so they may gather too.
 # Exit 1 on a violation, 2 when the check cannot run or the
 # binary has no AVX2 or AVX-512F kernels to check. x86-64 only; needs objdump.
 set -eu
