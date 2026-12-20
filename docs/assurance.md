@@ -1,7 +1,7 @@
 # What the guarantees rest on
 
-Every contract document ends with an **Assurance** table that labels each
-guarantee:
+The [capability inventory](capabilities.md) and the assurance tables in
+the contract documents use these labels:
 
 | Label | Meaning |
 | --- | --- |
@@ -12,12 +12,13 @@ guarantee:
 
 ## Assumed by every proof
 
-- **The model is the code.** The theorems are about Coq definitions transcribed
-  by hand from the Rust. Each is bound by hash to the source it transcribes
-  (`formal/*/binding.sha256`), so a source change fails the formal gate until
-  the proof is rerun, and the formal job compares the extracted model with the
-  Rust bit for bit on a finite corpus. That comparison is evidence, not a proof:
-  there is no verified compilation or translation of the Rust.
+- **The model represents the implementation.** Source bindings tie proof
+  artifacts to the code and derivations (`formal/*/binding.sha256`). For
+  executable transcriptions, the formal job compares extracted results with
+  Rust bit for bit on a finite corpus. Other theorems cover a mathematical
+  model, such as the [fused complex energy graph](fast-reductions.md#opt-in-fused-complex-energy);
+  tests check how the implementation selects and evaluates that graph.
+  Neither approach verifies the translation or compilation of Rust.
 - **The machine does IEEE 754.** The compiler and processor perform binary64
   operations as written, round to nearest even, with gradual underflow; no
   contraction is introduced.
@@ -28,8 +29,8 @@ guarantee:
 
 ## Slices
 
-Each lane kernel is proved, chunk by chunk, to hold the scalar function of its
-input, and `formal/binary64/LaneDriver.v` extends that to a slice under every
+Each elementwise lane kernel is proved to return the scalar results for
+one chunk. `formal/binary64/LaneDriver.v` extends that to a slice under every
 segmentation into chunks, padded tails and scalar elements. **Tested, not
 proved:** that each Rust slice driver is such a segmentation — that it writes
 each output from its own input, for every length — which the formal job checks

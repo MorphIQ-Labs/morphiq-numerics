@@ -114,7 +114,7 @@ the pinned toolchain. Use `--out target/package-check-2` for a subsequent run;
 the output directory must be new. The command keeps its archives, build output
 and verification receipt under that directory and never uploads a package.
 
-Before first publication, Cargo cannot resolve the optional architecture crate
+Before first publication, Cargo cannot resolve the required architecture crate
 from crates.io while both source manifests have `publish = false`. The check
 archives the committed tree and enables only those two flags in an isolated
 copy. Like Tollgate, the check runs `cargo publish --locked --workspace --dry-run`
