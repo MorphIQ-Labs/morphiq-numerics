@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.38](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.37...v0.0.38) - 2026-12-20
+
+### Other
+
+- *(trig)* measure strong scalar and batched trigonometric paths ([#453](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/453))
+
 ## [0.0.37](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.36...v0.0.37) - 2026-12-19
 
 ### Added
