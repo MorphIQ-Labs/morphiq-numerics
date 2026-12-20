@@ -10,6 +10,31 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.0.37](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.36...v0.0.37) - 2026-12-19
+
+### Added
+
+- *(fast)* add opt-in fused complex vector energy ([#450](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/450))
+- *(reduce)* add deterministic fused and batched reductions ([#383](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/383))
+- *(formal)* prove obstacle policy success from row-local witnesses ([#443](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/443))
+- *(formal)* prove policy iteration succeeds on nondegenerate M-matrix problems ([#440](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/440))
+- *(linalg)* [**breaking**] bound policy iteration's releases and scale its limit ([#439](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/439))
+- *(linalg)* verified obstacle solve by policy iteration ([#434](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/434))
+- *(formal)* prove the remaining published bounds on the 0.1 surface ([#430](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/430))
+- *(formal)* prove the bivariate normal lane kernel equals the scalar function ([#427](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/427))
+- *(formal)* prove the fast lane kernels equal the scalar functions ([#426](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/426))
+- *(formal)* prove the log cdf lane kernel equals the scalar function ([#424](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/424))
+- *(formal)* prove the cdf, complement and centered lane kernels equal the scalar functions ([#422](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/422))
+- *(formal)* prove the normal density's lane kernel equals the scalar function ([#415](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/415))
+- *(formal)* prove the trig lane kernels equal the scalar functions ([#412](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/412))
+- *(formal)* prove the erfcx lane kernel equals the scalar function ([#409](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/409))
+- *(formal)* prove the asin lane kernel equals the scalar function ([#405](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/405))
+
+### Performance
+
+- *(fast)* inline the split erfcx domain screen ([#452](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/452))
+- *(simd)* choose AVX-512 table reads per CPU and enter short slices directly ([#454](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/454))
+
 ## [0.0.36](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.35...v0.0.36) - 2026-12-06
 
 ### Added
