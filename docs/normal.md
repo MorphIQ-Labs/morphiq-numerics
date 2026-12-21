@@ -1,6 +1,8 @@
 # Standard-normal density and distribution
 
-`normal` exports five scalar functions and their matching `_slice` functions:
+This document covers five scalar functions in `normal` and their matching
+`_slice` functions. The module also exports [`erfcx` and `erfcx_slice`](erfcx.md)
+and the scalar [`log_norm_pdf`](log_norm_pdf.md).
 
 | Function | Exact real target |
 |---|---|
@@ -399,7 +401,7 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | Guarantee | Level | Theorem or evidence | Assumes |
 | --- | --- | --- | --- |
 | `f(1 + d) + a` bounds for the five distribution functions | proved | `NormalPublicEntry.normal_public_contract`, `normal_ccdf_public_contract` | — |
-| CDF is `RN(Z)`, `|Z − Φ| ≤ 2^−112 Φ` | proved | `NormalCdfRn.norm_cdf_rn` | — |
+| CDF is `RN(Z)`, `abs(Z − Φ) ≤ 2^−112 Φ` | proved | `NormalCdfRn.norm_cdf_rn` | — |
 | NaN unchanged, values at `±0` and `±∞` | proved | `NormalPublicSpecial.normal_entry_nan`, `normal_ccdf_nan`, `normal_entry_zero`, `normal_entry_positive_infinity`, `normal_entry_negative_infinity` | — |
 | signs of zero results: PDF, CDF, CCDF never `−0`; centered keeps the input sign; log-CDF `−0` | proved | `NormalZeroSigns.normal_zero_sign` and its corollaries | — |
 | slices return the scalar bits | proved (driver segmentation tested) | `LaneNormalPdfTop.norm_pdf_slice_ok`, `LaneNormalCdfKernel.norm_cdf_slice_ok`, `norm_ccdf_slice_ok`, `LaneNormalCdfTop.norm_cdf_centered_slice_ok`, `LaneNormalLogCdf.log_norm_cdf_slice_ok` | — |

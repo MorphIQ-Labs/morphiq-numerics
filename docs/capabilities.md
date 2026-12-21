@@ -1,12 +1,17 @@
 # Capabilities and contracts
 
-What this version of `morphiq-numerics` provides, the guarantee each function
-carries, and how that guarantee is established. It describes the source tree it
-sits in: read the copy at the release tag you pin, not the one on `main`. A
-function not listed here is not provided.
+Use this inventory at the release tag you pin. It groups related methods
+and slice forms under the contract they share. The [lane crate](arch.md)
+documents the sealed `Simd` interface, backend tokens and `WithSimd` dispatch
+separately. To inspect signatures, fields and error variants, build the API
+reference at that tag.
 
-The public API is what `crates/morphiq-numerics/src/lib.rs` exports, and each
-row links the document that derives its contract. The levels **proved**,
+```sh
+cargo doc --locked --no-deps --all-features -p morphiq-numerics -p morphiq-numerics-arch
+```
+
+The [library exports](../crates/morphiq-numerics/src/lib.rs) define the public
+API. Each section links to the relevant derivations. The levels **proved**,
 **cited**, **computed** and **tested**, and what every proof assumes, are
 defined in [assurance.md](assurance.md). In short:
 
@@ -60,13 +65,16 @@ Each function but `log_norm_pdf` has a `_slice` form.
 | --- | --- | --- | --- |
 | `erfcx` ([erfcx.md](erfcx.md)) | `erfcx(x)(1 + d) + a` with `\|d\| ≤ 2^−53 + 2^−122` and the per-domain `a` of its table | proved | not claimed correctly rounded |
 | `norm_pdf`, `norm_cdf`, `norm_ccdf`, `norm_cdf_centered`, `log_norm_cdf` ([normal.md](normal.md)) | `f(x)(1 + d) + a` with the per-function, per-domain bounds of the document; the CDF is the rounding of a value within `2^−112` of `Φ`, relatively | proved | not claimed correctly rounded |
-| `log_norm_pdf` ([log_norm_pdf.md](log_norm_pdf.md)) | correctly rounded outside `[2^−27, 2^500]` and where its test decides; within `(1/2 + 2^−50)` ulp otherwise | proved | no slice form |
+| `log_norm_pdf` ([log_norm_pdf.md](log_norm_pdf.md)) | for finite inputs, correctly rounded when `abs(x) < 2^−27`, `abs(x) > 2^500` or the rounding test decides | proved | within `(1/2 + 2^−50)` ulp throughout `2^−27 ≤ abs(x) ≤ 2^500` |
 
 ## `fast`: explicit bounded approximations
 
 Separate contracts from the functions above; a `fast` function and its strong
 counterpart need not return the same bits. The elementary, normal and random
-functions in this table each have a `_slice` form.
+functions in this table each have a `_slice` form. The accelerated domains for
+`norm_cdf` and `log_norm_cdf` are `−22.5 ≤ x ≤ −2^−33` and `2^−33 ≤ x ≤ 8`.
+Outside their accelerated domains, these elementary and normal functions
+return the corresponding strong results, including special values.
 
 | Function | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
@@ -76,7 +84,7 @@ functions in this table each have a `_slice` form.
 | `fast::normal::erfcx` ([fast.md](fast.md)) | relative error at most `2^−51` for `−0.5 ≤ x < 16`, apart from `\|x\| < 2^−33`; the strong result elsewhere | proved | |
 | `fast::normal::norm_cdf` ([fast_cdf.md](fast_cdf.md)) | absolute error at most `2^−49`, and relative `2^−48` for negative inputs, on the accelerated domain; the strong result elsewhere | proved | |
 | `fast::normal::log_norm_cdf` ([fast_log_cdf.md](fast_log_cdf.md)) | absolute error at most `2^−51 \|ln Φ(x)\| + 2^−48` on the same domain; the strong result elsewhere | proved | |
-| `fast::random::normal_pair` ([fast_random.md](fast_random.md)) | each component within `2^−38` of `random::normal_pair`, with its sign and zeros | proved, cited, computed | `normal_pair_slice` is a scalar loop, tested |
+| `fast::random::normal_pair` ([fast_random.md](fast_random.md)) | each component within `fast::random::ABSOLUTE_ERROR_BOUND = 2^−38` of `random::normal_pair`, with its sign and zeros | proved, cited, computed | `normal_pair_slice` is a scalar loop, tested |
 
 ### `fast::reduce`
 
@@ -95,13 +103,21 @@ when the returned value is finite. These APIs can use SIMD without `simd`.
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
-| `SplitMix64`, `Xoshiro256PlusPlus` ([random.md](random.md)) | the published generators' sequences | tested | against an independent implementation |
-| seeding and `from_state` | never the all-zero state | proved | |
-| `jump`, `long_jump` | advance by `2^128` and `2^192` steps | proved | period and non-overlap are cited |
+| `SplitMix64`, `Xoshiro256PlusPlus` ([random.md](random.md)) | `new` seeds each generator and `next_u64` produces the published sequence | tested | against an independent implementation |
+| `Xoshiro256PlusPlus::new`, `from_state` | exclude the all-zero state | proved | |
+| `Xoshiro256PlusPlus::jump`, `long_jump` | advance by `2^128` and `2^192` steps | proved | period and non-overlap are cited |
 | `unit_closed_open`, `unit_open` | exact, in range, `unit_open` symmetric | proved | |
 | `normal_pair`, `next_normal_pair` | the specified Box–Muller bits | proved, cited, computed | rests on the `sin`, `cos`, `ln` worst cases and an exhaustive small-angle check |
 
+Use `Xoshiro256PlusPlus::state` to save a state for `from_state`.
+Both generators expose `next_normal_pair`.
+
 ## `eft`, `double_word`, `ulp`
+
+`DoubleWord` provides `from_f64`, `from_parts`, `hi`, `lo` and `neg`.
+The operations `sum`, `product`, `add_f64`, `mul_f64`, `div_f64`, `add`, `sub`,
+`mul` and `div` each have a `checked_` form. See `CheckError` and `Hypothesis`
+for refusal details.
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
@@ -124,15 +140,27 @@ when the returned value is finite. These APIs can use SIMD without `simd`.
 | NaN results | the first input NaN, else the canonical quiet NaN | proved | |
 | `Moments2` ([moments.md](moments.md)) | each statistic within its returned radius; refusals are sound | proved | success is not promised |
 
+Build a `RowBatch` with `row_major`, `column_major` or `strided` and inspect
+its shape with `rows` and `columns`. For `Moments2`, use `new`, `push`, `merge`
+and `count`. The `mean`, sample `variance` and `standard_error` readouts
+return a `MomentEstimate` or `MomentsError`. The estimate’s `absolute_error`
+bounds arithmetic error in its `value`. Sampling uncertainty is separate.
+
 ## `log_space`
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
 | `log_sum_exp`, `log_sum_exp_pairs` ([log_space.md](log_space.md)) | the document's bound for up to `2^20 + 1` finite elements; never overflows at any length | proved, cited | no accuracy bound beyond that length |
 | `log_diff_exp` | the document's bound and special values | proved, cited | |
-| `log_sum_exp_and_normalize`, `normalize_log_weights` ([log_normalize.md](log_normalize.md)) | normalized logs within the returned radius, or a typed refusal | proved, cited | `normalize_log_weights` takes at most `MAX_NORMALIZE_TERMS` entries |
+| `log_sum_exp_and_normalize` ([pair contract](log_space.md)) | each pair returns the bits of `log_sum_exp` even if normalization returns `NormalizeError` | proved, cited | the normalized pair follows the specified arithmetic sequence with no returned error radius |
+| `normalize_log_weights` ([slice contract](log_normalize.md)) | returns `LogNormalization` with `log_sum` and one `max_absolute_error` for all finite normalized logs, or `NormalizeError` | proved, cited | at most `MAX_NORMALIZE_TERMS` finite entries (1,048,577). Structural zeros (`−∞`) do not count |
 
 ## `interval`
+
+Construct a `FiniteInterval` with `new` or `point`. Inspect it with `lower`,
+`upper` and `contains`. Operations include `negated`, `abs`, `max`, `checked_add`,
+`checked_sub`, `checked_mul`, `checked_div` and the functions below. Checked
+operations signal refusals with `IntervalError`.
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
@@ -140,6 +168,12 @@ when the returned value is finite. These APIs can use SIMD without `simd`.
 | `checked_exp`, `checked_ln` | the same | proved, cited | rests on the `exp` and `ln` worst cases |
 
 ## `bivariate_normal`
+
+`BivariateNormal::new` checks the correlation and returns `InvalidCorrelation`
+for invalid input. The evaluator exposes `correlation` and `absolute_error_bound`.
+The module also exports `absolute_error_bound` and its global ceiling
+`ABSOLUTE_ERROR_BOUND`. The bounded calls `bivariate_norm_cdf_bounded` and
+`cdf_bounded` return `BoundedProbability`. Each CDF call has a `_slice` form.
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
@@ -152,6 +186,17 @@ Gauss–Legendre remainder and the truncation bounds) is cited, as its document
 lists.
 
 ## `linalg::tridiagonal`
+
+Each matrix type exposes `new`, `len`, `is_empty` and `factor_into`. The
+dominant, sign and unpivoted types produce `ThomasFactors`, `SignThomasFactors`
+and `UnpivotedThomasFactors`, respectively. See `Error` for refusals.
+
+| Additional operations | Available on |
+| --- | --- |
+| `dominance_margin`, `factor_solve_into` | `DominantTridiagonal` |
+| `min_abs_pivot` | `ThomasFactors`, `UnpivotedThomasFactors` |
+| `certify` | `ThomasFactors` returns a `Certificate` with `max_residual` and `max_solution_error` |
+| `certify_residual` | `SignThomasFactors` and `UnpivotedThomasFactors` return a `ResidualCertificate` with `max_residual` |
 
 | Capability | Guarantee | Level | Limits |
 | --- | --- | --- | --- |
