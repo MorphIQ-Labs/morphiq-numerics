@@ -32,10 +32,10 @@ No published worst-case results exist for this function.
 |---|---|---|
 | NaN | that NaN | |
 | `±∞` | `−∞` | `−x²/2 → −∞` |
-| `|x| < 2^−27`, `±0` included | `−C_HI = RN(−C)` | §2: `x²/2` cannot move `C` past a midpoint |
-| `2^−27 ≤ |x| ≤ 2^500` | §3 | |
-| `2^500 < |x| < 2^513` | §4 | |
-| `|x| ≥ 2^513` | `−∞` | overflow: `x²/2 ≥ 2^1025` |
+| `abs(x) < 2^−27`, `±0` included | `−C_HI = RN(−C)` | §2: `x²/2` cannot move `C` past a midpoint |
+| `2^−27 ≤ abs(x) ≤ 2^500` | §3 | |
+| `2^500 < abs(x) < 2^513` | §4 | |
+| `abs(x) ≥ 2^513` | `−∞` | overflow: `x²/2 ≥ 2^1025` |
 
 The result depends on `|x|` only, so `log_norm_pdf(−x) = log_norm_pdf(x)` bit
 for bit. Every finite result is at most `−RN(C)`. Both terms are negative, so
@@ -195,9 +195,9 @@ gate): 5.8 ns per call for `x` uniform in `[−8, 8]`.
 | Theorem | Statement |
 | --- | --- |
 | `log_density` | `ln(e^(−x²/2)/√(2π)) = −S`, with `S = x²/2 + C` |
-| `constant_truncation` | `|C_HI + C_LO − C| ≤ 2^−109·C` |
-| `log_norm_pdf_outer` | for finite `x` with `|x| < 2^−27` or `|x| > 2^500`: the result is `−RN(S)`, or `−∞` exactly when `RN(S) ≥ 2^1024` |
-| `middle_error` | in regime M, `Z` is a double-word number with `|Z − S| ≤ 2^−104·S` |
+| `constant_truncation` | `abs(C_HI + C_LO − C) ≤ 2^−109·C` |
+| `log_norm_pdf_outer` | for finite `x` with `abs(x) < 2^−27` or `abs(x) > 2^500`: the result is `−RN(S)`, or `−∞` exactly when `RN(S) ≥ 2^1024` |
+| `middle_error` | in regime M, `Z` is a double-word number with `abs(Z − S) ≤ 2^−104·S` |
 | `log_norm_pdf_middle` | in regime M the result is finite and within `(1/2 + 2^−50)·ulp` of `−S` |
 | `log_norm_pdf_middle_decided` | where §3's test passes, for any `EPS` in `[2^−80·(1 + 2^−50), 1]`, the result is `−RN(S)` |
 | `log_norm_pdf_upper` | every finite result is at most `−C_HI` |
@@ -215,6 +215,6 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 
 | Guarantee | Level | Theorem or evidence | Assumes |
 | --- | --- | --- | --- |
-| correctly rounded outside `[2^−27, 2^500]`, overflow to `−∞` included | proved | `LogNormPdf.log_norm_pdf_outer` | — |
+| for finite inputs, correctly rounded when `abs(x) < 2^−27` or `abs(x) > 2^500`, including overflow to `−∞` | proved | `LogNormPdf.log_norm_pdf_outer` | — |
 | within `(1/2 + 2^−50)` ulp in regime M; correctly rounded where the test decides | proved | `LogNormPdf.log_norm_pdf_middle`, `log_norm_pdf_middle_decided` | — |
 | upper bound, symmetry, NaN, infinities | proved | `LogNormPdf.log_norm_pdf_upper`, `log_norm_pdf_symmetric`, `log_norm_pdf_nan`, `log_norm_pdf_infinities` | — |
