@@ -1,0 +1,65 @@
+# One-time bootstrap. The release-plz workflow owns the tag and never uploads.
+name: Publish 0.1.0 to crates.io
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.repository == 'MorphIQ-Labs/morphiq-numerics'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      source: ${{ steps.check.outputs.source }}
+      receipt: ${{ steps.check.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the merged tag and post-merge CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor refs/tags/v0.1.0 HEAD
+          git switch --detach refs/tags/v0.1.0
+          ./scripts/check_bootstrap.sh
+      - name: Verify the tagged archives before requesting approval
+        id: check
+        run: |
+          python3 scripts/check_packages.py
+          file=target/package-check/verified.json
+          cat "$file"
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "receipt=$(sha256sum "$file" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: verify
+    environment: crates-io
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.source }}
+          persist-credentials: false
+      - name: Reproduce the reviewed receipt on the publishing runner
+        env:
+          RECEIPT: ${{ needs.verify.outputs.receipt }}
+        run: |
+          python3 scripts/check_packages.py
+          echo "$RECEIPT  target/package-check/verified.json" | sha256sum --check
+      - name: Publish the architecture dependency and then the library
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          : "${CARGO_REGISTRY_TOKEN:?Missing crates-io environment token}"
+          cargo publish --registry crates-io --locked --all-features \
+            -p morphiq-numerics-arch -p morphiq-numerics

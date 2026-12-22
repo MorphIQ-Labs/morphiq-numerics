@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.0](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.38...v0.1.0) - 2026-12-22
+
+### Other
+
+- link the 0.1.0 numerical contracts and assurance guide from the package
+
 ## [0.0.38](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.37...v0.0.38) - 2026-12-20
 
 ### Other

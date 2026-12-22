@@ -36,12 +36,14 @@ backends include ARM NEON and x86-64 SSE2, AVX2+FMA and AVX-512F, with scalar
 fallbacks. Features change speed, never an API's result bits. Fast and strong
 APIs have separate contracts and may return different bits.
 
-Consult each API's rustdoc for its domain, special values and accuracy. The
-[repository documentation](https://github.com/MorphIQ-Labs/morphiq-numerics/tree/main/docs)
-contains the derivations, numerical qualifications and floating-point environment
-requirements. For version-matched evidence, select the corresponding release tag
-and read its `docs/` directory. Full oracle, generator and formal checks run from
-that repository checkout; their tooling and fixtures are not library dependencies.
+Consult each API's rustdoc for its domain, special values and accuracy.
+The [0.1.0 contract inventory](https://github.com/MorphIQ-Labs/morphiq-numerics/blob/591bcd5a217be381d3bf0fef3d24e9d80a54c344/docs/capabilities.md)
+lists the guarantees by function and links to their derivations. The
+[assurance guide](https://github.com/MorphIQ-Labs/morphiq-numerics/blob/591bcd5a217be381d3bf0fef3d24e9d80a54c344/docs/assurance.md)
+explains the proof assumptions, floating-point environment and test coverage.
+For other versions, read the `docs/` directory at the corresponding release tag.
+Oracle, generator and formal checks run from the repository checkout. Their
+tools and fixtures stay outside the library's dependencies.
 
 Native performance evidence is specific to its recorded source, host, workload
 and numerical contract. An API name or SIMD backend does not imply universal

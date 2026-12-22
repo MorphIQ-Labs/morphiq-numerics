@@ -10,8 +10,7 @@ authors.workspace = true
 readme = "README.md"
 keywords = ["math", "floating-point", "correctly-rounded", "no-std", "random"]
 categories = ["mathematics", "no-std", "no-std::no-alloc", "science"]
-# Not published until release 0.1 (milestone M6, issue #90).
-publish = false
+publish = true
 
 [package.metadata.docs.rs]
 all-features = true
@@ -33,4 +32,4 @@ std = ["morphiq-numerics-arch/std"]
 # without `simd` (AGENTS.md, "Security, Safety, and Dependencies"). It holds the workspace's
 # only `unsafe` code, so this crate keeps `forbid(unsafe_code)`.
 [dependencies]
-morphiq-numerics-arch = { path = "../morphiq-numerics-arch", version = "0.0.38" }
+morphiq-numerics-arch = { path = "../morphiq-numerics-arch", version = "0.1.0" }

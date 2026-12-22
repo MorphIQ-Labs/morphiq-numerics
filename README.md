@@ -13,12 +13,9 @@ and checked tridiagonal solves. It is `no_std`, allocates no heap memory,
 forbids `unsafe`, and never calls a platform math library. SIMD
 backends preserve each API's scalar result bits.
 
-> **Status: pre-release.** Nothing is on crates.io yet. Releases before 0.1
-> are git tags only ([releases](https://github.com/MorphIQ-Labs/morphiq-numerics/releases)).
-> 0.1.0 is reserved for the first crates.io release; its scope and the
-> remaining work are tracked in its
-> [epic](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/100) and the
-> repository's [milestones](https://github.com/MorphIQ-Labs/morphiq-numerics/milestones).
+> See the [release tags](https://github.com/MorphIQ-Labs/morphiq-numerics/releases)
+> for versioned source and the [capability inventory](docs/capabilities.md)
+> for numerical contracts. Releases before 0.1 are available through Git only.
 
 ## Getting started
 
@@ -26,7 +23,7 @@ Rust **1.89 or later** is required. Pin a tagged release in `Cargo.toml`:
 
 ```toml
 [dependencies]
-morphiq-numerics = { git = "https://github.com/MorphIQ-Labs/morphiq-numerics", tag = "v0.0.22" }
+morphiq-numerics = { git = "https://github.com/MorphIQ-Labs/morphiq-numerics", tag = "v0.0.38" }
 ```
 
 ```rust
