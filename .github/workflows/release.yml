@@ -3,9 +3,8 @@
 # conventional-commit subjects since the last tag; merging it tags v{version}
 # and creates the GitHub release (release-plz.toml).
 #
-# Releases are git tags only. Nothing is published to crates.io before 0.1
-# (milestone M6, issue #90); consumers pin the tag.
-#
+# The protected publish.yml workflow handles crates.io separately.
+
 # release runs before release-pr, so a merged release pull request is tagged
 # before the next proposal is calculated. Tools are pinned by version and
 # archive SHA-256 (.cargo/release-plz-*, .cargo/semver-checks-*); actions by

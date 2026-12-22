@@ -114,30 +114,42 @@ the pinned toolchain. Use `--out target/package-check-2` for a subsequent run;
 the output directory must be new. The command keeps its archives, build output
 and verification receipt under that directory and never uploads a package.
 
-Before first publication, Cargo cannot resolve the required architecture crate
-from crates.io while both source manifests have `publish = false`. The check
-archives the committed tree and enables only those two flags in an isolated
-copy. Like Tollgate, the check runs `cargo publish --locked --workspace --dry-run`
-and requires the publishable set to match the release allowlist. Cargo supplies
-its temporary registry and verifies both normalized archives. The source manifests and release-plz
-publication guards stay unchanged.
+Cargo packages the clean checkout with `cargo publish --registry crates-io
+--locked --workspace --all-features --dry-run`. Only the library and its
+architecture dependency may be publishable. Cargo's temporary registry resolves
+the pair before the first upload. The check compares each archive's Git revision,
+source files, licenses, notices and dependency metadata to the checkout and
+checks README links. An external consumer uses only the unpacked archives,
+with an offline patch for the packaged architecture dependency. It runs with
+default, `std`, `simd` and combined features and builds dependency documentation
+with warnings denied. The receipt records the source commit and SHA-256 of
+each archive. Numerical and performance qualification remain separate.
 
-The check verifies packaged licenses, notices, README links and dependency
-metadata. An external consumer uses only the unpacked archives, with an offline
-patch for the packaged architecture dependency. It runs with default, `std`,
-`simd` and combined features and builds dependency documentation with warnings
-denied. This tests package consumption; the complete oracle/proof/mutation
-suite still runs from the repository with its unpublished tooling and fixtures.
-Packaging success does not establish numerical or performance qualification.
+### First publication
 
-Initial crates.io publication requires token authentication before Trusted
-Publishing can be configured for each crate. Registry enablement and the
-bootstrap authentication belong in the reviewed release change after #90's
-acceptance is met; this preflight does not enable either. Keep the normal
-release-plz version/tag workflow and publish the architecture dependency before
-the library. Subsequent Trusted Publishing uses the configured repository and
-workflow identity with job-scoped `id-token: write`, as described in the
-[release-plz setup](https://release-plz.dev/docs/github/quickstart).
+Release-plz owns the shared tag and GitHub release. The manual
+[`publish.yml`](.github/workflows/publish.yml) workflow is restricted to
+0.1.0. Merging the release PR does not upload packages.
+
+1. Review the release PR and its package checks. After the owner merges,
+   wait for release-plz to create `v0.1.0` and for CI on that commit to pass.
+2. Verify both crate names and the publishing account on crates.io. Store a
+   short-lived token with permission to publish new crates as the
+   `CARGO_REGISTRY_TOKEN` secret **only** in the `crates-io` environment.
+   Restrict that environment to `main` and require the owner's approval.
+3. Dispatch `gh workflow run publish.yml --ref main`. The verification job
+   checks the tag against main history, the accepted inventory and post-merge
+   CI. Review the tagged commit and archive hashes before approving deployment.
+   Cargo records the squash commit in the archives, so their hashes change
+   from the PR. The publishing job must reproduce the tagged receipt.
+4. Approval authorizes Cargo to publish both crates in dependency order.
+   Verify both versions, checksums and owners on crates.io. If interrupted,
+   inspect the registry before taking further action. An upload can succeed
+   even when Cargo times out waiting for the index.
+5. Revoke the bootstrap token and remove the environment secret. Configure
+   [Trusted Publishing](https://crates.io/docs/trusted-publishing) for each
+   crate with this repository, workflow and environment. A reviewed switch
+   to job-scoped OIDC authentication is required for subsequent releases.
 
 ## Formal families
 

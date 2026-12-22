@@ -5,9 +5,8 @@
 # subjects since the last tag, which is why CI rejects a pull request title
 # that is not a conventional commit: the squash subject is the input.
 #
-# Releases are git tags only. Until 0.1 (milestone M6, issue #90) nothing goes
-# to crates.io; consumers pin the tag. The manifests keep `publish = false` as
-# the registry guard, and git-only mode releases (tags) such packages anyway.
+# Release-plz owns tags and GitHub releases only. Registry publication
+# requires the separate protected publish.yml workflow.
 
 [workspace]
 # release-plz's own registry switch, separate from the manifest key: never run
