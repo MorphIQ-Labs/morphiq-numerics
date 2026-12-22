@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Verify the two release archives and an external consumer; never publish.
 
-Run from a clean committed checkout with an unused output directory. The only
-staging changes enable the two publication flags so Cargo can use its built-in
-workspace package registry before the crates exist on crates.io. Source guards
-and release-plz configuration are unchanged.
+Run from a clean committed checkout with an unused output directory. Cargo
+packages the actual checkout so its VCS metadata identifies the reviewed source.
 """
 import argparse
-import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,21 +22,6 @@ def run(*args, cwd=ROOT, **kwargs):
     subprocess.run(args, cwd=cwd, check=True, **kwargs)
 
 
-def bootstrap_manifest(path):
-    before = tomllib.loads(path.read_text())
-    allowed = before["package"].get("publish", True)
-    if allowed is False:
-        text, count = re.subn(r"(?m)^publish\s*=\s*false\s*(?:#[^\n]*)?$",
-                              'publish = true', path.read_text())
-        expected = copy.deepcopy(before)
-        expected["package"]["publish"] = True
-        if count != 1 or tomllib.loads(text) != expected:
-            raise ValueError(f"cannot isolate the package publication flag in {path}")
-        path.write_text(text)
-    elif allowed is not True:
-        raise ValueError(f"unexpected publication registry in {path}: {allowed}")
-
-
 def check_publishable(metadata):
     if any(p["publish"] is not None and p["publish"] != [] for p in metadata["packages"]):
         raise ValueError("release manifests must use boolean publication flags, not registry lists")
@@ -47,7 +30,7 @@ def check_publishable(metadata):
         raise ValueError(f"publishable workspace packages differ from the release allowlist: {publishable}")
 
 
-def check_archive(path, name, version, root):
+def check_archive(path, name, version, root, source):
     prefix = f"{name}-{version}/"
     with tarfile.open(path) as archive:
         def read(relative):
@@ -55,6 +38,14 @@ def check_archive(path, name, version, root):
             if not member.isfile():
                 raise ValueError(f"package member is not a file: {relative}")
             return archive.extractfile(member).read()
+        vcs = json.loads(read(".cargo_vcs_info.json"))
+        if (vcs["git"] != {"sha1": source} or vcs["path_in_vcs"] != f"crates/{name}"):
+            raise ValueError(f"{name}: archive does not identify the clean source at {source}")
+        crate = root / "crates" / name
+        expected = {p.relative_to(crate).as_posix() for p in (crate / "src").rglob("*") if p.is_file()}
+        packaged = {p[len(prefix):] for p in archive.getnames() if p.startswith(prefix + "src/")}
+        if packaged != expected or any(read(p) != (crate / p).read_bytes() for p in expected):
+            raise ValueError(f"{name}: packaged sources differ from the checkout")
         for license_name in ("LICENSE-MIT", "LICENSE-APACHE"):
             if read(license_name) != (root / license_name).read_bytes():
                 raise ValueError(f"{name}: packaged {license_name} differs from the root license")
@@ -82,7 +73,8 @@ def check_archive(path, name, version, root):
                 raise ValueError(f"the packaged architecture dependency is not registry-ready: {arch}")
             if read("THIRD_PARTY_NOTICES.md") != (root / "crates" / name / "THIRD_PARTY_NOTICES.md").read_bytes():
                 raise ValueError("the packaged third-party notices differ from their source")
-    return dict(crate=name, version=version, bytes=path.stat().st_size)
+    return dict(crate=name, version=version, bytes=path.stat().st_size,
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def main():
@@ -93,22 +85,15 @@ def main():
         parser.error("package verification requires a clean committed checkout")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    stage = out / "source"
-    stage.mkdir()
-    with (out / "source.tar").open("wb") as archive:
-        run("git", "archive", "HEAD", stdout=archive)
-    with tarfile.open(out / "source.tar") as archive:
-        archive.extractall(stage, filter="data")
-    version = tomllib.loads((stage / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-    for name in CRATES:
-        bootstrap_manifest(stage / "crates" / name / "Cargo.toml")
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     artifacts = out / "artifacts"
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], cwd=stage))
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], cwd=ROOT))
     check_publishable(metadata)
-    run("cargo", "publish", "--dry-run", "--locked", "--workspace", "--all-features",
-        "--target-dir", str(artifacts), cwd=stage)
-    results = [check_archive(artifacts / "package/tmp-crate" / f"{name}-{version}.crate", name, version, stage)
+    run("cargo", "publish", "--dry-run", "--registry", "crates-io", "--locked", "--workspace", "--all-features",
+        "--target-dir", str(artifacts), cwd=ROOT)
+    results = [check_archive(artifacts / "package/tmp-crate" / f"{name}-{version}.crate", name, version, ROOT, source)
                for name in CRATES]
 
     # Consume only Cargo's unpacked archives. The registry dependency was
@@ -153,7 +138,7 @@ path = %s
         if features == ["simd", "std"]:
             env = dict(os.environ, RUSTDOCFLAGS="-D warnings")
             run("cargo", "doc", "--offline", "--locked", cwd=consumer, env=env)
-    receipt = dict(source=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+    receipt = dict(source=source,
                    packages=results, consumer_features=["simd,std", "default", "std", "simd"],
                    registry_uploaded=False)
     (out / "verified.json").write_text(json.dumps(receipt, indent=2) + "\n")

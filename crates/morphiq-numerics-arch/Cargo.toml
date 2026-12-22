@@ -10,8 +10,7 @@ authors.workspace = true
 readme = "README.md"
 keywords = ["simd", "no-std"]
 categories = ["hardware-support", "no-std", "no-std::no-alloc"]
-# Published with morphiq-numerics, which depends on it behind its `simd` feature.
-publish = false
+publish = true
 
 [package.metadata.docs.rs]
 all-features = true
