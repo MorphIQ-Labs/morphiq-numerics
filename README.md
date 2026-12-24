@@ -143,6 +143,14 @@ its notices retained. See the [provenance policy](docs/PROVENANCE.md),
 [contributor guide](CONTRIBUTING.md), and [engineering contract](AGENTS.md).
 Scope and remaining work live in GitHub issues and milestones.
 
+## MorphIQ Labs
+
+`morphiq-numerics` is the open-source numerical foundation from [MorphIQ Labs](https://www.morphiqlabs.com):
+
+- [MorphIQ Numerics overview](https://www.morphiqlabs.com/technology/numerics) and [documentation](https://docs.morphiqlabs.com/numerics/)
+- [MorphIQ Labs Research](https://research.morphiqlabs.com) — numerical methodology, papers, and verification notes
+- [MorphIQ Labs API](https://developers.morphiqlabs.com) — self-serve options pricing, Greeks, and regime analytics API
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

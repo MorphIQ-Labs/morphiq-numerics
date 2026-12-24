@@ -49,5 +49,10 @@ Native performance evidence is specific to its recorded source, host, workload
 and numerical contract. An API name or SIMD backend does not imply universal
 competitor parity.
 
+Built by [MorphIQ Labs](https://www.morphiqlabs.com): see the
+[MorphIQ Numerics overview](https://www.morphiqlabs.com/technology/numerics),
+[documentation](https://docs.morphiqlabs.com/numerics/), and
+[research notes](https://research.morphiqlabs.com).
+
 Dual licensed under MIT OR Apache-2.0. Both license texts and the applicable
 third-party notices are included in this package.
