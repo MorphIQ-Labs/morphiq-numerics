@@ -30,7 +30,9 @@ fn inputs(region: &str, n: usize) -> Vec<f64> {
 }
 
 fn sample(mode: &str, f: Scalar, batch: Slice, xs: &[f64], out: &mut [f64]) -> f64 {
-    let runs = 262144_usize.div_ceil(xs.len());
+    // Keep even the fastest short-slice measurements in the millisecond
+    // range. Every tier sees the same number of input words per pair.
+    let runs = 2_097_152_usize.div_ceil(xs.len());
     let mut previous = 0_u64;
     let start = Instant::now();
     for _ in 0..runs {

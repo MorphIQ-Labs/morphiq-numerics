@@ -106,6 +106,7 @@ pub(crate) fn evaluate<const FAST: bool>(p: f64) -> f64 {
     if p < 0.5 { -v } else { v }
 }
 
+#[inline]
 pub(crate) fn slice<const FAST: bool>(p: &[f64], out: &mut [f64]) {
     assert_eq!(
         p.len(),
@@ -113,9 +114,18 @@ pub(crate) fn slice<const FAST: bool>(p: &[f64], out: &mut [f64]) {
         "norm_inv_slice: slices of different lengths"
     );
     #[cfg(feature = "simd")]
-    crate::lanes::map::<lanes::Quantile<FAST>>(p, out);
-    #[cfg(not(feature = "simd"))]
+    if p.len() >= 2 {
+        return packets::<FAST>(p, out);
+    }
     for (&x, y) in p.iter().zip(out) {
         *y = evaluate::<FAST>(x);
     }
+}
+
+// A single value cannot fill any SIMD packet. Keep the register saves
+// and spill slots of the lane cascade off the singleton call path.
+#[cfg(feature = "simd")]
+#[inline(never)]
+fn packets<const FAST: bool>(p: &[f64], out: &mut [f64]) {
+    crate::lanes::map::<lanes::Quantile<FAST>>(p, out);
 }

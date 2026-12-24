@@ -74,6 +74,12 @@ fn mixed_packets_and_remainders_preserve_endpoint_and_nan_bits() {
         for (&p, answer) in inputs.iter().zip(expected) {
             assert_eq!(scalar(p).to_bits(), answer.to_bits());
         }
+        // The direct singleton route must handle more than the median.
+        for &p in &inputs {
+            let mut out = [f64::NAN];
+            slice(&[p], &mut out);
+            assert_eq!(out[0].to_bits(), scalar(p).to_bits());
+        }
         for n in 0..=inputs.len() {
             let mut out = [0.0; 17];
             slice(&inputs[..n], &mut out[..n]);
