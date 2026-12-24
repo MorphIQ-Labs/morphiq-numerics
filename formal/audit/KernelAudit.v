@@ -14,6 +14,7 @@ Print Assumptions Quantile.quantile_nan.
 Print Assumptions Quantile.quantile_outside.
 Print Assumptions Quantile.quantile_upper_exact.
 Print Assumptions Quantile.quantile_center_index_ok.
+Print Assumptions Quantile.quantile_center_bins.
 Print Assumptions Quantile.quantile_log_index_ok.
 Print Assumptions Quantile.quantile_linear_exact.
 Print Assumptions QuantileRounding.quantile_strong_steps.

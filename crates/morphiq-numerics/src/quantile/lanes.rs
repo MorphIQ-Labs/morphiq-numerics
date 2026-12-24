@@ -1,7 +1,7 @@
 //! Each lane can use a different cell. Keep the polynomial in lanes even
 //! when a packet spans both tails, the center and exceptional probabilities.
 
-use super::{Reduced, evaluate, reduce, special};
+use super::{Reduced, evaluate, reduce, reflect, special};
 use crate::lanes::{Kernel, two_prod, two_sum};
 use morphiq_numerics_arch::Simd;
 
@@ -25,10 +25,17 @@ impl<const FAST: bool> Kernel for Quantile<FAST> {
     fn lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
         // Eight is the widest backend. A median placeholder keeps inactive
         // lanes in range without performing arithmetic on NaN payloads.
-        let mut reduced = [reduce::<FAST>(0.5); 8];
+        let mut reduced = [Reduced {
+            cell: &super::CELLS[22],
+            t: 0.0,
+            low: 0.0,
+        }; 8];
+        let mut exceptional = false;
         for (r, &p) in reduced.iter_mut().zip(input.as_ref()) {
-            if special(p).is_none() {
-                *r = reduce::<FAST>(p);
+            if let Some(value) = reduce::<FAST>(p) {
+                *r = value;
+            } else {
+                exceptional = true;
             }
         }
         let hi = |i: usize| gather(k, &reduced, |r| r.cell.hi[i]);
@@ -48,10 +55,13 @@ impl<const FAST: bool> Kernel for Quantile<FAST> {
         };
         let mut out = k.store(v);
         for (y, &p) in out.as_mut().iter_mut().zip(input.as_ref()) {
-            if let Some(value) = special(p) {
-                *y = value;
-            } else if p < 0.5 {
-                *y = -*y;
+            *y = reflect(p, *y);
+        }
+        if exceptional {
+            for (y, &p) in out.as_mut().iter_mut().zip(input.as_ref()) {
+                if !(p > 0.0 && p < 1.0) {
+                    *y = special(p);
+                }
             }
         }
         out

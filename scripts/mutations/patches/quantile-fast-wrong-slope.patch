@@ -1,7 +1,7 @@
 --- a/crates/morphiq-numerics/src/quantile/mod.rs
 +++ b/crates/morphiq-numerics/src/quantile/mod.rs
-@@ -94,5 +94,5 @@
-     let Reduced { cell, t, low } = reduce::<FAST>(p);
+@@ -118,5 +118,5 @@
+     };
      let rest = remainder(Scalar::new(), t, |i| cell.hi[i]);
      let v = if FAST {
 -        (cell.hi[0] + t * cell.hi[1]) + rest

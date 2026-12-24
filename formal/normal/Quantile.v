@@ -104,6 +104,27 @@ Proof.
     lia.
 Qed.
 
+(** The Rust index uses the high 16 bits and a saturating subtraction.
+    Count each upper-binade bin twice, then halve and cap at cell 22. *)
+Theorem quantile_center_bins q :
+  1020 * 2^52 <= q < 1022 * 2^52 ->
+  let bin := q / 2^48 - 16320 in
+  0 <= bin < 32 /\
+  Z.min 22 ((bin + Z.max 0 (bin - 16)) / 2) = quantile_center_index q.
+Proof.
+  intros H. unfold quantile_center_index.
+  assert (D : forall x y, 0 < y -> y * (x/y) <= x < y * (x/y) + y).
+  { intros x y Hy. pose proof (Z.div_mod x y ltac:(lia)).
+    pose proof (Z.mod_pos_bound x y Hy). lia. }
+  pose proof (D q (2^48) ltac:(lia)).
+  pose proof (D (q - 1020 * 2^52) (2^49) ltac:(lia)).
+  pose proof (D (q - 1021 * 2^52) (2^48) ltac:(lia)).
+  pose proof (D (q / 2^48 - 16320 + Z.max 0 (q / 2^48 - 16320 - 16)) 2 ltac:(lia)).
+  destruct (q <? 1021 * 2^52) eqn:L.
+  - apply Z.ltb_lt in L. cbn zeta. lia.
+  - apply Z.ltb_ge in L. cbn zeta. lia.
+Qed.
+
 Theorem quantile_log_index_ok y :
   1024 * 2^52 <= y < 1032 * 2^52 + 8 * 2^48 ->
   23 <= quantile_log_index y < Z.of_nat (length quantile_cells).

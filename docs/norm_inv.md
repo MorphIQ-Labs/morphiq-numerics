@@ -80,8 +80,29 @@ changes tier. A failed offline bound or cost check blocks qualification;
 it is not permission to narrow the domain.
 
 For `1/8 <= q < 1/2`, `floor(64q)-8` selects a cell, clamped at 22.
-The Coq model counts the same intervals by shifting the fraction by 49
-bits in the first binade, 48 in the second. In a log binade `[2^e,2^(e+1))`
+Rust and the Coq model count those intervals from the probability word.
+Subtracting `0x3fc0` from its high 16 bits gives a bin number from 0 to
+31. Bins 0–15 span 1/128 each, so pairs of bins select cells 0–7.
+Bins 16–31 span 1/64 each, so subtract eight and cap at 22.
+`quantile_center_bins` proves that adding the excess over 16 before
+halving gives the same capped index across both binades. The 33-entry
+pointer table resolves this at compile time. Bins 30 and 31 select cell
+22, as does bin 32 for the exact median. The extra lookup table costs 264
+bytes on a 64-bit host. Each 128-byte cell starts on a 64-byte boundary.
+
+The inclusive word interval from 1/8 through 7/8 selects this central
+path. Comparing `p` with the rounded complement selects the same half as
+comparing with 1/2. Below the median the complement is at least 1/2,
+and above it subtraction is exact by Sterbenz. At the median the last
+cell has `mid = 0.5`, so `t = +0`. Its constant and low constant are both
+positive zero and both evaluation trees return positive zero. For an
+interior input the sign bit of the wrapping word difference between
+`p` and `0.5` is one exactly when `p < 0.5`, since both words lie below
+`2^63`. XOR implements the final reflection. In a packet, exceptional
+lanes use the median placeholder and their special results are restored
+only if the packet contains an exception.
+
+In a log binade `[2^e,2^(e+1))`
 the high word's exponent and four leading fraction bits give
 `16(e-1)+j`, `0 <= j < 16`. The last binade uses only indices 0 through 7:
 `ln(8) > 2` and `1074 ln(2) < 745` with room for either log error.
