@@ -206,21 +206,70 @@ The budgets are `u/2` relative for strong and `15u/4` for fast.
 steps respectively, including crossings of powers of two. Reflection
 preserves distances. Neither API claims correct rounding.
 
-### Assurance boundary
+### Machine-checked composition
 
-`Quantile.v` transcribes the entry and proves special words, index ranges,
-exact upper complement and the compensated linear identity on their stated
-domains. `QuantileResidual.v` proves the log-derivative and integration
-transfers. `QuantileAnalytic.v` applies them to the library's defining
-Gaussian integral: it derives the survival derivative, the hazard and
-central density bounds and the residual identity. Its two root-error
-theorems take the cell's polynomial derivatives, residual bound, anchors
-and argument ranges as premises. The generator checks the individual
-polynomials, anchors and forward error majorants. Instantiating those
-premises from the generated tables and connecting the majorants to the
-IEEE operation graph are not covered by an end-to-end Coq theorem.
-Extraction checks the actual entry against the Rust corpus; it does not
-discharge those premises by sampling.
+[`QuantileEntry.quantile_entry_ok`](../formal/normal/QuantileEntry.v)
+takes a tier and any interior binary64 probability word. It proves a
+finite result, existence and uniqueness of the root of `normal_cdf` at
+the original input, and the representable-step bound after reflection.
+The strong result is within one step and the fast result within four
+throughout the interior. The public fast tail budget remains eight.
+[`Quantile.v`](../formal/normal/Quantile.v) also covers the endpoints,
+median, NaN payloads and out-of-domain words.
+
+The proof uses the following checks in addition to the generator's
+interval and rational checks.
+
+1. [Index bounds](../formal/normal/QuantileIndex.v) decode the two
+   interval ends, midpoint and scale of every row. The
+   [reduction](../formal/normal/QuantileReduction.v) applies Sterbenz
+   and proves exact scaling. A nonzero difference is at least the
+   relative gap at the larger operand, and `mid/h >= 16`. The
+   [logarithm proof](../formal/normal/QuantileLog.v) uses
+   `fast_ln_public_ok` and `lf_ln_fast_value_ok` through the least
+   subnormal. The [coordinate proof](../formal/normal/QuantileShift.v)
+   allows the true log coordinate to differ from the high coordinate
+   by up to `130u`, inside the enlarged radius. It includes rounding
+   the scaled low word.
+2. [Polynomial replay](../formal/normal/QuantilePolynomial.v) checks
+   the degree-19 witnesses by integer convolution at denominator
+   `2^768`. It proves both derivatives, a positive derivative floor and
+   the residual inequality. For every row the
+   [anchor proofs](../formal/normal/QuantileAnchors.v) bound the initial
+   density ratio and the survival integration constant. CoqInterval
+   evaluates the [integrated Gaussian series](../formal/normal/QuantileGaussian.v)
+   with its analytic remainder below 10. At and above 10 the proof
+   uses the first 40 terms of the normalized Mills expansion with the
+   signed next-term enclosure from `tail_integral_asymptotic`. The
+   generator selects the series length and working precision only.
+3. The [projection checker](../formal/normal/QuantileProjection.v)
+   subtracts the decoded runtime polynomial from the witness. At the
+   median it first factors out `t`. It writes the difference as
+   `A(t²) + t B(t²)` and changes variable to `2t²-1`. The sum of the
+   transformed coefficient magnitudes bounds the error independently
+   of the Chebyshev construction. Let `L = 0.99 (c0-c1)` except at the
+   median where `L = 0.99 c1`, and let `d = 1` except at the median
+   where `d = |t|`. The projected errors are at most `0.1u d L`
+   (strong) and `0.9u d L` (fast). The [range checks](../formal/normal/QuantileRange.v)
+   also bound the variation of `P-c1*t` on the enlarged log domain.
+4. The [IEEE proof](../formal/normal/QuantileIEEE.v) tracks actual
+   and ideal magnitudes and absolute error at each operation. It
+   includes half a least subnormal in each rounding bound and checks
+   finiteness before applying the binary64 rounding lemmas. The
+   [table checks](../formal/normal/QuantileCells.v) bound the remainder
+   error by `0.02u d L` and the strong pre-final evaluation error by
+   `0.03u d L`. The [composition](../formal/normal/QuantileCompose.v)
+   adds projection, argument and root errors before applying the
+   [rounding lemmas](../formal/normal/QuantileRounding.v).
+   [Negative controls](../formal/normal/QuantileNegative.v) reject a
+   missing median correction, a perturbed tail coefficient and a
+   one-word shift of a log-cell boundary.
+
+The theorem is about the source-bound IEEE transcription. The extracted
+entry is compared bit for bit with Rust. Scalar and SIMD tests check
+matching lane results, including mixed packets and remainders. Those
+comparisons cover their corpora and do not constitute a proof of the
+compiler or the SIMD machine code.
 
 ## Reproduction
 

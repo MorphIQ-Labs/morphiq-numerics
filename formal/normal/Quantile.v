@@ -24,20 +24,24 @@ Definition quantile_linear c0 c1 t :=
   let '(p, pe) := two_prod64 t c1 in
   let '(s, se) := two_sum64 c0 p in (s, pe, se).
 
-Definition quantile_cell (fast : bool) i t0 low :=
-  let cell := nth (Z.to_nat i) quantile_cells nil in
+Definition quantile_eval (fast : bool) cell t low :=
   let word := quantile_word cell in
-  let mid := word 0%nat in
-  let scale := word 1%nat in
-  let t := fmul (if i <? 23 then fsub mid t0 else fsub t0 mid) scale in
   let rest := quantile_rest cell t in
   let c0 := word 2%nat in
   let c1 := word 3%nat in
   if fast then fadd (fadd c0 (fmul t c1)) rest else
   let '(s, pe, se) := quantile_linear c0 c1 t in
   let lo := fadd (word 14%nat)
-                (fadd (fmul t (word 15%nat)) (fmul (fmul low scale) c1)) in
+                (fadd (fmul t (word 15%nat)) (fmul low c1)) in
   fadd s (fadd (fadd lo (fadd pe se)) rest).
+
+Definition quantile_cell (fast : bool) i t0 low :=
+  let cell := nth (Z.to_nat i) quantile_cells nil in
+  let word := quantile_word cell in
+  let mid := word 0%nat in
+  let scale := word 1%nat in
+  let t := fmul (if i <? 23 then fsub mid t0 else fsub t0 mid) scale in
+  quantile_eval fast cell t (fmul low scale).
 
 Definition quantile_one := b64_of_bits (1023 * 2^52).
 Definition quantile_q p := if p <? 1022 * 2^52 then b64_of_bits p
@@ -161,7 +165,9 @@ Theorem quantile_linear_exact a b t :
   Rabs (B a) <= 64 -> /64 <= B b <= 1 -> Rabs (B t) <= 1 ->
   (B t = 0 \/ bpow radix2 (-49) <= Rabs (B t)) ->
   let '(s, pe, se) := quantile_linear a b t in
-  finite s /\ finite pe /\ finite se /\ B s + B pe + B se = B a + B t * B b.
+  finite s /\ finite pe /\ finite se /\ B s + B pe + B se = B a + B t * B b /\
+  B pe = B t * B b - rndF (B t * B b) /\
+  B s = rndF (B a + rndF (B t * B b)).
 Proof.
   intros Fa Fb Ft A Bnd T L.
   assert (D : in_two_prod_domain (B t) (B b)).
@@ -178,7 +184,7 @@ Proof.
   pose proof (two_prod64_ok 0 0 t b Ft Fb (bnd_of_pow _ _ Tb) (bnd_of_pow _ _ Bb)
               ltac:(lia) ltac:(lia) ltac:(lia)) as R.
   unfold quantile_linear. destruct (two_prod64 t b) as [p pe].
-  destruct E as [Fp [Fe [_ P]]]. destruct R as [_ [_ [_ [Bound _]]]].
+  destruct E as [Fp [Fe [Ep P]]]. destruct R as [_ [_ [_ [Bound _]]]].
   assert (Ap : Rabs (B a) <= bpow radix2 1020).
   { apply Rle_trans with (bpow radix2 6); [exact A | apply bpow_le; lia]. }
   assert (Pp : Rabs (B p) <= bpow radix2 1020).
@@ -186,5 +192,5 @@ Proof.
     unfold bnd in Bound; cbn [fst] in Bound; rewrite Rmult_1_l in Bound. exact Bound. }
   pose proof (two_sum_ieee a p Fa Fp Ap Pp) as S.
   destruct (two_sum64 a p) as [s se].
-  destruct S as [Fs [Fse [_ V]]]. repeat split; try assumption; lra.
+  destruct S as [Fs [Fse [Es V]]]. rewrite <- Ep. repeat split; try assumption; lra.
 Qed.
