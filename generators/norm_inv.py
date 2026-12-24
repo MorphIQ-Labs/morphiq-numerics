@@ -6,12 +6,17 @@ bits per coefficient from cancellation. Check the resulting polynomial,
 not convergence of the recurrence (docs/norm_inv.md).
 """
 from fractions import Fraction as F
+from math import comb
 from pathlib import Path
 import sys
 
 from mpmath import iv, mp
+from oracle import to_bits
 
-OUTPUT = Path(__file__).resolve().parents[1] / "crates/morphiq-numerics/src/quantile/tables.rs"
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "crates/morphiq-numerics/src/quantile/tables.rs"
+MODEL = ROOT / "formal/normal/QuantileTable.v"
+RADIUS = 1+F(1, 2**45)
 
 
 def cells():
@@ -82,10 +87,10 @@ def survival(x):
 
 
 def check_residual(a, mid, h, tail):
-    # H = phi(P) P' / (-g'). Bound d log(H)/dt on [-1,1]
-    # via the polynomial numerator. Use absolute coefficient sums.
+    # Cover both the rounded and true log coordinate at cell boundaries.
+    radius = RADIUS if tail else F(1)
     d = [i*a[i] for i in range(1, len(a))]
-    low = d[0] - sum(map(abs, d[1:]))
+    low = d[0] - sum(abs(v)*radius**i for i, v in enumerate(d) if i)
     assert low > 0
     r = [-v for v in convolve(a, convolve(d, d))]
     for i, v in enumerate(d):
@@ -96,81 +101,149 @@ def check_residual(a, mid, h, tail):
     scale = h*(iv.exp(-mid) if tail else 1)
     ratio = density(interval(a[0]))*interval(d[0])/scale
     assert abs(ratio-1) < 2.0**-100
-    assert sum(map(abs, r))*2**66 < low
+    assert sum(abs(v)*radius**i for i, v in enumerate(r))*2**66 < low
     if tail:
         # Integrate from the small-probability end, not the midpoint:
         # the largest log cell spans many orders of magnitude.
-        assert abs(survival(interval(sum(a)))*iv.exp(mid+h)-1) < 2.0**-66
+        end = sum(v*radius**i for i, v in enumerate(a))
+        assert abs(survival(interval(end))*iv.exp(mid+h*interval(radius))-1) < 2.0**-66
     else:
         assert abs(survival(interval(a[0]))-mid) < 2.0**-100
 
 
-def check_evaluation(a, high, low, mid, h, tail):
-    """Rational coefficient majorants; see docs/norm_inv.md."""
-    u = F(1, 2**53)
+def project(a):
+    """Discard T_12 and higher in the exact Chebyshev expansion."""
+    # t^i = 2^(1-i) sum_j binom(i,j) T_(i-2j), with half weight at zero.
+    cheb = [F(0)]*len(a)
+    for i, v in enumerate(a):
+        for j in range(i//2+1):
+            n = i-2*j
+            cheb[n] += v*comb(i, j)*(1 if n == 0 else 2)/2**i
+    p = [F(0)]*12
+    last, current = [0, 1], [1]  # T_{-1} = T_1 = t
+    for w in cheb[:12]:
+        for i, c in enumerate(current):
+            p[i] += c*w
+        nxt = [0]+[2*c for c in current]
+        for i, c in enumerate(last):
+            nxt[i] -= c
+        last, current = current, nxt
+    return p
 
-    def rounding(i):
-        # Weighted depth of an individual monomial in block(), counting
-        # reuse of each squared argument once per factor.
-        return 2*i+1 + (3 if i >= 2 else 0)
+
+def discarded(a, p, median):
+    # Re-expand the *difference*, so even a bug in project() is caught.
+    # Odd T_n obeys |T_n(t)| <= n |t| by the multiple-angle identity.
+    error = [F(0)]*len(a)
+    for i, v in enumerate(a):
+        residual = v - (F(p[i]) if i < len(p) else 0)
+        for j in range(i//2+1):
+            n = i-2*j
+            error[n] += residual*comb(i, j)*(1 if n == 0 else 2)/2**i
+    if median:
+        assert not any(error[::2])
+    return sum(abs(c)*(i if median else 1) for i, c in enumerate(error))
+
+
+def check_evaluation(a, high, low, mid, h, tail):
+    """Absolute errors before final rounding, relative to a root lower bound."""
+    u = F(1, 2**53)
 
     median = mid == 0.5
     if median:
         assert a[0] == 0 and all(x == 0 for x in a[::2])
     k = int(median)
-    floor = a[k] - sum(map(abs, a[k+1:]))
+    floor = a[k] - sum(abs(v)*RADIUS**i for i, v in enumerate(a) if i > k)
     assert floor > F(1, 16)
     if tail:
-        assert floor > 1
+        assert floor > F(101, 100)
+        assert mid/h <= 63
     else:
         assert sum(map(abs, a)) < F(6, 5)
-    deriv = sum(i*abs(v) for i, v in enumerate(a))
-    fast = strong = 0
-    for i, v in enumerate(a):
-        hi = F(high[i])
-        if i > 15:
-            fast += abs(v)
-        else:
-            fast += abs(v-hi) + abs(hi)*((1+u)**(rounding(i)-k)-1)
-        if i < 4:
-            assert float(hi+F(low[i])) == high[i]
-            strong += abs(v-hi-F(low[i]))
-        else:
-            strong += abs(v-hi) + abs(hi)*((1+u)**rounding(i-4)-1)
+    hi = list(map(F, high))
+    lo = list(map(F, low))
+    assert F(1, 64) <= hi[1] <= 1
+    assert all(not v or F(1, 2**160) <= abs(v) <= 64 for v in hi + lo)
+    assert abs(hi[0]) + abs(hi[1]) < 64
+    # Expansion of the actual shared binary64 evaluation tree, counting
+    # repeated rounded powers once per factor. Exclude the last addition.
+    depths = [1-k, 2-k, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15]
+    rest_error = sum(abs(v)*((1+u)**n-1) for v, n in zip(hi[2:], depths[2:], strict=True))
+    fast = discarded(a, hi, median) + rest_error
+    fast += sum(abs(v)*((1+u)**n-1) for v, n in zip(hi[:2], depths[:2], strict=True))
+    strong = discarded(a, [hi[0]+lo[0], hi[1]+lo[1], *hi[2:]], median) + rest_error
+    # TwoProd + TwoSum: exact leading linear term including both residuals.
+    # Bound each residual and the five additions/products of the correction.
+    rest = sum(map(abs, hi[2:]))
+    leading = abs(hi[0])+abs(hi[1])
+    corrections = sum(map(abs, lo)) + 4*u*leading
+    strong += ((1+u)**6-1)*corrections + u*(rest+rest_error)
     if tail:
-        # Fast ln: u|y| + 2^-65. Strong double-word ln: 2^-64 |y|.
-        fast += (F(mid+h)*(1+2*u)*u+F(1, 2**65))*deriv/F(h)
-        strong += F(mid+h)*(1+2*u)*F(1, 2**64)*deriv/F(h)
-    assert fast < F(13, 4)*u*floor
-    assert strong < u*floor/1024
+        # Evaluate P at t_hi. The strong linear correction recovers
+        # a1*t_lo; bound the remaining variation by the derivative of
+        # P-a1*t on the slightly enlarged interval.
+        scale = F(mid+h)*(1+4*u)/F(h)
+        assert 2*u*scale < RADIUS-1
+        higher = sum(i*abs(a[i])*RADIUS**(i-1) for i in range(2, len(a)))
+        fast += (scale*u+F(1, 2**65)/F(h))*(abs(a[1])+higher)
+        strong += scale*(F(1, 2**64)*abs(a[1])+2*u*(higher+abs(a[1]-hi[1])))
+        strong += 12*u*u*scale*abs(hi[1])
+    assert fast < F(7, 2)*u*floor, (mid, float(fast/u/floor))
+    assert strong < u*floor/4, (mid, float(strong/u/floor))
+    # Root discrepancy of the unprojected polynomial, from integrating
+    # the residual (docs/norm_inv.md). For the median divide by |t|.
+    root = F(1, 2**63) if tail else 8*(F(h)/2**64 + (0 if median else F(1, 2**100)))
+    # Even the smallest nonzero median coordinate is >= 2^-49. Cover
+    # gradual-underflow absolute terms separately from relative rounding.
+    root += F(1, 2**900)
+    assert fast+root <= F(15, 4)*u*(floor-root)
+    assert strong+root <= u*(floor-root)/2
 
 
 def generate():
+    # Root bracketing and the derivative floor used by the transfer proof.
+    # Adjacent to the median use phi <= 1/2; for the smallest subnormal
+    # use Q(39) < phi(39)/39 (Mills' inequality).
+    assert density(iv.mpf(0)) < 0.5
+    assert density(iv.mpf(6)/5) > 0.125
+    assert survival(iv.mpf(6)/5) < 0.125
+    assert survival(iv.mpf(1)) > iv.exp(-2+2.0**-48)
+    assert density(iv.mpf(39))/39 < iv.mpf(2)**-1074
+    assert iv.log(8) > 2+2.0**-48 and 1074*iv.log(2) < 745-2.0**-40
+    coq = ["(* Generated by generators/norm_inv.py. Raw binary64 words: mid,",
+           "   scale, twelve leading words, two corrections. *)",
+           "From Coq Require Import ZArith List.", "Import ListNotations.",
+           "Local Open Scope Z_scope.", "Definition quantile_cells : list (list Z) := ["]
+    rows = []
     lines = ["// Generated by generators/norm_inv.py; see docs/norm_inv.md.",
              "use super::Cell;", "", "#[rustfmt::skip]",
              "pub(super) static CELLS: [Cell; 159] = ["]
     for mid, h, tail in cells():
         a = coefficients(mid, h, tail)
         check_residual(a, mid, h, tail)
-        high = [float(v) for v in a]
-        low = [float(v-F(w)) for v, w in zip(a[:4], high[:4])]
+        p = project(a)
+        high = [float(v) for v in p]
+        low = [float(v-F(w)) for v, w in zip(p[:2], high[:2])]
         check_evaluation(a, high, low, mid, h, tail)
+        rows.append("  [" + "; ".join(str(to_bits(x)) for x in [mid, 1/h, *high, *low]) + "]")
         lines.append(f"    Cell {{ mid: {mid!r}, scale: {1/h!r}, hi: [")
         for i in range(0, len(high), 4):
             lines.append("        " + ", ".join(map(repr, high[i:i+4])) + ",")
         lines.append("    ], lo: [" + ", ".join(map(repr, low)) + "] },")
-    return "\n".join(lines + ["];", ""])
+    return {OUTPUT: "\n".join(lines + ["];", ""]),
+            MODEL: "\n".join(coq) + "\n" + ";\n".join(rows) + "\n].\n"}
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("norm_inv requires assertion checks; do not run with -O")
     mp.prec = 512
     iv.prec = 320
-    result = generate()
-    if sys.argv[1:] == ["--check"]:
-        if OUTPUT.read_text() != result:
-            sys.exit(f"stale {OUTPUT}")
-    elif not sys.argv[1:]:
-        OUTPUT.parent.mkdir(exist_ok=True)
-        OUTPUT.write_text(result)
-    else:
+    if sys.argv[1:] not in ([], ["--check"]):
         sys.exit("usage: norm_inv.py [--check]")
+    for path, result in generate().items():
+        if sys.argv[1:]:
+            if path.read_text() != result:
+                sys.exit(f"stale {path}")
+        else:
+            path.write_text(result)

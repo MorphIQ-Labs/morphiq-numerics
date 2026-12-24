@@ -7,6 +7,22 @@
 Require ExpTables ExpReduction ExpFast ExpAccurate ExpSmall LnTables LnTableCheck LnReduction LnAccurate.
 Require TableCheck ExpStageTables ExpStageReduction ExpStageA ExpStageB.
 Require Ln1pTables Ln1pApprox Ln1pReduction Ln1pTest Ln1pStageH Ln1pStageB Ln1pScreen Ln1p.
+Require Quantile QuantileRounding QuantileResidual.
+
+Print Assumptions Quantile.quantile_special.
+Print Assumptions Quantile.quantile_nan.
+Print Assumptions Quantile.quantile_outside.
+Print Assumptions Quantile.quantile_upper_exact.
+Print Assumptions Quantile.quantile_center_index_ok.
+Print Assumptions Quantile.quantile_log_index_ok.
+Print Assumptions Quantile.quantile_linear_exact.
+Print Assumptions QuantileRounding.quantile_strong_steps.
+Print Assumptions QuantileRounding.quantile_fast_steps.
+Print Assumptions QuantileResidual.quantile_residual_transfer.
+Print Assumptions QuantileResidual.quantile_tail_transfer.
+Print Assumptions QuantileResidual.quantile_center_transfer.
+Print Assumptions QuantileResidual.quantile_root_transfer.
+Print Assumptions QuantileResidual.quantile_log_probability.
 
 Print Assumptions ExpTables.exp_l_split.
 Print Assumptions ExpTables.exp_poly_approx.

@@ -1,24 +1,25 @@
 //! Local inversion of the normal tail. See docs/norm_inv.md.
 
 #[cfg(feature = "simd")]
-mod lanes;
+pub(crate) mod lanes;
 mod tables;
 
-use crate::double_word::kernel::DoubleWord;
+use crate::eft::{two_prod_d, two_sum_kernel};
 use morphiq_numerics_arch::{Scalar, Simd};
 use tables::CELLS;
 
 struct Cell {
     mid: f64,
     scale: f64,
-    hi: [f64; 20],
-    lo: [f64; 4],
+    hi: [f64; 12],
+    lo: [f64; 2],
 }
 
 #[derive(Clone, Copy)]
 struct Reduced {
     cell: &'static Cell,
-    t: DoubleWord,
+    t: f64,
+    low: f64,
 }
 
 #[inline]
@@ -39,7 +40,7 @@ fn special(p: f64) -> Option<f64> {
     })
 }
 
-#[inline]
+#[inline(always)]
 fn reduce<const FAST: bool>(p: f64) -> Reduced {
     let q = if p < 0.5 { p } else { 1.0 - p };
     if q >= 0.125 {
@@ -48,37 +49,41 @@ fn reduce<const FAST: bool>(p: f64) -> Reduced {
         let i = ((q * 64.0) as usize - 8).min(22);
         let cell = &CELLS[i];
         let t = (cell.mid - q) * cell.scale;
-        return Reduced {
-            cell,
-            t: DoubleWord::from_f64(t),
-        };
+        return Reduced { cell, t, low: 0.0 };
     }
-    let y = if FAST {
-        DoubleWord::from_f64(-crate::fast::elementary::ln(q))
+    let (y, lo) = if FAST {
+        (-crate::fast::elementary::ln(q), 0.0)
     } else {
-        crate::ln::Reduced::of(q).fast_value().neg()
+        let log = crate::ln::Reduced::of(q).fast_value();
+        (-log.hi(), -log.lo())
     };
     // 2 < -ln(q) < 745, including the least subnormal. The exponent
     // and top four fraction bits select one of 136 log cells.
-    let i = ((y.hi().to_bits() - 2.0_f64.to_bits()) >> 48) as usize;
+    let i = ((y.to_bits() - 2.0_f64.to_bits()) >> 48) as usize;
     let cell = &CELLS[23 + i];
-    let t = DoubleWord::sum((y.hi() - cell.mid) * cell.scale, y.lo() * cell.scale);
-    Reduced { cell, t }
+    Reduced {
+        cell,
+        t: (y - cell.mid) * cell.scale,
+        low: lo * cell.scale,
+    }
 }
 
-// Both tiers have a 16-coefficient binary64 block. Keep the two most
-// significant stages in Horner order; reduce the other terms in parallel.
-// This also specifies every rounding for the lane implementation.
+// The terms of degree >= 2 are small on the entire normalized cell.
+// Evaluate them independently of the linear part, in both tiers.
 #[inline(always)]
-fn block<K: Simd>(k: K, t: K::F, c: impl Fn(usize) -> K::F) -> K::F {
+fn remainder<K: Simd>(k: K, t: K::F, c: impl Fn(usize) -> K::F) -> K::F {
     let t2 = k.mul(t, t);
     let t4 = k.mul(t2, t2);
-    let pair = |i| k.add(c(i), k.mul(t, c(i + 1)));
-    let four = |i| k.add(pair(i), k.mul(t2, pair(i + 2)));
-    let upper = k.add(four(8), k.mul(t4, four(12)));
-    let middle = k.add(four(4), k.mul(t4, upper));
-    let rest = k.add(pair(2), k.mul(t2, middle));
-    k.add(c(0), k.mul(t, k.add(c(1), k.mul(t, rest))))
+    // Keep these in the target-feature wrapper. Nested closures can
+    // outline the four-term blocks on runtime-selected AVX backends.
+    let p2 = k.add(c(2), k.mul(t, c(3)));
+    let p4 = k.add(c(4), k.mul(t, c(5)));
+    let p6 = k.add(c(6), k.mul(t, c(7)));
+    let p8 = k.add(c(8), k.mul(t, c(9)));
+    let p10 = k.add(c(10), k.mul(t, c(11)));
+    let lower = k.add(p4, k.mul(t2, p6));
+    let upper = k.add(p8, k.mul(t2, p10));
+    k.add(k.mul(t2, p2), k.mul(t4, k.add(lower, k.mul(t4, upper))))
 }
 
 #[inline]
@@ -86,17 +91,18 @@ pub(crate) fn evaluate<const FAST: bool>(p: f64) -> f64 {
     if let Some(value) = special(p) {
         return value;
     }
-    let Reduced { cell, t } = reduce::<FAST>(p);
-    let stop = if FAST { 0 } else { 4 };
-    let mut v = block(Scalar::new(), t.hi(), |i| cell.hi[i + stop]);
-    if !FAST {
-        let mut acc = DoubleWord::from_f64(v);
-        for i in (0..4).rev() {
-            let coefficient = DoubleWord::fast_sum(cell.hi[i], cell.lo[i]);
-            acc = acc.mul(t).add(coefficient);
-        }
-        v = acc.hi();
-    }
+    let Reduced { cell, t, low } = reduce::<FAST>(p);
+    let rest = remainder(Scalar::new(), t, |i| cell.hi[i]);
+    let v = if FAST {
+        (cell.hi[0] + t * cell.hi[1]) + rest
+    } else {
+        // Nonzero |t| is at least 2^-49 and c1 is in [2^-6, 1].
+        // Thus TwoProd is exact even at the median's neighbours.
+        let (p, pe) = two_prod_d(t, cell.hi[1]);
+        let (s, se) = two_sum_kernel(cell.hi[0], p);
+        let correction = (cell.lo[0] + (t * cell.lo[1] + low * cell.hi[1])) + (pe + se);
+        s + (correction + rest)
+    };
     if p < 0.5 { -v } else { v }
 }
 

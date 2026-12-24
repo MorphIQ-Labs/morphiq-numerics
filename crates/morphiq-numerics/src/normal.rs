@@ -19,7 +19,7 @@ pub use crate::log_norm_pdf::log_norm_pdf;
 /// Both signed zeros return negative infinity, one returns positive infinity
 /// and one half returns positive zero. NaNs keep their bits. Other inputs
 /// outside `[0, 1]` return the canonical quiet NaN. The interior target is
-/// one representable step from the rounded root, not correct rounding.
+/// at most one representable step from the rounded root, not correct rounding.
 /// See `docs/norm_inv.md` for the scope of the evidence.
 #[must_use]
 #[inline]

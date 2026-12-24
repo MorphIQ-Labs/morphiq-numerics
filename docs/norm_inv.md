@@ -16,9 +16,16 @@ distances from the correctly rounded root, in representable steps.
 | `±0`, `1/2`, `1` | `-∞`, `+0`, `+∞` | same | Exact limits and canonical median |
 | NaN; all other inputs including infinities | input bits; canonical quiet NaN | same | No platform NaN selection |
 
-The interior magnitudes lie between `2^-54` and 39. Neither overflow nor
-underflow of the result is possible. A slice must preserve every scalar
-bit, reject mismatched lengths before writing and allocate nothing.
+The interior magnitudes lie between `2^-54` and 39. The closest input
+to the median differs by `2^-54`, the density is at most `1/2`, and
+`Q(39) < φ(39)/39 < 2^-1074`. Neither overflow nor underflow of the
+result is possible. For `|x| < 1/16`, the absolute budgets against the
+rounded root are therefore at most `2^-56` (strong) and `2^-54` (fast),
+including a crossing of `1/16`. For `|x| >= 1`, the step metric scales
+with the result instead. The two modules `normal` and `fast::normal` each
+expose `norm_inv(p: f64) -> f64` and `norm_inv_slice(p: &[f64], out: &mut
+[f64])`. Slices preserve scalar bits, panic before writing on mismatched
+lengths and allocate nothing.
 
 ## Cost and selection
 
@@ -38,6 +45,12 @@ against observed maxima. Cross-host identity, the proof audit and native
 timings are separate requirements.
 
 ## Reduction and work limit
+
+The dependent central path is the cost constraint. A 16-term block
+followed by four double-word stages serializes the final operations.
+Instead, separate the linear term from a parallel degree-11 evaluation
+and compensate that term only in the strong tier. The projection and
+evaluation errors must fit the same budgets, including at cell edges.
 
 Use the symmetry and tail conditioning of M. J. Wichura, *Algorithm AS 241:
 The Percentage Points of the Normal Distribution*, Applied Statistics
@@ -59,21 +72,35 @@ This gives all Taylor coefficients by convolution, without differencing
 nearby calls to an inverse. `generators/norm_inv.py` owns the table.
 Use 1/64-wide central probability cells (the median covers the final
 1/32) and 16 equal cells per log binade starting at 2. Midpoints and
-half-widths are dyadic. The fixed polynomials use degree 15 (fast)
-or 19 (strong), no iteration, rejection or fallback. The strong path
-retains the logarithm's low word and compensates the last four stages;
-fast uses the bounded logarithm and ordinary binary64. No existing API
+half-widths are dyadic. The reference polynomial has degree 19. Both
+runtime polynomials have degree 11, with no iteration or fallback.
+The strong path retains the logarithm's low word and compensates the
+linear term; fast uses the bounded logarithm and ordinary binary64. No existing API
 changes tier. A failed offline bound or cost check blocks qualification;
 it is not permission to narrow the domain.
+
+For `1/8 <= q < 1/2`, `floor(64q)-8` selects a cell, clamped at 22.
+The Coq model counts the same intervals by shifting the fraction by 49
+bits in the first binade, 48 in the second. In a log binade `[2^e,2^(e+1))`
+the high word's exponent and four leading fraction bits give
+`16(e-1)+j`, `0 <= j < 16`. The last binade uses only indices 0 through 7:
+`ln(8) > 2` and `1074 ln(2) < 745` with room for either log error.
+The center differences and high log differences are exact by Sterbenz,
+the scale a power of two. For central cells the coordinate grid is at
+least `2^-55 * 128`, except the median's `2^-54 * 32`. Log bins have
+grid `2^(e-52) / 2^(e-5)`. Thus `2^-49 <= |t| <= 1` for nonzero
+high coordinates. A zero high coordinate need not have a zero low word.
 
 ## Approximation and evaluation checks
 
 The generator rounds the 512-bit construction to exact multiples of
 `2^-256`. For each of the 159 polynomials it checks `P' > 0` and forms
-`R = P'' + b P' - P (P')²` by rational convolution. On the unit interval
-in magnitude, the sum of absolute coefficients bounds a polynomial; the
+`R = P'' + b P' - P (P')²` by rational convolution. On `|t| <= r`
+the sum of absolute coefficients weighted by `r^i` bounds a polynomial; the
 constant term minus the other magnitudes is a lower bound. The resulting
-`sum(abs(R_i))/min(P')` is below `2^-66`. This checks the polynomial
+`sum(abs(R_i) r^i)/min(P')` is below `2^-66`. Use `r=1` centrally and
+`1+2^-45` in log cells to cover either side of a rounded index switch.
+This checks the polynomial
 itself, not whether the iteration that produced it stopped changing.
 
 For `H = φ(P) P'/(-g')`, `(log H)' = R/P'`. The generator checks
@@ -85,7 +112,7 @@ matters:
   `2^-100 + h abs(t) 2^-64`. In the median cell the constant error is
   exactly zero by oddness. The density exceeds `1/8` up to magnitude 1.2,
   so multiplying by eight bounds the root error there.
-* In a log cell anchor at **+1**, checking relative error below `2^-66`.
+* In a log cell anchor at **+r**, checking relative error below `2^-66`.
   Integrating backwards bounds the relative probability discrepancy by
   `2^-64`: both the anchor and the integral multiply nonnegative parts
   of `g(t)`. A midpoint anchor alone would amplify its absolute error in
@@ -100,30 +127,75 @@ The omitted positive remainder lies in `[0,257/x]`. Neither check
 depends on Newton's initial estimate. The checks use the pinned mpmath
 interval implementation, not a proof of that tool.
 
-With `u=2^-53`, `check_evaluation` sums coefficient conversion, omission
-and arithmetic errors per monomial. Each 16-term block uses seven inner
-pairs in the form `a+b*t`, 17 multiplies and 15 additions in
-total, including `t²,t⁴`. Parallel groups avoid a serial chain of 15
-multiply/add pairs. The first two coefficients still enter last. An upper
-bound on the number of rounding factors multiplying term `i` is `2*i+1`
-plus three for `i>=2`, counting a reused power with its multiplicity.
-Subtract one where the outer addition is exactly zero plus the product.
-The majorant uses `abs(hi_i)*((1+u)^n-1)` plus the exact representation
-error. At the median factor out `t` before taking relative bounds.
+### Projection, evaluation and final rounding
 
-The log-coordinate contribution uses the sum of absolute derivative
-coefficients divided by `h`, times the [fast](fast_ln.md) or
-[double-word](ln.md) logarithm error. The cell is chosen on the high
-word; even if the exact coordinate lies across an edge, the displacement
-in `t` is below `2^-45`. Extending a degree-19 majorant to that radius
-costs a factor below `1+2^-40`. The rational checks give less than
-`3.25u` (fast) or `u/1024` (strong) times a lower magnitude bound on the
-unit cell. The latter is **before** the last four double-word stages and
-rounding the high word. These checks do not amount to an extracted
-IEEE proof of the complete kernels: in particular the double-word domain
-hypotheses, its low-word propagation, branch transcription and final
-rounding are not certified by the generator. No global correct-rounding
-claim follows from any of the samples.
+Use `t=cos θ` and the binomial expansion of `cos^i θ` to change from
+powers to Chebyshev coefficients exactly. Drop orders above 11 and
+convert back with `T_(n+1)=2tT_n-T_(n-1)`. Re-expand the **difference**
+between the rational degree-19 polynomial and the stored dyadics in that
+basis. Its absolute coefficient sum bounds the total projection and
+conversion error at the actual high coordinate (`|t| <= 1`).
+At the median divide by `|t|` throughout: all even coefficients vanish,
+and for odd `i`, `|T_i(t)| <= i |t|` by the sine multiple-angle identity.
+This handles the closest neighbours without an absolute tolerance.
+
+With `u=2^-53`, the shared evaluation is
+
+```
+pair(i) = c_i + t*c_(i+1)
+four(i) = pair(i) + t²*pair(i+2)
+rest = t²*pair(2) + t⁴*(four(4) + t⁴*four(8))
+fast = RN(pair(0) + rest)
+```
+
+Each operation rounds separately. Fast uses 13 multiplies and 11 adds,
+including the two shared powers. Before final rounding, term `i` passes
+through at most `[1,2,4,5,8,9,10,11,12,13,14,15][i]` roundings,
+counting each shared power with multiplicity. The first two depths drop
+by one at the median, where adding zero is exact. The resulting bound
+is `sum(abs(c_i) ((1+u)^depth_i-1))`.
+
+Strong uses `TwoProd(t,c1)` and `TwoSum(c0,product)`; the high word
+`s` plus the two errors is exactly `c0+t*c1`. Here `1/64 <= c1 <= 1`,
+so the nonzero product is at least `2^-55`, far inside the proved domain.
+The two residuals have total magnitude at most `4u (|c0|+|c1|)`.
+With stored low words `l0,l1`, add
+`(l0 + (t*l1 + t_low*c1)) + (product_error + sum_error)` to `rest`,
+then round the sum with `s`. Allow six rounding factors on the correction
+terms (including the addition to `rest`), one more on `rest` than for
+fast. All coefficients are at most 64 in magnitude. Since `|t| <= 1`,
+no partial sum can overflow. Under gradual underflow each operation
+additionally costs at most `2^-1075` absolute. Even propagating these
+terms with a factor 128 per level over 16 levels and 64 operations and
+dividing by the smallest `|t|` costs less than `2^-900`.
+
+Write `S = (mid+h)(1+4u)/h` in the log cells. The [fast](fast_ln.md)
+log error contributes at most `(u S + 2^-65/h) max |P'|`. For the
+[strong](ln.md) logarithm, the normalized low word has magnitude at most
+`u S` in scaled coordinates and `|t_exact-t| <= 2u S < 2^-45`. The
+`t_low*c1` term recovers its linear contribution. Charge `2^-64 S |a1|`
+for the error of the unrounded expansion, `2u S` times the derivative
+bound on `P-c1*t` for the remaining variation, and `12u² S |c1|` for
+the rounded correction. The derivative bounds use the enlarged radius.
+
+`check_evaluation` checks the summed pre-final errors against a lower
+bound for the root magnitude (polynomial lower bound less root error).
+The budgets are `u/2` relative for strong and `15u/4` for fast.
+`QuantileRounding.v` proves these imply at most one and four binary64
+steps respectively, including crossings of powers of two. Reflection
+preserves distances. Neither API claims correct rounding.
+
+### Assurance boundary
+
+`Quantile.v` transcribes the entry and proves special words, index ranges,
+exact upper complement and the compensated linear identity on their stated
+domains. `QuantileResidual.v` proves the log-derivative and integration
+transfers given the derivative and anchor premises. The generator checks
+the individual polynomials, anchors and forward error majorants. The
+calculus identities, interval implementation and correspondence between
+the majorants and the IEEE operation graph are not one machine-checked
+end-to-end Coq theorem. Extraction checks the actual entry against the
+Rust corpus; it does not discharge those premises by sampling.
 
 ## Reproduction
 
@@ -131,7 +203,7 @@ claim follows from any of the samples.
 at 160 bits, then checks that both exact rounding midpoints bracket the
 root at 320 bits. The fixture includes every lower probability binade,
 cell-edge neighbours, both sides of the median and the upper endpoint,
-and 53 central regression cases. It never asks the implementation to provide an
+53 central regression cases and 12 midpoint-sensitive inputs. It never asks the implementation to provide an
 expected value. Both APIs preserve NaN bits and use the same endpoint
 logic. Slices reduce each lane separately and vectorize the polynomial
 including the compensated stages. The last singleton uses the scalar API.
@@ -139,15 +211,21 @@ including the compensated stages. The last singleton uses the scalar API.
 ```sh
 python3 generators/norm_inv.py --check
 python3 generators/norm_inv_reference.py --check
+python3 -m unittest scripts.test_quantile_certificate
 cargo test --locked -p morphiq-numerics-reference --test norm_inv --test determinism
 cargo test --locked -p morphiq-numerics-reference --all-features --test norm_inv --test determinism
 cargo run --locked --release --all-features -p morphiq-numerics-reference \
   --bin bench-norm-inv > target/quantile.csv
+cargo run --locked --release --all-features -p morphiq-numerics-reference \
+  --bin bench-norm-inv -- --sweep > target/quantile.bin
+# Test-only gmpy2 2.3.2 with MPFR 4.2.2:
+python3 scripts/bench_fast/quantile_roots.py < target/quantile.bin
+python3 scripts/bench_fast/quantile.py "$RISK" target/quantile-comparison
 ```
 
-The benchmark measures the two public tiers, not a downstream implementation.
-Use the same harness with a local consumer adapter for a replacement decision.
+The benchmark measures the two public tiers. The optional comparison
+script links the pinned consumer locally as a black-box third entry.
 `map` measures independent scalar calls, `slice` includes dispatch and
 remainders, and `chain` carries an opaque zero-masked dependency so each
 tier sees the same probabilities. Samples exclude input generation and
-allocation. The table payload is 159 × 26 binary64 words (33,072 bytes).
+allocation. The table payload is 159 × 16 binary64 words (20,352 bytes).

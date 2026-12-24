@@ -495,6 +495,10 @@ let compute op args =
        | [u; phi] -> String.concat " " (List.map show_bits
            (x_fast_random (z_of_u64 (hex u)) (z_of_u64 (hex phi))))
        | _ -> failwith "fast_random takes a unit uniform and folded angle")
+  | "norm_inv" | "fast_norm_inv" ->
+      (match args with
+       | [x] -> show_bits (x_quantile (op = "fast_norm_inv") (z_of_u64 (hex x)))
+       | _ -> failwith (op ^ " takes an input word"))
   | "fast_ln" ->
       (match args with
        | [x] -> show_bits (x_fast_ln (z_of_u64 (hex x)))

@@ -568,6 +568,25 @@ fn check_all<G: Kernel>(name: &str, xs: &[f64]) {
 }
 
 #[test]
+fn quantile_lanes_and_cascades_preserve_both_scalar_contracts() {
+    use crate::quantile::lanes::Quantile;
+    let mut xs = specials();
+    let mut rng = SplitMix64::new(0x7175_616e_7469_6c65);
+    for line in include_str!("../../../reference/fixtures/norm_inv.txt").lines() {
+        let (bits, _) = line.split_once(' ').unwrap();
+        xs.extend([
+            f64::from_bits(u64::from_str_radix(bits, 16).unwrap()),
+            unit(&mut rng),
+            f64::from_bits(rng.next_u64()),
+        ]);
+    }
+    check_all::<Quantile<false>>("norm_inv", &xs);
+    check_all::<Quantile<true>>("fast::norm_inv", &xs);
+    check_cascades::<Quantile<false>>("norm_inv", &xs);
+    check_cascades::<Quantile<true>>("fast::norm_inv", &xs);
+}
+
+#[test]
 fn exp_lanes_return_exps_bits_on_every_backend() {
     check_all::<Exp>("exp", &exp_corpus());
 }

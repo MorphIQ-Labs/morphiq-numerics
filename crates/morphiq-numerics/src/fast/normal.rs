@@ -8,7 +8,7 @@ pub(super) const MIN_MAGNITUDE: f64 = f64::from_bits((1023_u64 - 33) << 52);
 
 /// Standard-normal quantile with [`crate::normal::norm_inv`]'s special values.
 ///
-/// Uses a shorter binary64 polynomial and a bounded logarithm. The error
+/// Uses an uncompensated polynomial and a bounded logarithm. The error
 /// targets are four representable steps from the rounded root in the center
 /// (`|p - 0.5| <= 0.425`), eight elsewhere. See `docs/norm_inv.md` for
 /// the scope of the evidence. Not a correct-rounding claim.

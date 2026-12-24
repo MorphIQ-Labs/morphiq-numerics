@@ -2,10 +2,19 @@
 //! when a packet spans both tails, the center and exceptional probabilities.
 
 use super::{Reduced, evaluate, reduce, special};
-use crate::lanes::{Kernel, add_dw, mul_dw};
+use crate::lanes::{Kernel, two_prod, two_sum};
 use morphiq_numerics_arch::Simd;
 
-pub(super) struct Quantile<const FAST: bool>;
+pub(crate) struct Quantile<const FAST: bool>;
+
+#[inline(always)]
+fn gather<K: Simd>(k: K, reduced: &[Reduced; 8], field: impl Fn(&Reduced) -> f64) -> K::F {
+    let mut a = K::Array::default();
+    for (v, r) in a.as_mut().iter_mut().zip(reduced) {
+        *v = field(r);
+    }
+    k.load(a)
+}
 
 impl<const FAST: bool> Kernel for Quantile<FAST> {
     fn scalar(p: f64) -> f64 {
@@ -22,32 +31,21 @@ impl<const FAST: bool> Kernel for Quantile<FAST> {
                 *r = reduce::<FAST>(p);
             }
         }
-        let load = |field: fn(&Reduced) -> f64| {
-            let mut a = K::Array::default();
-            for (v, r) in a.as_mut().iter_mut().zip(&reduced) {
-                *v = field(r);
-            }
-            k.load(a)
+        let hi = |i: usize| gather(k, &reduced, |r| r.cell.hi[i]);
+        let t = gather(k, &reduced, |r| r.t);
+        let rest = super::remainder(k, t, hi);
+        let v = if FAST {
+            k.add(k.add(hi(0), k.mul(t, hi(1))), rest)
+        } else {
+            let (p, pe) = two_prod(k, t, hi(1));
+            let (s, se) = two_sum(k, hi(0), p);
+            let low = gather(k, &reduced, |r| r.low);
+            let c0 = gather(k, &reduced, |r| r.cell.lo[0]);
+            let c1 = gather(k, &reduced, |r| r.cell.lo[1]);
+            let lo = k.add(c0, k.add(k.mul(t, c1), k.mul(low, hi(1))));
+            let correction = k.add(lo, k.add(pe, se));
+            k.add(s, k.add(correction, rest))
         };
-        let coefficient = |i: usize, low: bool| {
-            let mut a = K::Array::default();
-            for (v, r) in a.as_mut().iter_mut().zip(&reduced) {
-                *v = if low { r.cell.lo[i] } else { r.cell.hi[i] };
-            }
-            k.load(a)
-        };
-        let t = load(|r| r.t.hi());
-        let stop = if FAST { 0 } else { 4 };
-        let mut v = super::block(k, t, |i| coefficient(i + stop, false));
-        if !FAST {
-            let arg = (t, load(|r| r.t.lo()));
-            let mut acc = (v, k.splat(0.0));
-            for i in (0..4).rev() {
-                let c = (coefficient(i, false), coefficient(i, true));
-                acc = add_dw(k, mul_dw(k, acc, arg), c);
-            }
-            v = acc.0;
-        }
         let mut out = k.store(v);
         for (y, &p) in out.as_mut().iter_mut().zip(input.as_ref()) {
             if let Some(value) = special(p) {

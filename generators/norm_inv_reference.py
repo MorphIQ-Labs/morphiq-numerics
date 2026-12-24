@@ -35,6 +35,13 @@ def root(p):
 
 
 def inputs():
+    # Inputs within 1e-5 spacings of a rounding midpoint in the MPFR
+    # sweep. Recompute their answers by erfc bisection, never by the seed.
+    for bits in (0x398dc9b877e99b97, 0x3fdcd9b5a0cf3dd9, 0x3fd5b1ba67667b0f,
+                 0x00e5da0f87b7e82f, 0x3fea7d1e5e9bb7aa, 0x10b307d845adfb2b,
+                 0x3fe80c2d23683cbe, 0x3aed9e9db64869f3, 0x3feedfb1bab029b8,
+                 0x3fe7b4c2ce637370, 0x3fe3078c598acd8a, 0x3fee6861341ea9e8):
+        yield from_bits(bits)
     # Central regression cases from a 400,000-word MPFR screen. Preserve
     # the reproducible input positions, never the other evaluator's answers.
     witnesses = {
@@ -70,6 +77,8 @@ def inputs():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("norm_inv_reference requires midpoint checks; do not run with -O")
     mp.prec = 160
     data = "".join(f"{to_bits(p):016x} {to_bits(root(p)):016x}\n"
                    for p in sorted(set(inputs())) if 0 < p < 1 and p != 0.5)
