@@ -30,6 +30,8 @@ contracts:
 
 | Fault | Required observation |
 | --- | --- |
+| Drop quantile degrees 8–11 | The strong result leaves its independently bracketed root budget |
+| Substitute the fast quantile slope | The fast result leaves its independently bracketed root budget |
 | Drop 2Sum's residual | Exact integer addition no longer equals the two components |
 | Reverse Q128's rounding comparison | A neighboring binary64 value is nearer |
 | Decrement exp's reconstruction exponent bias | Independent MPFR fixture bits differ |
@@ -70,7 +72,8 @@ fault because its square stays in the lower binade.
 The pinned `cargo-mutants --no-config --list --json --all-features` inventory
 covers both published crates. `inventory-floor.json` requires at least 10,595
 syntactic candidates in `morphiq-numerics` and 308 in `morphiq-numerics-arch`,
-with individual floors for all 75 inventoried files. The double-word operation
+with individual floors including the quantile kernel, lanes and generated
+table (76, 9 and 843 candidates respectively). The double-word operation
 sequences moved to `double_word/kernel.rs` with their 70 candidates;
 `double_word.rs` keeps the 34 of its public wrappers. Growth elsewhere cannot
 hide a missing file. Raw inventory and counts are retained with each run.
