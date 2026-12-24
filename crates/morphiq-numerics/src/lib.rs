@@ -26,14 +26,15 @@
 //!   supplies checked slice normalization with a returned error bound;
 //! - [`normal`]: `norm_pdf`, `norm_cdf`, `norm_ccdf`, `norm_cdf_centered` and
 //!   `log_norm_cdf`, with matching SIMD slice functions and proved error bounds;
+//!   `norm_inv` and `norm_inv_slice`, the standard-normal quantile;
 //!   `log_norm_pdf`, the logarithm of the standard normal
 //!   density, correctly rounded wherever its rounding test decides; and
 //!   `erfcx`, the scaled complementary error function, with `erfcx_slice`
 //!   for scalar-equivalent SIMD evaluation (see its assurance limits);
 //! - [`fast`]: explicit bounded-approximation `exp` and `exp_coarse`
-//!   (relative `2^-51` and `2^-38` for `|x| < 704`), `ln`, `erfcx`, `norm_cdf`
-//!   and `log_norm_cdf` entries with matching slices; each states its accelerated
-//!   domain and delegates other inputs to the corresponding strong API;
+//!   (relative `2^-51` and `2^-38` for `|x| < 704`), `ln`, `erfcx`, `norm_cdf`,
+//!   `norm_inv` and `log_norm_cdf` entries with matching slices and explicit
+//!   accuracy contracts;
 //!   [`fast::reduce`] provides fixed-grouped borrowed squared energies with
 //!   independent per-output certificates and explicit ordered fallback budgets,
 //!   including [`fast::reduce::complex_energy`] for borrowed native pairs and
@@ -94,6 +95,7 @@ pub mod normal;
 mod normal_distribution;
 mod q128;
 mod q256;
+mod quantile;
 pub mod random;
 pub mod reduce;
 mod sqrt;

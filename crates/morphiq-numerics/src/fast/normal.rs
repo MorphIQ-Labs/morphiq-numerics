@@ -1,10 +1,30 @@
 //! Bounded approximations assembled from Numerics' generated table kernels.
 //!
-//! IEEE/Coq entry proofs and source-bound certificates establish the per-domain
-//! error bounds below. They are not whole-domain rounding claims.
+//! IEEE/Coq entry proofs and source-bound certificates cover the forward
+//! functions. The inverse has separate evidence in `docs/norm_inv.md`.
 
 /// Exact `2^-33`, the lower magnitude screen of these approximation domains.
 pub(super) const MIN_MAGNITUDE: f64 = f64::from_bits((1023_u64 - 33) << 52);
+
+/// Standard-normal quantile with [`crate::normal::norm_inv`]'s special values.
+///
+/// Uses a shorter binary64 polynomial and a bounded logarithm. The error
+/// targets are four representable steps from the rounded root in the center
+/// (`|p - 0.5| <= 0.425`), eight elsewhere. See `docs/norm_inv.md` for
+/// the scope of the evidence. Not a correct-rounding claim.
+#[must_use]
+#[inline]
+pub fn norm_inv(p: f64) -> f64 {
+    crate::quantile::evaluate::<true>(p)
+}
+
+/// Apply [`norm_inv`] to a slice, preserving scalar result bits.
+///
+/// # Panics
+/// If the input and output lengths differ.
+pub fn norm_inv_slice(p: &[f64], out: &mut [f64]) {
+    crate::quantile::slice::<true>(p, out);
+}
 
 /// Scaled complementary error function, `exp(x²) erfc(x)`.
 ///

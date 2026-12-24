@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Generate local normal quantile polynomials from Q(P(t)) = g(t).
+
+mpmath 1.4.1, 512 bits. The log-tail recurrence loses roughly log2(y)
+bits per coefficient from cancellation. Check the resulting polynomial,
+not convergence of the recurrence (docs/norm_inv.md).
+"""
+from fractions import Fraction as F
+from pathlib import Path
+import sys
+
+from mpmath import iv, mp
+
+OUTPUT = Path(__file__).resolve().parents[1] / "crates/morphiq-numerics/src/quantile/tables.rs"
+
+
+def cells():
+    for i in range(8, 30):
+        yield (2*i + 1)/128, 1/128, False
+    yield 0.5, 1/32, False
+    for i in range(136):
+        h = 2.0**(i//16 - 4)
+        yield (33 + 2*(i % 16))*h, h, True
+
+
+def coefficients(mid, h, tail):
+    mid, h = mp.mpf(mid), mp.mpf(h)
+    b = h if tail else 0
+    q = mp.exp(-mid) if tail else mid
+    # Newton in log probability: never subtract an exponentially small
+    # number from one, even in the generator.
+    x = mp.sqrt(-2*mp.log(q))
+    if q == 0.5:
+        x = mp.mpf(0)
+    else:
+        for _ in range(12):
+            c = mp.erfc(x/mp.sqrt(2))/2
+            x += mp.log(c/q)*c*mp.sqrt(2*mp.pi)*mp.exp(x*x/2)
+    a = [x, h*(q if tail else 1)*mp.sqrt(2*mp.pi)*mp.exp(x*x/2)]
+    square = []
+    for n in range(18):
+        square.append(sum((j+1)*a[j+1]*(n-j+1)*a[n-j+1] for j in range(n+1)))
+        a.append((sum(a[j]*square[n-j] for j in range(n+1))
+                  - b*(n+1)*a[n+1])/((n+1)*(n+2)))
+    # Exact dyadics for the residual and rounding checks. No assumption
+    # about the accuracy of the Newton iteration enters those checks.
+    return [F(int(mp.nint(v*2**256)), 2**256) for v in a]
+
+
+def convolve(a, b):
+    r = [0]*(len(a)+len(b)-1)
+    for i, x in enumerate(a):
+        for j, y in enumerate(b):
+            r[i+j] += x*y
+    return r
+
+
+def interval(x):
+    return iv.mpf(x.numerator)/x.denominator
+
+
+def density(x):
+    return iv.exp(-x*x/2)/iv.sqrt(2*iv.pi)
+
+
+def survival(x):
+    """Enclose Q(x) without calling the generator's erfc or inverse."""
+    if x < 4:
+        # Integrate the alternating exponential series from 0 to x.
+        # From n=8 the magnitudes decrease; bracket by successive sums.
+        term = total = x
+        for n in range(1, 129):
+            term = -term*x*x/(2*n)
+            prev, total = total, total+term/(2*n+1)
+        return 0.5-iv.mpf([prev.a, total.b])/iv.sqrt(2*iv.pi)
+    # Laplace's continued fraction for the Mills ratio. Positive partial
+    # numerators make successive convergents alternate about the limit.
+    r = iv.mpf([0, 257])/x
+    for n in range(256, 0, -1):
+        r = n/(x+r)
+    return density(x)/(x+r)
+
+
+def check_residual(a, mid, h, tail):
+    # H = phi(P) P' / (-g'). Bound d log(H)/dt on [-1,1]
+    # via the polynomial numerator. Use absolute coefficient sums.
+    d = [i*a[i] for i in range(1, len(a))]
+    low = d[0] - sum(map(abs, d[1:]))
+    assert low > 0
+    r = [-v for v in convolve(a, convolve(d, d))]
+    for i, v in enumerate(d):
+        if i:
+            r[i-1] += i*v
+        if tail:
+            r[i] += F(h)*v
+    scale = h*(iv.exp(-mid) if tail else 1)
+    ratio = density(interval(a[0]))*interval(d[0])/scale
+    assert abs(ratio-1) < 2.0**-100
+    assert sum(map(abs, r))*2**66 < low
+    if tail:
+        # Integrate from the small-probability end, not the midpoint:
+        # the largest log cell spans many orders of magnitude.
+        assert abs(survival(interval(sum(a)))*iv.exp(mid+h)-1) < 2.0**-66
+    else:
+        assert abs(survival(interval(a[0]))-mid) < 2.0**-100
+
+
+def check_evaluation(a, high, low, mid, h, tail):
+    """Rational coefficient majorants; see docs/norm_inv.md."""
+    u = F(1, 2**53)
+
+    def rounding(i):
+        # Weighted depth of an individual monomial in block(), counting
+        # reuse of each squared argument once per factor.
+        return 2*i+1 + (3 if i >= 2 else 0)
+
+    median = mid == 0.5
+    if median:
+        assert a[0] == 0 and all(x == 0 for x in a[::2])
+    k = int(median)
+    floor = a[k] - sum(map(abs, a[k+1:]))
+    assert floor > F(1, 16)
+    if tail:
+        assert floor > 1
+    else:
+        assert sum(map(abs, a)) < F(6, 5)
+    deriv = sum(i*abs(v) for i, v in enumerate(a))
+    fast = strong = 0
+    for i, v in enumerate(a):
+        hi = F(high[i])
+        if i > 15:
+            fast += abs(v)
+        else:
+            fast += abs(v-hi) + abs(hi)*((1+u)**(rounding(i)-k)-1)
+        if i < 4:
+            assert float(hi+F(low[i])) == high[i]
+            strong += abs(v-hi-F(low[i]))
+        else:
+            strong += abs(v-hi) + abs(hi)*((1+u)**rounding(i-4)-1)
+    if tail:
+        # Fast ln: u|y| + 2^-65. Strong double-word ln: 2^-64 |y|.
+        fast += (F(mid+h)*(1+2*u)*u+F(1, 2**65))*deriv/F(h)
+        strong += F(mid+h)*(1+2*u)*F(1, 2**64)*deriv/F(h)
+    assert fast < F(13, 4)*u*floor
+    assert strong < u*floor/1024
+
+
+def generate():
+    lines = ["// Generated by generators/norm_inv.py; see docs/norm_inv.md.",
+             "use super::Cell;", "", "#[rustfmt::skip]",
+             "pub(super) static CELLS: [Cell; 159] = ["]
+    for mid, h, tail in cells():
+        a = coefficients(mid, h, tail)
+        check_residual(a, mid, h, tail)
+        high = [float(v) for v in a]
+        low = [float(v-F(w)) for v, w in zip(a[:4], high[:4])]
+        check_evaluation(a, high, low, mid, h, tail)
+        lines.append(f"    Cell {{ mid: {mid!r}, scale: {1/h!r}, hi: [")
+        for i in range(0, len(high), 4):
+            lines.append("        " + ", ".join(map(repr, high[i:i+4])) + ",")
+        lines.append("    ], lo: [" + ", ".join(map(repr, low)) + "] },")
+    return "\n".join(lines + ["];", ""])
+
+
+if __name__ == "__main__":
+    mp.prec = 512
+    iv.prec = 320
+    result = generate()
+    if sys.argv[1:] == ["--check"]:
+        if OUTPUT.read_text() != result:
+            sys.exit(f"stale {OUTPUT}")
+    elif not sys.argv[1:]:
+        OUTPUT.parent.mkdir(exist_ok=True)
+        OUTPUT.write_text(result)
+    else:
+        sys.exit("usage: norm_inv.py [--check]")
