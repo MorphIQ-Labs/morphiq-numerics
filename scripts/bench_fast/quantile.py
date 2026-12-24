@@ -20,9 +20,10 @@ def library(root, name, features):
     args = ["cargo", "build", "--locked", "--release", "--lib", "-p", name,
             "--message-format=json", *features]
     records = subprocess.check_output(args, cwd=root, text=True)
+    # rustc must locate transitive proc-macro dylibs as well as rlibs.
+    # Use Cargo's actual artifact directories, not a guessed deps/ path.
     outputs = [Path(p) for r in map(json.loads, records.splitlines())
-               if r["reason"] == "compiler-artifact" for p in r["filenames"]
-               if p.endswith(".rlib")]
+               if r["reason"] == "compiler-artifact" for p in r["filenames"]]
     crate = name.replace("-", "_")
     lib, = [p for p in outputs if p.name == f"lib{crate}.rlib"]
     return ["--extern", f"{crate}={lib}",
