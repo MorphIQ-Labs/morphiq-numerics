@@ -190,12 +190,16 @@ preserves distances. Neither API claims correct rounding.
 `Quantile.v` transcribes the entry and proves special words, index ranges,
 exact upper complement and the compensated linear identity on their stated
 domains. `QuantileResidual.v` proves the log-derivative and integration
-transfers given the derivative and anchor premises. The generator checks
-the individual polynomials, anchors and forward error majorants. The
-calculus identities, interval implementation and correspondence between
-the majorants and the IEEE operation graph are not one machine-checked
-end-to-end Coq theorem. Extraction checks the actual entry against the
-Rust corpus; it does not discharge those premises by sampling.
+transfers. `QuantileAnalytic.v` applies them to the library's defining
+Gaussian integral: it derives the survival derivative, the hazard and
+central density bounds and the residual identity. Its two root-error
+theorems take the cell's polynomial derivatives, residual bound, anchors
+and argument ranges as premises. The generator checks the individual
+polynomials, anchors and forward error majorants. Instantiating those
+premises from the generated tables and connecting the majorants to the
+IEEE operation graph are not covered by an end-to-end Coq theorem.
+Extraction checks the actual entry against the Rust corpus; it does not
+discharge those premises by sampling.
 
 ## Reproduction
 
@@ -227,5 +231,7 @@ The benchmark measures the two public tiers. The optional comparison
 script links the pinned consumer locally as a black-box third entry.
 `map` measures independent scalar calls, `slice` includes dispatch and
 remainders, and `chain` carries an opaque zero-masked dependency so each
-tier sees the same probabilities. Samples exclude input generation and
-allocation. The table payload is 159 × 16 binary64 words (20,352 bytes).
+tier sees the same probabilities. Each sample repeats the entire input
+slice until it has processed at least 2,097,152 values. Samples exclude
+input generation and allocation. The table payload is 159 × 16 binary64
+words (20,352 bytes).
