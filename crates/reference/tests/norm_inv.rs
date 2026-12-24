@@ -91,6 +91,7 @@ fn mixed_packets_and_remainders_preserve_endpoint_and_nan_bits() {
 }
 
 #[test]
+#[cfg(panic = "unwind")]
 fn length_mismatch_does_not_write() {
     for (_, slice) in ENTRIES {
         let mut out = [7.0];
