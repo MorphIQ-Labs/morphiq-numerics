@@ -175,20 +175,31 @@ transcriptions they actually import. Bivariate owns its separate extraction.
 The planner requires every kernel entry, certificate and extraction to have
 one owner. No proof or axiom allowlist is weakened by selecting a family.
 
-CI prepares identical corpora/generated proofs once. When all families are
-selected, one unsplit full gate builds and audits their shared dependencies
-once. A proper subset runs as family jobs, with separate caches keyed by
-their dependency content and pinned controls. The full gate retains its own
-cache and can restore the existing unsplit build cache. All restored builds
-are checked against the current sources and toolchain; audits always rerun.
+CI prepares identical corpora and generated proofs once. Each selected family
+has its own compiled proof cache keyed by dependency content and pinned
+controls. All restored builds are checked against the current sources and
+toolchain; audits always rerun. Jobs in the same family restore the same
+build, but only the first shard saves it.
+
+Most families run in one job. The `normal` family distributes its kernel and
+certificate audit entries round-robin across three runners, preserving repeated
+entries. Both `internal-crosscheck` runners extract the same checker. Each
+replays half the cases of each operation (up to rounding), excluding `bvn_`
+lines owned by the bivariate checker. Workers within each runner likewise
+divide cases by operation. For a local comparison, `--family NAME` still runs
+the complete family. Add `--shard N --receipt FILE` to run one numbered part
+(starting at 1); a single part does not establish family success.
+
 Known proof/certificate changes select their owning and dependent families;
 shared, toolchain, gate, removed or unclassified paths select all. Main pushes
 always select all. The required `formal (coq)` aggregate checks prerequisite
-outcomes and the exact completion evidence: one full-gate receipt for an
-all-family selection, or one receipt per selected family for a proper subset,
-including their source and corpus identities. Mixed execution evidence fails. Missing, duplicate, stale, failed or skipped selected work
-cannot pass. Prose-only handling retains the repository's narrow allowlist.
-Build/audit/extraction timings and failure logs are retained as CI artifacts.
+outcomes and exactly one receipt per planned job, including source and
+corpus identities. It compares the combined audit entries to the unsplit
+plan and requires the planned case count and SHA-256 for each replay shard.
+Missing, duplicate, stale, failed or skipped work cannot pass. Prose-only
+handling retains the repository's narrow allowlist. The `formal-logs-*`
+artifacts retain stage, assumption and replay worker timings, failures and
+the audit container's peak memory where cgroup accounting exposes it.
 
 For a reproducible cold/warm comparison, run `scripts/bench_formal.sh` in the
 same pinned Coq image. Its five arguments are the dependency archive, public

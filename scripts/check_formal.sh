@@ -46,6 +46,8 @@
 # Options:
 #   --family NAME build/audit only this family's coqdep closure and run its
 #                 owned extractions. Global binding/admission checks still run.
+#   --shard N     check just this 1-based CI partition of a split family.
+#                 Requires --receipt; a single shard is not a family gate.
 #   --plan-out FILE write the complete family ownership/dependency plan.
 #   --plan-only     assemble and plan, without compiling or claiming gate success.
 #   --receipt FILE  write a new family completion receipt (requires --family)
@@ -73,7 +75,7 @@
 #                or of one that depends on it (by coqdep), and any entry the base
 #                audit lacks; a path it does not know selects the whole audit. CI
 #                uses family selection instead. This legacy full-build option
-#                remains available locally; a push to main audits every family, each as its own job.
+#                remains available locally; a push to main audits every family.
 #
 # Runs inside the pinned Coq image (.cargo/coq-image; see the formal jobs in
 # .github/workflows/ci.yml), which provides coqc, coq_makefile and opam; the
@@ -85,6 +87,7 @@ build_only=0
 changed=
 base_audit=
 family=
+shard=0
 plan_out=
 plan_only=0
 receipt=
@@ -96,6 +99,7 @@ while [ $# -gt 0 ]; do
     --changed) changed=$(realpath "$2"); shift 2 ;;
     --base-audit) base_audit=$(realpath "$2"); shift 2 ;;
     --family) family=$2; shift 2 ;;
+    --shard) shard=$2; shift 2 ;;
     --plan-out) plan_out=$(realpath -m "$2"); shift 2 ;;
     --plan-only) plan_only=1; shift ;;
     --receipt) receipt=$(realpath -m "$2"); shift 2 ;;
@@ -118,6 +122,10 @@ if [ "$build_only" -eq 1 ] && [ -z "$build" ]; then
 fi
 if [ -n "$receipt" ] && [ -z "$family" ]; then
   echo "--receipt requires --family" >&2
+  exit 2
+fi
+if [ "$shard" != 0 ] && [ -z "$receipt" ]; then
+  echo "--shard requires --receipt" >&2
   exit 2
 fi
 if [ -n "$receipt" ] && { [ "$build_only" -eq 1 ] || [ "$plan_only" -eq 1 ] || [ -n "$changed" ] || [ -n "$base_audit" ]; }; then
@@ -155,6 +163,7 @@ else
 fi
 
 work=$(mktemp -d)
+replay=$icorpus
 memwatch=
 trap 'rm -rf "$work"; [ -n "$memwatch" ] && kill "$memwatch" 2>/dev/null; true' EXIT
 
@@ -205,6 +214,13 @@ if [ -n "$family" ] || [ -n "$plan_out" ] || [ -n "$receipt" ] || [ "$plan_only"
   set -- --src "$src" --out "$plan_out" --corpus "$corpus" --internal-corpus "$icorpus"
   [ -z "$changed" ] || set -- "$@" --changed "$changed"
   [ -z "$family" ] || set -- "$@" --family "$family"
+  if [ "$shard" != 0 ]; then
+    set -- "$@" --shard "$shard"
+    if [ "$family" = internal-crosscheck ]; then
+      replay="$work/replay.txt"
+      set -- "$@" --replay-out "$replay"
+    fi
+  fi
   python3 scripts/formal_families.py "$@"
 fi
 if [ "$plan_only" -eq 1 ]; then
@@ -346,7 +362,9 @@ while [ "$i" -lt "$kernel_chunks" ]; do
     /^Print Assumptions / { if (count++ % n == part) print; next }
     { print }
   ' "$kernel_audit_file" > "$chunk"
-  (cd "$build/gappa" && timed "kernel-audit-$i" coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../q Q -R . "" "KernelAuditPart$i.v") \
+  # The pinned Coq emits -time records on stdout with the assumption reports.
+  # Keep those diagnostics separate from the axiom comparison below.
+  (cd "$build/gappa" && timed "kernel-audit-$i" coqc -time -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../q Q -R . "" "KernelAuditPart$i.v") \
     > "$work/kernel_audit$i.log" 2> "$work/kernel_audit$i.err" &
   kernel_pids="$kernel_pids $!"
   i=$((i + 1))
@@ -366,7 +384,7 @@ if [ -e "$build/extraction/InternalCrosscheck.v" ]; then
   && timed internal-extraction coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../q Q -R ../gappa "" InternalCrosscheck.v \
   && timed internal-ocaml compile_extraction 131072 -o internalcrosscheck internalcrosscheck.mli internalcrosscheck.ml internaldriver.ml \
   && echo "extraction: running internalcrosscheck" \
-  && timed internal-corpus "$root/scripts/formal_replay.sh" ./internalcrosscheck "$icorpus") > "$work/internal_crosscheck.log" 2> "$work/internal_crosscheck.err" &
+  && timed internal-corpus "$root/scripts/formal_replay.sh" ./internalcrosscheck "$replay") > "$work/internal_crosscheck.log" 2> "$work/internal_crosscheck.err" &
 internal_crosscheck=$!
 fi
 bvn_crosscheck=
@@ -437,8 +455,20 @@ for pid in $kernel_pids; do
   i=$((i + 1))
 done
 : > "$work/kernel_audit.log"
-for log in "$work"/kernel_audit[0-9]*.log; do
-  [ -e "$log" ] && cat "$log" >> "$work/kernel_audit.log"
+i=0
+while [ "$i" -lt "$kernel_chunks" ]; do
+  # Coq truncates long names in the timing stream. Associate times with
+  # commands in execution order, without using timings as proof evidence.
+  awk '
+    FILENAME == ARGV[1] { if (/^Print Assumptions /) entry[++n] = $3; next }
+    /^Chars [0-9]+ - [0-9]+ \[.*\] [0-9.]+ secs / {
+      if ($5 ~ /^\[Print~Assumptions~/)
+        print "formal timing: assumption", entry[++k], $6, "seconds" > "/dev/stderr"
+      next
+    }
+    { print }
+  ' "$build/gappa/KernelAuditPart$i.v" "$work/kernel_audit$i.log" >> "$work/kernel_audit.log"
+  i=$((i + 1))
 done
 grep -E '^[^[:space:]]' "$work/kernel_audit.log" \
   | grep -v -E '^(Axioms:|Closed under the global context)' \
@@ -459,13 +489,20 @@ echo "kernel proofs: $kernels proved"
 if [ -n "$crosscheck" ]; then finish crosscheck "$crosscheck"; cat "$work/crosscheck.log"; fi
 if [ -n "$internal_crosscheck" ]; then finish internal_crosscheck "$internal_crosscheck"; cat "$work/internal_crosscheck.log"; fi
 if [ -n "$bvn_crosscheck" ]; then finish bvn_crosscheck "$bvn_crosscheck"; cat "$work/bvn_crosscheck.log"; fi
+if [ -r /sys/fs/cgroup/memory.peak ]; then
+  echo "formal memory: audit container peak $(cat /sys/fs/cgroup/memory.peak) bytes" >&2
+fi
 if [ "$(sha256sum formal/binding.sha256)" != "$binding_identity" ]; then
   echo "source binding changed during the formal run" >&2
   exit 1
 fi
 sha256sum --check --quiet formal/binding.sha256
 if [ -n "$receipt" ]; then
-  python3 scripts/formal_results.py receipt --plan "$plan_out" --family "$family" \
+  set -- --plan "$plan_out" --family "$family" --shard "$shard" \
     --kernel-reports "$kernels" --certificate-reports "$certificates" --out "$receipt"
+  if [ "$replay" != "$icorpus" ]; then
+    set -- "$@" --replay "$replay" "$work/internal_crosscheck.log"
+  fi
+  python3 scripts/formal_results.py receipt "$@"
 fi
-echo "formal: OK"
+if [ "$shard" = 0 ]; then echo "formal: OK"; else echo "formal shard: $family-$shard OK"; fi

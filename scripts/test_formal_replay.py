@@ -16,6 +16,7 @@ while read -r line; do
   case $line in
     *crash*) exit 3 ;;
     *drop*) continue ;;
+    *double*) cases=$((cases + 1)) ;;
     *bad*) bad=$((bad + 1)); echo "mismatch: $line" >&2 ;;
   esac
   cases=$((cases + 1))
@@ -53,10 +54,15 @@ class Replay(unittest.TestCase):
     def test_a_mismatch_in_any_part_fails(self):
         for position in range(3):
             lines = ["op 1", "op 2", "op 3"]
-            lines[position] = "bad"
+            lines[position] = "op bad"
             result = replay(lines)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("mismatch: bad", result.stderr)
+            self.assertIn("mismatch: op bad", result.stderr)
+
+    def test_opposite_count_errors_in_two_workers_cannot_cancel(self):
+        result = replay(["op drop", "op double", "op 3"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("replay count does not match", result.stderr)
 
     def test_a_dead_process_fails(self):
         result = replay(["op 1", "crash", "op 3"])

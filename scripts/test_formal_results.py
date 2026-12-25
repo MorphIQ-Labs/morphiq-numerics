@@ -1,7 +1,10 @@
 import copy
+import hashlib
+from pathlib import Path
+import tempfile
 import unittest
 
-from scripts.formal_results import aggregate, receipt, matrix, check_status
+from scripts.formal_results import aggregate, receipt, matrix, check_status, replay_evidence
 
 
 class FormalResultsTests(unittest.TestCase):
@@ -73,6 +76,59 @@ class FormalResultsTests(unittest.TestCase):
             receipt(self.plan, "a", 0, 0)
         with self.assertRaises(ValueError):
             receipt(self.plan, "a", 1, 1)
+
+    def test_split_jobs_share_only_the_family_build_and_require_exact_shard_evidence(self):
+        families = self.plan["families"]
+        families["normal"] = dict(families["a"], kernel_entries=["a", "b", "a", "c", "d", "e", "a"],
+                                  certificates=["cert1", "cert2"])
+        families["internal-crosscheck"] = dict(families["b"], kernel_entries=[], extractions=["internal"])
+        self.plan["internal_replay"] = [dict(cases=4, sha256="first"), dict(cases=4, sha256="second")]
+        self.plan["selected"] = ["normal", "internal-crosscheck"]
+        jobs = matrix(self.plan)["include"]
+        self.assertEqual(len(jobs), 5)
+        self.assertEqual(len({job["name"] for job in jobs}), 5)
+        self.assertEqual(len({(job["cache"], job["key"]) for job in jobs}), 2)
+        results = [receipt(self.plan, "normal", k, c, i)
+                   for i, (k, c) in enumerate([(3, 1), (2, 1), (2, 0)], 1)]
+        results.extend(receipt(self.plan, "internal-crosscheck", 0, 0, i, replay)
+                       for i, replay in enumerate(self.plan["internal_replay"], 1))
+        self.assertEqual(aggregate(self.plan, list(reversed(results))),
+                         dict(execution="families", families=2, kernel_entries=7, certificates=2,
+                              base_entries=0, extractions=1, internal_cases=8))
+        for index in range(len(results)):
+            with self.assertRaises(ValueError):
+                aggregate(self.plan, results[:index] + results[index + 1:])
+            with self.assertRaises(ValueError):
+                aggregate(self.plan, results + [results[index]])
+        for index, field, value in [(0, "kernel_entries", ["a", "a", "a"]), (1, "certificates", ["cert1"]),
+                                    (3, "replay", self.plan["internal_replay"][1]), (4, "inputs", {}),
+                                    (4, "shard", 0), (3, "cache_key", "stale")]:
+            bad = copy.deepcopy(results)
+            bad[index][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                aggregate(self.plan, bad)
+        with self.assertRaises(ValueError):
+            aggregate(self.plan, [receipt(self.plan, "normal", 7, 2)] + results[3:])
+        for shard in (-1, 4):
+            with self.assertRaises(ValueError):
+                receipt(self.plan, "normal", 2, 0, shard)
+        for replay in (None, self.plan["internal_replay"][1], dict(cases=3, sha256="first")):
+            with self.assertRaises(ValueError):
+                receipt(self.plan, "internal-crosscheck", 0, 0, 1, replay)
+
+    def test_replay_evidence_requires_actual_bytes_and_one_successful_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            corpus, log = Path(directory, "corpus"), Path(directory, "log")
+            corpus.write_bytes(b"x\ny\n")
+            success = "internal crosscheck: 2 cases, 0 mismatches\n"
+            log.write_text("compiling\n" + success)
+            self.assertEqual(replay_evidence(corpus, log),
+                             dict(cases=2, sha256=hashlib.sha256(b"x\ny\n").hexdigest()))
+            for invalid in ("", success * 2, success.replace("0 mismatches", "1 mismatches"),
+                            success.replace("2 cases", "0 cases")):
+                log.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    replay_evidence(corpus, log)
 
     def test_failed_cancelled_skipped_or_missing_required_job_fails(self):
         for value in ["failure", "cancelled", "skipped", ""]:

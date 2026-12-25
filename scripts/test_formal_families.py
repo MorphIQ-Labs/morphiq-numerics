@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -40,6 +42,7 @@ class FamilyPlanTests(unittest.TestCase):
             files[f"formal/extraction/{module}.v"] = ""
             files[f"formal/extraction/{driver}"] = ""
         for name in ["scripts/check_formal.sh", "scripts/formal_families.py", "scripts/formal_affected.py",
+                     "scripts/formal_results.py",
                      ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh", "scripts/formal_replay.sh",
                      "formal/axioms.expected"]:
             files[name] = "pinned"
@@ -148,6 +151,47 @@ class FamilyPlanTests(unittest.TestCase):
         self.assertEqual(ff.audit_entries((self.src / "gappa/CertificateAudit.v").read_text()), [])
         self.assertFalse((self.src / "audit/Audit.v").exists())
         self.assertEqual({p.stem for p in (self.src / "extraction").glob("*.v")}, {"BvnCrosscheck"})
+
+    def test_normal_shards_execute_the_complete_unsplit_multiset(self):
+        import shutil
+
+        plan = self.plan()
+        unit = plan["families"]["normal"] = plan["families"].pop("ln")
+        unit["kernel_entries"] = ["LnKernel." + name for name in ("a", "b", "c", "d", "b", "a", "e")]
+        kernels, certificates = [], []
+        for shard in (1, 2, 3):
+            folder = self.root / f"part-{shard}"
+            shutil.copytree(self.src, folder)
+            ff.apply_family(plan, "normal", folder, shard)
+            kernels.extend(ff.audit_entries((folder / "gappa/KernelAudit.v").read_text()))
+            certificates.extend(ff.audit_entries((folder / "gappa/CertificateAudit.v").read_text()))
+        self.assertCountEqual(kernels, unit["kernel_entries"])
+        self.assertEqual(certificates, ["ln_bound.l1"])
+        ff.apply_family(plan, "normal", self.src)
+        self.assertEqual(ff.audit_entries((self.src / "gappa/KernelAudit.v").read_text()), unit["kernel_entries"])
+
+    def test_replay_preserves_bytes_and_multiplicity_and_balances_each_operation(self):
+        corpus = self.root / "internal.txt"
+        lines = [b"slow 1\n", b"fast 0\n", b"slow 2\n", b"bvn_skip 4\n",
+                 b"fast 1\n", b"slow 1\n", b"fast 1\n", b"slow 3\n"]
+        corpus.write_bytes(b"".join(lines))
+        expected = ff.partition_replay(corpus)
+        combined = []
+        for shard in (1, 2):
+            output = io.BytesIO()
+            self.assertEqual(ff.partition_replay(corpus, shard, output), expected)
+            data = output.getvalue()
+            part = data.splitlines(keepends=True)
+            self.assertEqual(sum(line.startswith(b"slow ") for line in part), 2)
+            self.assertEqual(expected[shard - 1], dict(cases=len(part), sha256=hashlib.sha256(data).hexdigest()))
+            combined.extend(part)
+        self.assertCountEqual(combined, [line for line in lines if not line.startswith(b"bvn_")])
+        for invalid in (0, -1, 3):
+            with self.assertRaises(ValueError):
+                ff.partition_replay(corpus, invalid, io.BytesIO())
+        corpus.write_bytes(b"bvn_skip 1\nslow 1\n")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            ff.partition_replay(corpus)
 
     def test_audit_parser_preserves_repeated_reports_and_rejects_executable_commands(self):
         self.assertEqual(ff.audit_entries("(* nested (* comment *) *)\nRequire A\n B.\nPrint Assumptions A.ok."), ["A.ok"])

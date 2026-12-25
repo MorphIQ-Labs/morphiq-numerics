@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Replays a cross-check corpus through an extracted checker in parallel
 # processes, for scripts/check_formal.sh. Every line is independent, so the
-# lines are dealt round-robin to one part per job and each part is checked by
+# lines of each operation are dealt round-robin to local workers and each part is checked by
 # its own process. The bivariate lines belong to another checker and are left
 # out here, as the checker itself leaves them out.
 #
@@ -21,16 +21,22 @@ corpus=$(realpath "$2")
 jobs=${FORMAL_REPLAY_JOBS:-$(nproc)}
 [ "$jobs" -ge 1 ] || { echo "FORMAL_REPLAY_JOBS must be at least 1" >&2; exit 2; }
 
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/formal-replay.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 lines=$(awk -v n="$jobs" -v dir="$work" '
-  !/^bvn_/ { print > (dir "/part" (count % n)); count++ }
+  !/^bvn_/ { print > (dir "/part" (seen[$1]++ % n)); count++ }
   END { print count + 0 }' "$corpus")
 [ "$lines" -gt 0 ] || { echo "$corpus: no cases to replay" >&2; exit 1; }
 
 pids=
 for part in "$work"/part*; do
-  "$checker" "$part" > "$part.log" 2> "$part.err" &
+  (
+    started=$(date +%s)
+    rc=0
+    "$checker" "$part" || rc=$?
+    echo "formal timing: replay ${part##*/} $(( $(date +%s) - started )) seconds (exit $rc)" >&2
+    exit "$rc"
+  ) > "$part.log" 2> "$part.err" &
   pids="$pids $!:$part"
 done
 status=0
@@ -45,6 +51,10 @@ for entry in $pids; do
     echo "a replay process reported no case count" >&2
     status=1
     continue
+  fi
+  if [ "$(printf '%s\n' "$counts" | wc -l)" -ne 1 ] || [ "${counts% *}" -ne "$(wc -l < "$part")" ]; then
+    echo "replay count does not match ${part##*/}" >&2
+    status=1
   fi
   cases=$((cases + ${counts% *}))
   mismatches=$((mismatches + ${counts#* }))
