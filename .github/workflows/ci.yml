@@ -107,7 +107,7 @@ jobs:
       - name: Release archives and external consumers work without the workspace
         if: ${{ steps.prose.outputs.prose_only != 'true' }}
         run: |
-          python3 -m unittest scripts.test_packages
+          python3 -m unittest scripts.test_packages scripts.test_publication
           python3 scripts/check_packages.py
       - name: The library depends only on the mandatory first-party arch crate
         # Target independence and clean provenance rest on the library being
@@ -524,8 +524,8 @@ jobs:
 
   # Formal families own an exact partition of audit entries and extractions.
   # coqdep supplies build closures and selection; unclassified paths select all.
-  # All families use one unsplit gate to avoid duplicate builds/audit traversal.
-  # Proper subsets use family jobs. The required aggregate checks job results
+  # Split only the normal audits and internal replay, not proof ownership.
+  # The required aggregate checks job results
   # AND exact receipts, so failed/skipped/missing work cannot pass.
   formal-plan:
     name: formal / plan
@@ -673,8 +673,7 @@ jobs:
     # prevents their skips from suppressing this successful planner's work.
     if: ${{ !cancelled() && needs.formal-plan.result == 'success' && needs.formal-plan.outputs.affected == 'true' }}
     runs-on: ubuntu-24.04
-    # One job per selected family; the whole-gate job took 179 minutes cold and
-    # grew past this limit as lane families were added.
+    # The 13 families occupy 16 slots when all are selected.
     timeout-minutes: 240
     defaults:
       run:
@@ -686,6 +685,7 @@ jobs:
     env:
       FORMAL_FAMILY: ${{ matrix.family }}
       FORMAL_NAME: ${{ matrix.name }}
+      FORMAL_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -712,10 +712,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/formal-build"
           rm -f "$RUNNER_TEMP/formal-build/.built"
           chmod -R a+rwX "$RUNNER_TEMP/formal-build"
-          args=()
-          if [ -n "$FORMAL_FAMILY" ]; then args=(--family "$FORMAL_FAMILY"); fi
           docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP:/t" -w /w "$(cat .cargo/coq-image)" \
-            ./scripts/check_formal.sh "${args[@]}" --build-only \
+            ./scripts/check_formal.sh --family "$FORMAL_FAMILY" --build-only \
             --deps /t/coq-deps/coq-deps.tar.gz --build /t/formal-build \
             target/crosscheck.txt target/internal-crosscheck.txt target/gappa-proofs 2>&1 | tee target/formal-build.log
       - name: Was the proof build completed
@@ -723,7 +721,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outputs.cache-hit != 'true' }}
         run: if [ -e "$RUNNER_TEMP/formal-build/.built" ]; then echo "built=true" >> "$GITHUB_OUTPUT"; fi
       - name: Save compiled proofs before running audits
-        if: ${{ !cancelled() && steps.built.outputs.built == 'true' }}
+        # All siblings build the same closure. Only one writes its cache.
+        if: ${{ !cancelled() && matrix.shard <= 1 && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/formal-build
@@ -732,10 +731,8 @@ jobs:
         run: |
           mkdir -p target/formal-result
           chmod a+rwx target/formal-result
-          args=()
-          if [ -n "$FORMAL_FAMILY" ]; then args=(--family "$FORMAL_FAMILY"); fi
           docker run --rm -v "$PWD:/w:ro" -v "$PWD/target/formal-result:/result" -v "$RUNNER_TEMP:/t" -w /w "$(cat .cargo/coq-image)" \
-            ./scripts/check_formal.sh "${args[@]}" \
+            ./scripts/check_formal.sh --family "$FORMAL_FAMILY" --shard "$FORMAL_SHARD" \
             --deps /t/coq-deps/coq-deps.tar.gz --build /t/formal-build \
             --plan-out /result/actual-plan.json --receipt "/result/$FORMAL_NAME.json" \
             target/crosscheck.txt target/internal-crosscheck.txt target/gappa-proofs 2>&1 | tee target/formal-audit.log
@@ -779,7 +776,8 @@ jobs:
         if: needs.formal-plan.outputs.affected == 'true'
         with:
           pattern: formal-receipt-*
-          merge-multiple: true
+          # Separate directories prevent equal filenames masking duplicates.
+          merge-multiple: false
           path: target/formal-receipts
       - name: Verify every selected check completed against the planned inputs
         if: needs.formal-plan.outputs.affected == 'true'

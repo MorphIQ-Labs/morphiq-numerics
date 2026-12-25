@@ -99,8 +99,8 @@ cargo update --manifest-path fuzz/Cargo.toml --workspace
 ./scripts/check_fuzz_licenses.sh
 ```
 
-Until 0.1 a release is a git tag only (`v0.0.N`); 0.1.0 is reserved for the
-first crates.io release ([#90](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/90)).
+Releases before 0.1 are git tags only (`v0.0.N`). Starting with 0.1.0,
+both crates use the same [registry release](#registry-publication) version.
 
 ## License
 
@@ -125,31 +125,34 @@ default, `std`, `simd` and combined features and builds dependency documentation
 with warnings denied. The receipt records the source commit and SHA-256 of
 each archive. Numerical and performance qualification remain separate.
 
-### First publication
+### Registry publication
 
-Release-plz owns the shared tag and GitHub release. The manual
-[`publish.yml`](.github/workflows/publish.yml) workflow is restricted to
-0.1.0. Merging the release PR does not upload packages.
+Release-plz owns the shared tag and GitHub release. Configure crates.io
+[Trusted Publishing](https://crates.io/docs/trusted-publishing) on **both**
+crates for `MorphIQ-Labs/morphiq-numerics`, workflow `publish.yml`, environment
+`crates-io`. Restrict that GitHub environment to `main` with no required
+deployment reviewers. Revoke the initial publication token and remove its
+environment secret; the workflow uses only short-lived OIDC credentials.
 
-1. Review the release PR and its package checks. After the owner merges,
-   wait for release-plz to create `v0.1.0` and for CI on that commit to pass.
-2. Verify both crate names and the publishing account on crates.io. Store a
-   short-lived token with permission to publish new crates as the
-   `CARGO_REGISTRY_TOKEN` secret **only** in the `crates-io` environment.
-   Restrict that environment to `main` and require the owner's approval.
-3. Dispatch `gh workflow run publish.yml --ref main`. The verification job
-   checks the tag against main history, the accepted inventory and post-merge
-   CI. Review the tagged commit and archive hashes before approving deployment.
-   Cargo records the squash commit in the archives, so their hashes change
-   from the PR. The publishing job must reproduce the tagged receipt.
-4. Approval authorizes Cargo to publish both crates in dependency order.
-   Verify both versions, checksums and owners on crates.io. If interrupted,
-   inspect the registry before taking further action. An upload can succeed
-   even when Cargo times out waiting for the index.
-5. Revoke the bootstrap token and remove the environment secret. Configure
-   [Trusted Publishing](https://crates.io/docs/trusted-publishing) for each
-   crate with this repository, workflow and environment. A reviewed switch
-   to job-scoped OIDC authentication is required for subsequent releases.
+1. Review numerical qualification and package checks before merging the
+   release PR. **The owner's merge is the only approval.** After `ci` and
+   `release` succeed on a push to `main`, [publish.yml](.github/workflows/publish.yml)
+   checks that push's workspace version. If both crates already exist at that
+   version it stops. A later push can pick up an
+   unpublished version, but only the matching `vX.Y.Z` commit is packaged.
+2. Verification requires that tag in the push's history, the merged release-plz
+   PR and successful `main` push CI for the tagged commit. The verification
+   job records the tagged archive hashes. They differ from the PR's hashes
+   because Cargo records the squash commit in the archives.
+3. The publishing job automatically reproduces the tagged receipt, obtains
+   a temporary token and publishes the architecture dependency before the library.
+
+If interrupted, inspect the registry first: an upload can succeed even when
+Cargo times out waiting for the index. A partial publication stops the workflow
+for owner investigation. If neither crate was uploaded, retry with
+`gh workflow run publish.yml --ref main -f version=X.Y.Z` (omit `-f version=X.Y.Z`
+for the current workspace version). The merged release PR, tag, post-merge CI
+and package checks are still required.
 
 ## Formal families
 
@@ -172,20 +175,31 @@ transcriptions they actually import. Bivariate owns its separate extraction.
 The planner requires every kernel entry, certificate and extraction to have
 one owner. No proof or axiom allowlist is weakened by selecting a family.
 
-CI prepares identical corpora/generated proofs once. When all families are
-selected, one unsplit full gate builds and audits their shared dependencies
-once. A proper subset runs as family jobs, with separate caches keyed by
-their dependency content and pinned controls. The full gate retains its own
-cache and can restore the existing unsplit build cache. All restored builds
-are checked against the current sources and toolchain; audits always rerun.
+CI prepares identical corpora and generated proofs once. Each selected family
+has its own compiled proof cache keyed by dependency content and pinned
+controls. All restored builds are checked against the current sources and
+toolchain; audits always rerun. Jobs in the same family restore the same
+build, but only the first shard saves it.
+
+Most families run in one job. The `normal` family distributes its kernel and
+certificate audit entries round-robin across three runners, preserving repeated
+entries. Both `internal-crosscheck` runners extract the same checker. Each
+replays half the cases of each operation (up to rounding), excluding `bvn_`
+lines owned by the bivariate checker. Workers within each runner likewise
+divide cases by operation. For a local comparison, `--family NAME` still runs
+the complete family. Add `--shard N --receipt FILE` to run one numbered part
+(starting at 1); a single part does not establish family success.
+
 Known proof/certificate changes select their owning and dependent families;
 shared, toolchain, gate, removed or unclassified paths select all. Main pushes
 always select all. The required `formal (coq)` aggregate checks prerequisite
-outcomes and the exact completion evidence: one full-gate receipt for an
-all-family selection, or one receipt per selected family for a proper subset,
-including their source and corpus identities. Mixed execution evidence fails. Missing, duplicate, stale, failed or skipped selected work
-cannot pass. Prose-only handling retains the repository's narrow allowlist.
-Build/audit/extraction timings and failure logs are retained as CI artifacts.
+outcomes and exactly one receipt per planned job, including source and
+corpus identities. It compares the combined audit entries to the unsplit
+plan and requires the planned case count and SHA-256 for each replay shard.
+Missing, duplicate, stale, failed or skipped work cannot pass. Prose-only
+handling retains the repository's narrow allowlist. The `formal-logs-*`
+artifacts retain stage, assumption and replay worker timings, failures and
+the audit container's peak memory where cgroup accounting exposes it.
 
 For a reproducible cold/warm comparison, run `scripts/bench_formal.sh` in the
 same pinned Coq image. Its five arguments are the dependency archive, public
