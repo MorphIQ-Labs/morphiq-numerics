@@ -14,6 +14,27 @@
 
 pub use crate::log_norm_pdf::log_norm_pdf;
 
+/// Standard-normal quantile of the exact binary64 probability `p`.
+///
+/// Both signed zeros return negative infinity, one returns positive infinity
+/// and one half returns positive zero. NaNs keep their bits. Other inputs
+/// outside `[0, 1]` return the canonical quiet NaN. The interior target is
+/// at most one representable step from the rounded root, not correct rounding.
+/// See `docs/norm_inv.md` for the scope of the evidence.
+#[must_use]
+#[inline]
+pub fn norm_inv(p: f64) -> f64 {
+    crate::quantile::evaluate::<false>(p)
+}
+
+/// Apply [`norm_inv`] to a slice, preserving scalar result bits.
+///
+/// # Panics
+/// If the input and output lengths differ.
+pub fn norm_inv_slice(p: &[f64], out: &mut [f64]) {
+    crate::quantile::slice::<false>(p, out);
+}
+
 /// The scaled complementary error function.
 pub use crate::erfcx::erfcx;
 

@@ -1,0 +1,9 @@
+--- a/crates/morphiq-numerics/src/quantile/mod.rs
++++ b/crates/morphiq-numerics/src/quantile/mod.rs
+@@ -118,5 +118,5 @@
+     };
+     let rest = remainder(Scalar::new(), t, |i| cell.hi[i]);
+     let v = if FAST {
+-        (cell.hi[0] + t * cell.hi[1]) + rest
++        (cell.hi[0] + t * cell.hi[2]) + rest
+     } else {

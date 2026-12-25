@@ -280,14 +280,16 @@ if [ "$build_only" -eq 1 ]; then
   exit 0
 fi
 
-# The pinned OCaml Flambda compiler recursively walks the extracted module's
-# top-level expressions. The complete erfcx entry exceeds even 32 MiB on
-# Linux; reserve 60 MiB, verified with the pinned compiler and below macOS's
-# 64 MiB hard limit. This applies to both extractions
-# and is scoped to the compiler, not the proof auditors or corpus executables.
+# Flambda walks the extracted top-level expressions recursively. The
+# internal module with the quantile table overflows 60 MiB on Linux.
+# Give only that compiler invocation 128 MiB in the pinned Linux image.
+# Keep the smaller limit for native macOS (64 MiB hard limit), the public
+# entry and bivariate extraction. The corpus processes inherit neither.
 compile_extraction() (
-  echo "extraction: compiling $*"
-  ulimit -s 61440 || exit 1
+  stack_kib=$1; shift
+  if [ "$(uname -s)" = Darwin ]; then stack_kib=61440; fi
+  echo "extraction: compiling $* (stack $stack_kib KiB)"
+  ulimit -S -s "$stack_kib" || exit 1
   exec ocamlfind ocamlopt "$@"
 )
 
@@ -353,7 +355,7 @@ crosscheck=
 if [ -e "$build/extraction/Crosscheck.v" ]; then
 (cd "$build/extraction" \
   && timed public-extraction coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../gappa "" Crosscheck.v \
-  && timed public-ocaml compile_extraction -o crosscheck crosscheck.mli crosscheck.ml driver.ml \
+  && timed public-ocaml compile_extraction 61440 -o crosscheck crosscheck.mli crosscheck.ml driver.ml \
   && echo "extraction: running crosscheck" \
   && timed public-corpus ./crosscheck "$corpus") > "$work/crosscheck.log" 2> "$work/crosscheck.err" &
 crosscheck=$!
@@ -362,7 +364,7 @@ internal_crosscheck=
 if [ -e "$build/extraction/InternalCrosscheck.v" ]; then
 (cd "$build/extraction" \
   && timed internal-extraction coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../q Q -R ../gappa "" InternalCrosscheck.v \
-  && timed internal-ocaml compile_extraction -o internalcrosscheck internalcrosscheck.mli internalcrosscheck.ml internaldriver.ml \
+  && timed internal-ocaml compile_extraction 131072 -o internalcrosscheck internalcrosscheck.mli internalcrosscheck.ml internaldriver.ml \
   && echo "extraction: running internalcrosscheck" \
   && timed internal-corpus "$root/scripts/formal_replay.sh" ./internalcrosscheck "$icorpus") > "$work/internal_crosscheck.log" 2> "$work/internal_crosscheck.err" &
 internal_crosscheck=$!
@@ -371,7 +373,7 @@ bvn_crosscheck=
 if [ -e "$build/extraction/BvnCrosscheck.v" ]; then
 (cd "$build/extraction" \
   && timed bvn-extraction coqc -R ../double-word Double -R ../binary64 Binary64 -R ../two-prod "" -R ../gappa "" BvnCrosscheck.v \
-  && timed bvn-ocaml compile_extraction -o bvncrosscheck bvncrosscheck.mli bvncrosscheck.ml bvndriver.ml \
+  && timed bvn-ocaml compile_extraction 61440 -o bvncrosscheck bvncrosscheck.mli bvncrosscheck.ml bvndriver.ml \
   && echo "extraction: running bvncrosscheck" \
   && timed bvn-corpus ./bvncrosscheck "$icorpus") > "$work/bvn_crosscheck.log" 2> "$work/bvn_crosscheck.err" &
 bvn_crosscheck=$!

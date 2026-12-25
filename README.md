@@ -57,6 +57,7 @@ assurance limits.
 | --- | --- |
 | `elementary` | `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `sin`, `cos`, `sincos`, `tan`, `sqrt`, `asin`, `asinh`, `atan2`; correct rounding on the established domains, stated bounds elsewhere. See the [API and derivation links](crates/morphiq-numerics/src/elementary.rs). |
 | `normal` | Density, CDF, complementary and centered CDF, log-density, log-CDF, and scaled complementary error function `erfcx`; accepted rounding tests are correctly rounded, with bounded fallbacks. [Normal family](docs/normal.md), [log-density](docs/log_norm_pdf.md), [erfcx](docs/erfcx.md). |
+| `normal` and `fast::normal` | Standard-normal [quantiles](docs/norm_inv.md) (`norm_inv`, `norm_inv_slice`): compensated and explicit fast tiers, including subnormal probabilities. Not a correct-rounding guarantee. |
 | `fast` | Explicit bounded `exp`, `exp_coarse`, `ln`, `erfcx`, `norm_cdf`, and `log_norm_cdf`, each with a matching slice API. [Domains and bounds](docs/fast.md). `fast::random` adds deterministic bounded normal pairs and slices ([contract](docs/fast_random.md)). |
 | `bivariate_normal` | Bivariate normal CDF, bounded and batched forms, and a reusable per-correlation evaluator; an absolute error contract with explicit tail limitations. [Contract](docs/bivariate_normal.md). |
 | `log_space` | Log-sums, log-differences, paired operations, and checked log-weight normalization with a returned error bound. [Arithmetic](docs/log_space.md), [normalization](docs/log_normalize.md). |

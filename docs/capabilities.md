@@ -67,6 +67,16 @@ Each function but `log_norm_pdf` has a `_slice` form.
 | `norm_pdf`, `norm_cdf`, `norm_ccdf`, `norm_cdf_centered`, `log_norm_cdf` ([normal.md](normal.md)) | `f(x)(1 + d) + a` with the per-function, per-domain bounds of the document; the CDF is the rounding of a value within `2^−112` of `Φ`, relatively | proved | not claimed correctly rounded |
 | `log_norm_pdf` ([log_norm_pdf.md](log_norm_pdf.md)) | for finite inputs, correctly rounded when `abs(x) < 2^−27`, `abs(x) > 2^500` or the rounding test decides | proved | within `(1/2 + 2^−50)` ulp throughout `2^−27 ≤ abs(x) ≤ 2^500` |
 
+## Standard-normal quantiles
+
+Both `normal::norm_inv` and `fast::normal::norm_inv` have bit-identical
+`_slice` forms. The [quantile derivation](norm_inv.md#assurance-boundary)
+distinguishes the proved transfer lemmas, generated cell checks and tested
+implementation. The strong target is one binary64 step from the rounded
+root. The fast target is four steps for `abs(p - 0.5) <= 0.425` and eight
+elsewhere. The bounds refer to the original binary64 probability. Both
+tiers handle the endpoints and median exactly and preserve NaN words.
+
 ## `fast`: explicit bounded approximations
 
 Separate contracts from the functions above; a `fast` function and its strong

@@ -1,0 +1,9 @@
+--- a/crates/morphiq-numerics/src/quantile/mod.rs
++++ b/crates/morphiq-numerics/src/quantile/mod.rs
+@@ -108,5 +108,5 @@
+     let p10 = k.add(c(10), k.mul(t, c(11)));
+     let lower = k.add(p4, k.mul(t2, p6));
+     let upper = k.add(p8, k.mul(t2, p10));
+-    k.add(k.mul(t2, p2), k.mul(t4, k.add(lower, k.mul(t4, upper))))
++    k.add(k.mul(t2, p2), k.mul(t4, lower))
+ }

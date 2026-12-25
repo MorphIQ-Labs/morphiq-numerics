@@ -2,6 +2,30 @@
   "schema": 1,
   "mutations": [
     {
+      "id": "quantile-dropped-upper-block",
+      "category": "dropped-error-term",
+      "source": "crates/morphiq-numerics/src/quantile/mod.rs",
+      "patch": "patches/quantile-dropped-upper-block.patch",
+      "derivation": "docs/norm_inv.md",
+      "reason": "Omit degrees 8 through 11. A rounded root bracket must reject the truncation, not just a scalar-versus-lane comparison.",
+      "package": "morphiq-numerics-reference",
+      "target": "norm_inv",
+      "test": "roots_match_independent_midpoint_brackets",
+      "failure_contains": "tier 0, p="
+    },
+    {
+      "id": "quantile-fast-wrong-slope",
+      "category": "perturbed-constant",
+      "source": "crates/morphiq-numerics/src/quantile/mod.rs",
+      "patch": "patches/quantile-fast-wrong-slope.patch",
+      "derivation": "docs/norm_inv.md",
+      "reason": "Read the quadratic coefficient in place of the linear one only on the fast path. The fast root error itself must reject the result.",
+      "package": "morphiq-numerics-reference",
+      "target": "norm_inv",
+      "test": "roots_match_independent_midpoint_brackets",
+      "failure_contains": "tier 1, p="
+    },
+    {
       "id": "borrowed-energy-ordered-substitution",
       "category": "changed-reduction-graph",
       "source": "crates/morphiq-numerics/src/fast/reduce.rs",

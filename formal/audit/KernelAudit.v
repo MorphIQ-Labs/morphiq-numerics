@@ -7,6 +7,56 @@
 Require ExpTables ExpReduction ExpFast ExpAccurate ExpSmall LnTables LnTableCheck LnReduction LnAccurate.
 Require TableCheck ExpStageTables ExpStageReduction ExpStageA ExpStageB.
 Require Ln1pTables Ln1pApprox Ln1pReduction Ln1pTest Ln1pStageH Ln1pStageB Ln1pScreen Ln1p.
+Require Quantile QuantileRounding QuantileResidual QuantileAnalytic.
+Require QuantileAnchorTable QuantileBounds QuantileCells QuantileCompose.
+Require QuantileEntry QuantileIEEE QuantileIndex QuantileIntervals.
+Require QuantileMagnitude QuantileNegative QuantilePolynomial QuantileProjection.
+Require QuantileReduction QuantileReplay QuantileRoot QuantileShift.
+Require QuantileShape QuantileLog.
+
+Print Assumptions Quantile.quantile_special.
+Print Assumptions Quantile.quantile_nan.
+Print Assumptions Quantile.quantile_outside.
+Print Assumptions Quantile.quantile_upper_exact.
+Print Assumptions Quantile.quantile_center_index_ok.
+Print Assumptions Quantile.quantile_center_bins.
+Print Assumptions Quantile.quantile_log_index_ok.
+Print Assumptions Quantile.quantile_linear_exact.
+Print Assumptions QuantileRounding.quantile_strong_steps.
+Print Assumptions QuantileRounding.quantile_fast_steps.
+Print Assumptions QuantileResidual.quantile_residual_transfer.
+Print Assumptions QuantileResidual.quantile_tail_transfer.
+Print Assumptions QuantileResidual.quantile_center_transfer.
+Print Assumptions QuantileResidual.quantile_root_transfer.
+Print Assumptions QuantileResidual.quantile_log_probability.
+Print Assumptions QuantileAnalytic.quantile_survival_derivative.
+Print Assumptions QuantileAnalytic.quantile_polynomial_transfer.
+Print Assumptions QuantileAnalytic.quantile_center_error.
+Print Assumptions QuantileAnalytic.quantile_tail_error.
+Print Assumptions QuantileAnchorTable.quantile_anchors.
+Print Assumptions QuantileBounds.quantile_table_check.
+Print Assumptions QuantileCells.quantile_input_ok.
+Print Assumptions QuantileCells.quantile_cell_steps.
+Print Assumptions QuantileCompose.quantile_log_steps.
+Print Assumptions QuantileCompose.quantile_direct_steps.
+Print Assumptions QuantileEntry.quantile_entry_ok.
+Print Assumptions QuantileIEEE.quantile_rest_ok.
+Print Assumptions QuantileIEEE.quantile_fast_eval.
+Print Assumptions QuantileIEEE.quantile_strong_eval.
+Print Assumptions QuantileIndex.quantile_index_ok.
+Print Assumptions QuantileIntervals.quantile_interval_check.
+Print Assumptions QuantileMagnitude.quantile_magnitude_ok.
+Print Assumptions QuantileNegative.quantile_reject_missing_low.
+Print Assumptions QuantileNegative.quantile_reject_residual.
+Print Assumptions QuantileNegative.quantile_reject_shifted_endpoint.
+Print Assumptions QuantilePolynomial.quantile_residual_ok.
+Print Assumptions QuantileProjection.quantile_projection_ok.
+Print Assumptions QuantileReduction.quantile_reduction_ok.
+Print Assumptions QuantileReplay.quantile_witness_residual.
+Print Assumptions QuantileRoot.quantile_root_exists.
+Print Assumptions QuantileShift.quantile_shift_ok.
+Print Assumptions QuantileShape.quantile_shape_check.
+Print Assumptions QuantileLog.qlog_error.
 
 Print Assumptions ExpTables.exp_l_split.
 Print Assumptions ExpTables.exp_poly_approx.

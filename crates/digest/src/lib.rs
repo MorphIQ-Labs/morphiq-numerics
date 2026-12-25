@@ -1172,8 +1172,60 @@ pub fn corpus_digest() -> [u8; 32] {
     energy_section(&mut r);
     reduction_batch_section(&mut r);
     fast_reduction_section(&mut r);
+    quantile_section(&mut r);
 
     r.0.finalize().into()
+}
+
+fn quantile_section(r: &mut Recorder) {
+    use morphiq_numerics::{fast, normal};
+    type Scalar = fn(f64) -> f64;
+    type Slice = fn(&[f64], &mut [f64]);
+    for (name, scalar, slice) in [
+        (
+            "norm_inv",
+            normal::norm_inv as Scalar,
+            normal::norm_inv_slice as Slice,
+        ),
+        (
+            "fast::norm_inv",
+            fast::normal::norm_inv,
+            fast::normal::norm_inv_slice,
+        ),
+    ] {
+        r.label(name);
+        let mut words = Words::new(36);
+        for e in 0..1023 {
+            let p = f64::from_bits((e << 52) | (words.next_word() >> 12));
+            r.f64(scalar(p));
+        }
+        let inputs = [
+            0.5,
+            f64::from_bits(1),
+            0.125,
+            -0.0,
+            1.0_f64.next_down(),
+            0.5_f64.next_up(),
+            -1.0,
+            0.125_f64.next_down(),
+            1.0,
+            0.75,
+            f64::from_bits(0xfff8_0000_0000_0123),
+            f64::MIN_POSITIVE,
+            0.3125,
+            0.5_f64.next_down(),
+            0.01,
+            0.99,
+            0.0,
+        ];
+        for n in 0..=inputs.len() {
+            let mut out = [0.0; 17];
+            slice(&inputs[..n], &mut out[..n]);
+            for &y in &out[..n] {
+                r.f64(y);
+            }
+        }
+    }
 }
 
 fn fast_reduction_section(r: &mut Recorder) {

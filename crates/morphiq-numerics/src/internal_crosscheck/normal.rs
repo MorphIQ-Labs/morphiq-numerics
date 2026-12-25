@@ -9,6 +9,7 @@ use std::string::String;
 use std::vec::Vec;
 
 pub(super) fn write(out: &mut String) {
+    write_quantiles(out);
     let mut rng = SplitMix64::new(0x6e6f_726d_636f_7101);
     let mut central = Vec::new();
     for x in [
@@ -692,6 +693,31 @@ fn write_density_fast(out: &mut String, x: f64) {
         super::opt(normal_distribution::fast_decide(Operation::Pdf, x))
     )
     .unwrap();
+}
+
+fn write_quantiles(out: &mut String) {
+    let fixture = include_str!("../../../reference/fixtures/norm_inv.txt")
+        .lines()
+        .map(|line| u64::from_str_radix(line.split_once(' ').unwrap().0, 16).unwrap());
+    let edges = [
+        0.0,
+        -0.0,
+        0.5,
+        1.0,
+        -1.0,
+        1.0_f64.next_up(),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0042),
+    ];
+    for bits in fixture.chain(edges.map(f64::to_bits)) {
+        let p = f64::from_bits(bits);
+        let strong = crate::normal::norm_inv(p).to_bits();
+        let fast = crate::fast::normal::norm_inv(p).to_bits();
+        writeln!(out, "norm_inv {bits:016x} : {strong:016x}").unwrap();
+        writeln!(out, "fast_norm_inv {bits:016x} : {fast:016x}").unwrap();
+    }
 }
 
 fn write_public_entries(out: &mut String, x: f64) {
