@@ -36,7 +36,11 @@ def published(crate, version):
 
 
 def select_release(push_sha, version):
-    # A workflow_run checkout is main at dispatch time, not necessarily the push.
+    # Dispatch inputs are untrusted. Never pass a Git expression or a query
+    # parameter in place of the original main push's full commit ID.
+    if push_sha and (version or not re.fullmatch(r"[0-9a-f]{40}", push_sha)):
+        raise ValueError("Expected a full main push SHA without a version override")
+    # The dispatch checkout can be newer than the push that passed CI.
     revision = push_sha or "HEAD"
     if push_sha:
         git("merge-base", "--is-ancestor", push_sha, "HEAD")
