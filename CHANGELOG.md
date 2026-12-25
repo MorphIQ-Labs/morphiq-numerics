@@ -10,6 +10,16 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.0...v0.1.1) - 2026-12-25
+
+### Added
+
+- *(normal)* add strong and fast scalar and SIMD normal quantiles ([#464](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/464))
+
+### Other
+
+- add morphiqlabs.com homepage metadata and README links ([#462](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/462))
+
 ## [0.1.0](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.0.38...v0.1.0) - 2026-12-22
 
 ### Other
