@@ -1,0 +1,30 @@
+# crates.io does not accept workflow_run for OIDC. This job only signals the
+# main-branch publisher. Never check out upstream code or consume its artifacts.
+name: Request crates.io publication
+
+on:
+  workflow_run:
+    workflows: [ci, release]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'MorphIQ-Labs/morphiq-numerics' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Request independent verification of the main push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          : "${PUSH_SHA:?Missing upstream push SHA}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/dispatches" \
+            -f ref=main -f "inputs[push_sha]=$PUSH_SHA"

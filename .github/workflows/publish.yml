@@ -1,14 +1,13 @@
-# CI and release-plz run independently on pushes to main. Whichever finishes
-# last can start publication; neither one needs to wait on a runner for the other.
+# Only workflow_dispatch may enter the publisher. The automatic dispatcher
+# supplies a push SHA, not an artifact, version or authorization to publish.
 name: Publish to crates.io
 
 on:
-  workflow_run:
-    workflows: [ci, release]
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
     inputs:
+      push_sha:
+        description: Main push to verify (automatic dispatch only; leave blank for retries)
+        type: string
       version:
         description: Workspace version to retry (X.Y.Z; defaults to main's version)
         type: string
@@ -22,11 +21,7 @@ concurrency:
 
 jobs:
   verify:
-    if: >-
-      github.ref == 'refs/heads/main' && github.repository == 'MorphIQ-Labs/morphiq-numerics' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && github.repository == 'MorphIQ-Labs/morphiq-numerics'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -44,7 +39,7 @@ jobs:
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
-          PUSH_SHA: ${{ github.event.workflow_run.head_sha }}
+          PUSH_SHA: ${{ inputs.push_sha }}
           VERSION: ${{ inputs.version }}
         run: python3 -m scripts.check_publication
       - name: Verify the tagged archives and record their checksums
@@ -63,7 +58,7 @@ jobs:
 
   publish:
     needs: verify
-    if: needs.verify.outputs.source != '' && needs.verify.outputs.receipt != ''
+    if: github.event_name == 'workflow_dispatch' && needs.verify.outputs.source != '' && needs.verify.outputs.receipt != ''
     environment: crates-io
     permissions:
       contents: read

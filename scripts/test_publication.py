@@ -45,6 +45,22 @@ class PublicationTests(unittest.TestCase):
             self.assertIsNone(publication.select_release(self.source, ""))
         self.registry.assert_not_called()
 
+    def test_dispatch_rejects_non_sha_inputs_and_version_overrides(self):
+        for sha, version in [(self.push[:7], ""), ("HEAD", ""), (self.push + "&event=pull_request", ""),
+                             ("--help", ""), (self.push, "1.2.3")]:
+            with self.subTest(sha=sha, version=version), self.assertRaises(ValueError):
+                publication.select_release(sha, version)
+        self.ci.assert_not_called()
+        self.registry.assert_not_called()
+
+    def test_later_main_version_cannot_replace_the_dispatched_push_version(self):
+        with open("Cargo.toml", "w") as manifest:
+            manifest.write('[workspace.package]\nversion = "1.2.4"\n')
+        publication.git("commit", "-qam", "next release")
+        self.assertEqual(publication.select_release(self.push, ""), ("v1.2.3", self.source))
+        self.assertCountEqual([call.args for call in self.ci.call_args_list],
+                              [("ci", self.push), ("release", self.push), ("ci", self.source)])
+
     def test_later_green_push_cannot_qualify_failed_release(self):
         self.ci.side_effect = lambda workflow, sha: "failure" if sha == self.source else "success"
         with self.assertRaisesRegex(ValueError, "post-merge CI"):
@@ -68,9 +84,10 @@ class PublicationTests(unittest.TestCase):
 
     def test_rejects_missing_or_unmerged_tags_and_invalid_inputs(self):
         publication.git("tag", "v1.2.4", self.push)
+        publication.git("switch", "-q", "--detach", self.source)
         for version in ("1.2.4", "2.0.0"):
             with self.assertRaises(subprocess.CalledProcessError):
-                publication.select_release(self.source, version)
+                publication.select_release("", version)
         for version in ("0.0.1", "1.2.3^", "1.2.3\nsource=HEAD"):
             with self.assertRaises(ValueError):
                 publication.select_release("", version)
