@@ -25,7 +25,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Never queue a release behind a different commit, or discard a pending main push.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -56,14 +57,20 @@ jobs:
   repository-hygiene:
     outputs:
       prose_only: ${{ steps.prose.outputs.prose_only }}
+      # Empty (including an absent output) always means run numerical checks.
+      coverage: ${{ steps.prose.outputs.prose_only == 'true' && 'prose-only' || steps.evidence.outputs.run }}
     name: check / repository-hygiene
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Check prose scope decisions
-        run: python3 -m unittest discover -s ci -p test_prose_ci.py
+      - name: Check CI scope and evidence decisions
+        run: python3 -m unittest discover -s ci
       - name: Release lockfile synchronization
         run: python3 -m unittest scripts.test_release_fuzz_lock
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -84,6 +91,17 @@ jobs:
           CI_PROSE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_PROSE_HEAD: ${{ github.sha }}
         run: python3 ci/prose_ci.py
+      - name: Look for matching full numerical evidence
+        id: evidence
+        if: steps.prose.outputs.prose_only != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 ci/assurance.py
+      - name: Recheck source bindings against the current checkout
+        if: steps.evidence.outputs.run != ''
+        run: sha256sum --check --quiet formal/binding.sha256
       - name: No generated or ignored files are tracked
         run: |
           tracked_ignored="$(git ls-files -ci --exclude-standard)"
@@ -241,21 +259,18 @@ jobs:
         if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
         run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
 
-  # rust-toolchain.toml pins the development toolchain. Select the declared
-  # minimum explicitly so this job cannot silently build with the newer pin.
   generators:
     needs: repository-hygiene
     name: check / generators
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Every committed fixture matches a fresh run of its generator
         run: ./scripts/check_generators.sh
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # The bivariate fixture needs hours of multiprecision CPU to replay: eight
   # shards together replay every row against the committed file.
@@ -270,14 +285,15 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Replay this shard of the bivariate-normal reference fixture
         run: ./scripts/check_bivariate_shard.sh ${{ matrix.shard }} 8
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
+  # rust-toolchain.toml pins the development toolchain. Select the declared
+  # minimum explicitly so this job cannot silently build with the newer pin.
   msrv:
     needs: repository-hygiene
     name: check / msrv
@@ -342,26 +358,26 @@ jobs:
       MUTATION_ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: test-${{ matrix.os }}
           workspaces: |
             .
             fuzz
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (runner.arch != 'ARM64') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: ${{ needs.repository-hygiene.outputs.coverage == '' && (runner.arch != 'ARM64') }}
         run: cargo test --locked --workspace --all-features
       - name: Install the pinned mutation inventory tool
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: cargo install --locked cargo-mutants --version "$(cat .cargo/mutants-version)"
       - name: Numerical mutation catalog and whole-crate inventory floor
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: |
           python3 -m unittest scripts.test_numerical_mutations
           python3 scripts/check_numerical_mutations.py "$RUNNER_TEMP/numerical-mutations-$MUTATION_ATTEMPT"
       - name: Retain numerical mutation receipts and inventory
-        if: ${{ always() && needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ always() && needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: numerical-mutations-${{ matrix.os }}
@@ -369,28 +385,28 @@ jobs:
             ${{ runner.temp }}/numerical-mutations-${{ env.MUTATION_ATTEMPT }}/*.json
             ${{ runner.temp }}/numerical-mutations-${{ env.MUTATION_ATTEMPT }}/logs/
       - name: Install pinned MPFR fuzz tools
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: ./scripts/install_fuzz.sh
       - name: Fuzz runner shell compatibility and failure propagation
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: python3 -m unittest scripts.test_fuzz_runner
       - name: MPFR elementary oracle, regression replay and short campaigns
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: ./scripts/check_fuzz.sh 60
       - name: Boundary sweep smoke and coverage controls
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         run: |
           python3 -m unittest scripts.test_sweeps
           python3 scripts/check_sweeps.py "target/sweeps/${{ github.run_id }}-${{ github.run_attempt }}" --profile smoke
       - name: Retain boundary sweep coverage and failures
-        if: ${{ always() && needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ always() && needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sweep-smoke-${{ matrix.os }}
           path: target/sweeps/
           retention-days: 14
       - name: Retain fuzz failures, logs and evolved corpora
-        if: ${{ always() && needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
+        if: ${{ always() && needs.repository-hygiene.outputs.coverage == '' && (matrix.os == 'ubuntu-24.04' || matrix.os == 'macos-15') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: elementary-fuzz-${{ matrix.os }}
@@ -400,20 +416,18 @@ jobs:
             target/fuzz/corpus-*/
           retention-days: 14
       - name: Unpivoted admission and pivot-policy mutation controls
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (runner.os == 'Linux') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (runner.os == 'Linux') }}
         run: python3 scripts/check_tridiagonal_unpivoted_mutations.py "$RUNNER_TEMP/unpivoted-mutations-$MUTATION_ATTEMPT"
       - name: Retain mutation receipts
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (always() && runner.os == 'Linux') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (always() && runner.os == 'Linux') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: unpivoted-mutations-${{ matrix.os }}
           path: ${{ runner.temp }}/unpivoted-mutations-${{ env.MUTATION_ATTEMPT }}/
-      - if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (runner.arch == 'ARM64') }}
-
+      - if: ${{ needs.repository-hygiene.outputs.coverage == '' && (runner.arch == 'ARM64') }}
         run: ./scripts/check_fma.sh
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # The scalar kernels' FMA build (eft::two_prod_d): tests, digest and
   # cross-check corpora byte-identical to the default build's.
@@ -424,16 +438,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: fma
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - run: ./scripts/check_fma.sh
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # The determinism digest on targets beyond the test hosts: musl's libc,
   # WebAssembly and bare metal, where a platform libm differs most or is absent. Each runs the reference
@@ -449,26 +462,25 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: digest-${{ matrix.target }}
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Pinned wasmtime
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.target == 'wasm32-wasip1') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.target == 'wasm32-wasip1') }}
         run: |
           ./scripts/install_wasmtime.sh "$RUNNER_TEMP/wasmtime"
           echo "$RUNNER_TEMP/wasmtime/bin" >> "$GITHUB_PATH"
       - name: QEMU for bare-metal Cortex-M4F
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' && (matrix.target == 'thumbv7em-none-eabihf') }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' && (matrix.target == 'thumbv7em-none-eabihf') }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-arm
       - run: ./scripts/check_digest_target.sh ${{ matrix.target }}
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # The AVX-512F lane backend, which the hosted runners may lack, under
   # Intel's Software Development Emulator, pinned by version and SHA-256
@@ -480,24 +492,23 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: simd-avx512
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Pinned Intel SDE
         run: |
           ./scripts/install_sde.sh "$RUNNER_TEMP/sde"
           echo "$RUNNER_TEMP/sde" >> "$GITHUB_PATH"
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - run: ./scripts/check_lanes_sde.sh
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: No lane kernel calls an AVX2 or AVX-512F operation out of line
         run: ./scripts/check_lane_codegen.sh
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # Machine-checked proofs, bound to the source they describe: the double-word
   # error bounds and two_prod's exactness (docs/double-word.md), the Gappa
@@ -509,7 +520,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Sollya and Gappa certificates reproduce, prove their goals, and are bound to their sources
         # Debian bookworm, pinned by digest, with Sollya 8.0 and Gappa 1.4.1
         # pinned by package version.
@@ -517,10 +528,9 @@ jobs:
           docker run --rm -v "$PWD:/w:ro" -w /w \
             debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 \
             bash -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sollya=8.0+ds-2+b1 gappa=1.4.1-1 >/dev/null && ./scripts/check_certificates.sh'
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
-      - name: Prose-only change
-        if: ${{ needs.repository-hygiene.outputs.prose_only == 'true' }}
-        run: echo "Reviewed prose-only paths; this job's build and runtime checks are not applicable."
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
+      - if: needs.repository-hygiene.outputs.coverage != ''
+        run: echo "Numerical coverage - ${{ needs.repository-hygiene.outputs.coverage }}"
 
   # Formal families own an exact partition of audit entries and extractions.
   # coqdep supplies build closures and selection; unclassified paths select all.
@@ -547,22 +557,25 @@ jobs:
           # A pull request's checkout is a merge commit; its first parent is the
           # base, so the change is HEAD^1..HEAD.
           fetch-depth: 2
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: The selections' tests
         run: python3 -m unittest scripts.test_formal_affected scripts.test_formal_relevant scripts.test_formal_families scripts.test_formal_results scripts.test_formal_replay
-        if: ${{ needs.repository-hygiene.outputs.prose_only != 'true' }}
+        if: ${{ needs.repository-hygiene.outputs.coverage == '' }}
       - name: Whether the change can affect the proofs
         # A pull request that touches no proof, no file a proof is bound to, no
         # library source and none of the lane's own files cannot change what this
         # lane checks (scripts/formal_relevant.py), so it reports that and runs
         # nothing further; the job still runs and passes, so the required check
-        # means what it says. A push to main always runs the lane in full.
+        # means what it says. Without verified coverage a main push selects all.
         id: scope
+        env:
+          COVERAGE: ${{ needs.repository-hygiene.outputs.coverage }}
         run: |
           mkdir -p target
-          if [ "${{ needs.repository-hygiene.outputs.prose_only }}" = true ]; then
+          if [ -n "$COVERAGE" ]; then
+            echo "Numerical coverage - $COVERAGE"
             echo "affected=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -780,7 +793,18 @@ jobs:
           merge-multiple: false
           path: target/formal-receipts
       - name: Verify every selected check completed against the planned inputs
+        id: verified
         if: needs.formal-plan.outputs.affected == 'true'
+        env:
+          CI_ORIGIN: ${{ github.event.pull_request.number || 'main' }}
         run: |
           tar -xzf target/formal-inputs.tar.gz -C target formal-plan/families.json
           python3 scripts/formal_results.py aggregate --plan target/formal-plan/families.json --receipts target/formal-receipts
+          python3 ci/assurance.py --record target/formal-plan/families.json
+      - name: Record the fully audited checkout
+        if: success() && steps.verified.outputs.receipt != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.verified.outputs.receipt }}
+          path: target/formal-plan/families.json
+          if-no-files-found: error

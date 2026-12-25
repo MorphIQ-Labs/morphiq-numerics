@@ -159,6 +159,37 @@ for owner investigation. If neither crate was uploaded, retry with
 for the current workspace version). The merged release PR, tag, post-merge CI
 and package checks are still required.
 
+## Reusing numerical evidence
+
+`ci.yml` still runs for each PR and each push to `main`. Different main commits
+do not queue behind one another. [The evidence check](ci/assurance.py) can
+reuse numerical results in two cases:
+
+1. A single squash commit on `main` has the **same Git tree** as its merged
+   PR's tested checkout. The PR head SHA alone does not establish that.
+2. A same-repository `release-plz-*` PR into `main` or its squash commit adds
+   a changelog section and changes **only** the workspace version, the library's
+   architecture dependency version and the corresponding local package versions
+   in both lockfiles. CI checks the complete diff against the base tree. It
+   looks for direct evidence from the base's merged PR or its `main` push, so
+   release-plz does not need to wait for that push's CI to finish.
+
+Only the formal aggregate for a full selection records a `full-ci-*` artifact
+with the verified plan, keyed by PR number (or `main`), attempt and checkout
+tree. A consumer checks GitHub's run, job and artifact metadata, not cached
+binaries or downloaded PR code. The latest matching `ci.yml` run must have
+succeeded, including the aggregate and receipt upload. Prose, partial and
+reused runs cannot issue this evidence. Expired or missing evidence, API errors
+and changed CI rules fall back to fresh checks.
+
+On reuse, `check / repository-hygiene` links to the original run. Generator,
+runtime, mutation, oracle, digest, SIMD, FMA, certificate and formal checks
+report that coverage instead of repeating the work. Source bindings, package
+verification, formatting, Clippy, minimum-version and no_std builds, dependency
+audits and applicable PR and release checks still run. Publication still
+requires green `main` CI for the tagged commit and reproduces the tagged
+archive checksums. No CI skip directive or branch protection exception is used.
+
 ## Formal families
 
 The full local gate remains `scripts/check_formal.sh` with the public corpus,
@@ -197,7 +228,7 @@ the complete family. Add `--shard N --receipt FILE` to run one numbered part
 
 Known proof/certificate changes select their owning and dependent families;
 shared, toolchain, gate, removed or unclassified paths select all. Main pushes
-always select all. The required `formal (coq)` aggregate checks prerequisite
+requiring fresh formal work select all. The required `formal (coq)` aggregate checks prerequisite
 outcomes and exactly one receipt per planned job, including source and
 corpus identities. It compares the combined audit entries to the unsplit
 plan and requires the planned case count and SHA-256 for each replay shard.

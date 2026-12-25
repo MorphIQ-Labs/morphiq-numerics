@@ -34,6 +34,17 @@ allowlisted file as a policy input. Scheduled/operational pipelines and release
 automation retain their existing responsibilities. CI-rule changes themselves
 run full CI and exercise prose, mixed, renamed and unknown-path cases.
 
+## Reusing numerical evidence
+
+The [CI evidence check](CONTRIBUTING.md#reusing-numerical-evidence) is separate
+from prose classification. A single squash push to `main` may reuse its merged
+PR's successful full checks only for the exact Git tree tested. A release-plz
+PR or its squash push may also use full evidence for its base when only the
+synchronized workspace versions and new changelog section differ. Never reuse
+a partial, failed, expired or already reused result. Missing evidence requires
+fresh checks. CI policy and workflow changes run in full. Keep package, version,
+source-binding, build, lint and dependency checks on the current revision.
+
 ## Purpose and Architecture
 
 `morphiq-numerics` provides binary64 numerical primitives: elementary functions, seeded random streams and the normal family. Existing APIs retain their strong numerical contracts: correctly rounded where established, with their stated proved bounds elsewhere, and identical results on every target. They must be as performant as the evidence and credible algorithm choices allow without weakening those contracts; parity with weaker-contract competitors is not required. Explicit bounded-approximation APIs have a separate performance target, defined below. Correctness claims are limited to the domains established by the proofs, and performance claims to the hosts, workloads and comparisons established by measurements. An unmet requirement remains incomplete work. It is the shared numerics substrate for MorphIQ Labs' engines and is published openly under MIT OR Apache-2.0. Read [the provenance policy](docs/PROVENANCE.md) before any change. Scope, intent and progress are recorded in GitHub issues, epics and milestones, never in repository documents.
@@ -165,7 +176,7 @@ MORPHIQ_INTERNAL_CORPUS=$PWD/target/internal-crosscheck.txt cargo test --locked 
 # in the pinned Debian image (see the formal job): ./scripts/write_gappa_proofs.sh target/gappa-proofs
 # then, in the pinned Coq image (.cargo/coq-image): ./scripts/check_formal.sh target/crosscheck.txt target/internal-crosscheck.txt target/gappa-proofs
 #   (--build DIR keeps the proof build in DIR and reuses it next time; see the script's header)
-#   (--changed FILE --base-audit FILE audits only the kernel proofs a change can affect, as CI does on pull requests; the whole audit runs without them, and on every push to main; a pull request that touches no proof, bound file, library source or lane file skips the lane, see scripts/formal_relevant.py, and the Gappa proofs are cached and rewritten only for changed certificates, see scripts/write_gappa_proofs.sh)
+#   (--changed FILE --base-audit FILE audits only the kernel proofs a change can affect; the whole audit runs without them. CI checks for reusable full evidence before planning fresh work. See scripts/formal_relevant.py for PR selection and scripts/write_gappa_proofs.sh for cached certificate generation.)
 # after a passing cached build, in the same image: ./scripts/check_formal_negative.sh binding /path/to/coq-deps.tar.gz DIR target/crosscheck.txt target/internal-crosscheck.txt target/gappa-proofs
 #   (repeat for admitted, axiom, certificate, crosscheck, internal-crosscheck, bvn-crosscheck; each uses an isolated copy)
 # and, in the pinned Debian image (see the certificates job): ./scripts/check_certificates.sh

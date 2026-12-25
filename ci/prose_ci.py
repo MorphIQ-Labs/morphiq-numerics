@@ -1,4 +1,4 @@
-"""Recognize the reviewed prose-only scope; all other changes need full CI."""
+"""Recognize reviewed prose-only changes, independently of numerical evidence."""
 
 import os
 import re
