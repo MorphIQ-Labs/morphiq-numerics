@@ -1,7 +1,17 @@
-# One-time bootstrap. The release-plz workflow owns the tag and never uploads.
-name: Publish 0.1.0 to crates.io
+# CI and release-plz run independently on pushes to main. Whichever finishes
+# last can start publication; neither one needs to wait on a runner for the other.
+name: Publish to crates.io
 
-on: workflow_dispatch
+on:
+  workflow_run:
+    workflows: [ci, release]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Workspace version to retry (X.Y.Z; defaults to main's version)
+        type: string
 
 permissions:
   contents: read
@@ -12,38 +22,52 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main' && github.repository == 'MorphIQ-Labs/morphiq-numerics'
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'MorphIQ-Labs/morphiq-numerics' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
-      source: ${{ steps.check.outputs.source }}
+      source: ${{ steps.select.outputs.source }}
       receipt: ${{ steps.check.outputs.receipt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the merged tag and post-merge CI
+      - name: Select an unpublished release from main
+        id: select
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          git merge-base --is-ancestor refs/tags/v0.1.0 HEAD
-          git switch --detach refs/tags/v0.1.0
-          ./scripts/check_bootstrap.sh
+          PUSH_SHA: ${{ github.event.workflow_run.head_sha }}
+          VERSION: ${{ inputs.version }}
+        run: python3 -m scripts.check_publication
       - name: Verify the tagged archives before requesting approval
+        if: steps.select.outputs.source != ''
         id: check
+        env:
+          SOURCE: ${{ steps.select.outputs.source }}
+          TAG: ${{ steps.select.outputs.tag }}
         run: |
+          git switch --detach "$SOURCE"
+          GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$TAG" ./scripts/check_release_version.sh
           python3 scripts/check_packages.py
           file=target/package-check/verified.json
           cat "$file"
-          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "receipt=$(sha256sum "$file" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: verify
+    if: needs.verify.outputs.source != '' && needs.verify.outputs.receipt != ''
     environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,10 +80,13 @@ jobs:
         run: |
           python3 scripts/check_packages.py
           echo "$RECEIPT  target/package-check/verified.json" | sha256sum --check
+      - name: Authenticate with crates.io Trusted Publishing
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Publish the architecture dependency and then the library
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
-          : "${CARGO_REGISTRY_TOKEN:?Missing crates-io environment token}"
+          : "${CARGO_REGISTRY_TOKEN:?Missing crates.io Trusted Publishing token}"
           cargo publish --registry crates-io --locked --all-features \
             -p morphiq-numerics-arch -p morphiq-numerics
