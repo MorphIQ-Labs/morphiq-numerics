@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.1...v0.1.2) - 2026-12-25
+
+### Performance
+
+- *(fast)* streamline energy tails and finish distance subtrees independently ([#469](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/469))
+
 ## [0.1.1](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.0...v0.1.1) - 2026-12-25
 
 ### Added
