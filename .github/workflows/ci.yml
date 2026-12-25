@@ -107,7 +107,7 @@ jobs:
       - name: Release archives and external consumers work without the workspace
         if: ${{ steps.prose.outputs.prose_only != 'true' }}
         run: |
-          python3 -m unittest scripts.test_packages
+          python3 -m unittest scripts.test_packages scripts.test_publication
           python3 scripts/check_packages.py
       - name: The library depends only on the mandatory first-party arch crate
         # Target independence and clean provenance rest on the library being
