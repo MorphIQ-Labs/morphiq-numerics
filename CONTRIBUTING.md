@@ -99,8 +99,8 @@ cargo update --manifest-path fuzz/Cargo.toml --workspace
 ./scripts/check_fuzz_licenses.sh
 ```
 
-Until 0.1 a release is a git tag only (`v0.0.N`); 0.1.0 is reserved for the
-first crates.io release ([#90](https://github.com/MorphIQ-Labs/morphiq-numerics/issues/90)).
+Releases before 0.1 are git tags only (`v0.0.N`). Starting with 0.1.0,
+both crates use the same [registry release](#registry-publication) version.
 
 ## License
 
@@ -125,31 +125,34 @@ default, `std`, `simd` and combined features and builds dependency documentation
 with warnings denied. The receipt records the source commit and SHA-256 of
 each archive. Numerical and performance qualification remain separate.
 
-### First publication
+### Registry publication
 
-Release-plz owns the shared tag and GitHub release. The manual
-[`publish.yml`](.github/workflows/publish.yml) workflow is restricted to
-0.1.0. Merging the release PR does not upload packages.
+Release-plz owns the shared tag and GitHub release. Configure crates.io
+[Trusted Publishing](https://crates.io/docs/trusted-publishing) on **both**
+crates for `MorphIQ-Labs/morphiq-numerics`, workflow `publish.yml`, environment
+`crates-io`. Restrict that GitHub environment to `main` with no required
+deployment reviewers. Revoke the initial publication token and remove its
+environment secret; the workflow uses only short-lived OIDC credentials.
 
-1. Review the release PR and its package checks. After the owner merges,
-   wait for release-plz to create `v0.1.0` and for CI on that commit to pass.
-2. Verify both crate names and the publishing account on crates.io. Store a
-   short-lived token with permission to publish new crates as the
-   `CARGO_REGISTRY_TOKEN` secret **only** in the `crates-io` environment.
-   Restrict that environment to `main` and require the owner's approval.
-3. Dispatch `gh workflow run publish.yml --ref main`. The verification job
-   checks the tag against main history, the accepted inventory and post-merge
-   CI. Review the tagged commit and archive hashes before approving deployment.
-   Cargo records the squash commit in the archives, so their hashes change
-   from the PR. The publishing job must reproduce the tagged receipt.
-4. Approval authorizes Cargo to publish both crates in dependency order.
-   Verify both versions, checksums and owners on crates.io. If interrupted,
-   inspect the registry before taking further action. An upload can succeed
-   even when Cargo times out waiting for the index.
-5. Revoke the bootstrap token and remove the environment secret. Configure
-   [Trusted Publishing](https://crates.io/docs/trusted-publishing) for each
-   crate with this repository, workflow and environment. A reviewed switch
-   to job-scoped OIDC authentication is required for subsequent releases.
+1. Review numerical qualification and package checks before merging the
+   release PR. **The owner's merge is the only approval.** After `ci` and
+   `release` succeed on a push to `main`, [publish.yml](.github/workflows/publish.yml)
+   checks that push's workspace version. If both crates already exist at that
+   version it stops. A later push can pick up an
+   unpublished version, but only the matching `vX.Y.Z` commit is packaged.
+2. Verification requires that tag in the push's history, the merged release-plz
+   PR and successful `main` push CI for the tagged commit. The verification
+   job records the tagged archive hashes. They differ from the PR's hashes
+   because Cargo records the squash commit in the archives.
+3. The publishing job automatically reproduces the tagged receipt, obtains
+   a temporary token and publishes the architecture dependency before the library.
+
+If interrupted, inspect the registry first: an upload can succeed even when
+Cargo times out waiting for the index. A partial publication stops the workflow
+for owner investigation. If neither crate was uploaded, retry with
+`gh workflow run publish.yml --ref main -f version=X.Y.Z` (omit `-f version=X.Y.Z`
+for the current workspace version). The merged release PR, tag, post-merge CI
+and package checks are still required.
 
 ## Formal families
 
