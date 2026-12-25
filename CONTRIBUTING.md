@@ -135,11 +135,16 @@ deployment reviewers. Revoke the initial publication token and remove its
 environment secret; the workflow uses only short-lived OIDC credentials.
 
 1. Review numerical qualification and package checks before merging the
-   release PR. **The owner's merge is the only approval.** After `ci` and
-   `release` succeed on a push to `main`, [publish.yml](.github/workflows/publish.yml)
-   checks that push's workspace version. If both crates already exist at that
-   version it stops. A later push can pick up an
-   unpublished version, but only the matching `vX.Y.Z` commit is packaged.
+   release PR. **The owner's merge is the only approval.** Each successful `ci`
+   or `release` run for a `main` push [dispatches](.github/workflows/dispatch-publication.yml)
+   [publish.yml](.github/workflows/publish.yml) on `main` with the push SHA.
+   Trusted Publishing accepts `workflow_dispatch`, not `workflow_run`. The
+   dispatcher has no checkout or OIDC access. Only the publishing job can
+   request an OIDC token.
+   The publisher checks both workflows for that SHA before selecting its workspace
+   version. If either is pending or both crates already exist at that version,
+   it stops. A later push can pick up an unpublished version, but only the
+   matching `vX.Y.Z` commit is packaged.
 2. Verification requires that tag in the push's history, the merged release-plz
    PR and successful `main` push CI for the tagged commit. The verification
    job records the tagged archive hashes. They differ from the PR's hashes
