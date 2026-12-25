@@ -13,6 +13,7 @@ import re
 import subprocess
 
 from formal_affected import parse_coqdep
+from formal_results import SHARDS, work_unit
 
 KERNELS = ("fast", "exp", "ln", "erfcx", "normal", "asin", "asinh", "atan2", "bivariate", "trig")
 CERTIFICATE_FAMILIES = {"exp2": "exp", "expm1": "exp", "log2": "ln"}
@@ -148,6 +149,7 @@ def make_plan(root, src, graph):
     if Counter(x for f in families.values() for x in f["kernel_entries"]) != Counter(entries):
         raise ValueError("family audits do not partition the complete kernel audit")
     controls = ["scripts/check_formal.sh", "scripts/formal_families.py", "scripts/formal_affected.py",
+                "scripts/formal_results.py",
                 ".cargo/coq-image", ".cargo/coq-packages", "scripts/formal_deps.sh",
                 "scripts/formal_replay.sh"]
     controls += [str(p.relative_to(root)) for p in sorted((root / "formal").glob("axioms*.expected"))]
@@ -168,7 +170,7 @@ def make_plan(root, src, graph):
         for path, data in sorted(inputs.items()):
             digest.update(path.encode() + b"\0" + hashlib.sha256(data).digest())
         family["cache_key"] = digest.hexdigest()
-    return dict(version=1, families=families, kernel_entries=len(entries),
+    return dict(version=2, families=families, kernel_entries=len(entries),
                 # The base audit is kept intact (including any local helper
                 # definitions); its Coq output and exact axiom set remain the
                 # authority. Match the full gate's existing report counter.
@@ -198,8 +200,37 @@ def select(plan, paths):
     return sorted(selected or families)
 
 
-def apply_family(plan, family, src):
-    unit = plan["families"][family]
+def partition_replay(corpus, shard=0, output=None):
+    """Hash every shard, optionally materializing one for the extracted checker.
+
+    Alternating global line numbers can send an entire expensive operation to
+    one runner (the generator interleaves operations). Alternate within each
+    operation instead. Equal lines are independent cases, never deduplicated.
+    """
+    count = SHARDS["internal-crosscheck"]
+    if not 0 <= shard <= count or bool(shard) != (output is not None):
+        raise ValueError("a replay shard requires exactly one destination")
+    seen = Counter()
+    cases = [0] * count
+    hashes = [hashlib.sha256() for _ in range(count)]
+    with corpus.open("rb") as source:
+        for line in source:
+            if line.startswith(b"bvn_"):
+                continue
+            operation = line.partition(b" ")[0]
+            part = seen[operation] % count
+            seen[operation] += 1
+            cases[part] += 1
+            hashes[part].update(line)
+            if part + 1 == shard:
+                output.write(line)
+    if not all(cases):
+        raise ValueError("empty internal replay shard")
+    return [dict(cases=n, sha256=h.hexdigest()) for n, h in zip(cases, hashes)]
+
+
+def apply_family(plan, family, src, shard=0):
+    unit = work_unit(plan, family, shard)
     mappings = [line for line in (src / "_CoqProject").read_text().splitlines() if line.startswith("-")]
     files = [key + ".v" for key in unit["closure"] if not key.startswith(("audit/", "extraction/"))]
     (src / "_CoqProject").write_text("\n".join(mappings + files) + "\n")
@@ -228,6 +259,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--changed", type=Path)
     parser.add_argument("--family")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--replay-out", type=Path)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--internal-corpus", type=Path, required=True)
     args = parser.parse_args()
@@ -241,12 +274,23 @@ def main():
                       "public": hashlib.sha256(args.corpus.read_bytes()).hexdigest(),
                       "internal": hashlib.sha256(args.internal_corpus.read_bytes()).hexdigest()}
     plan["selected"] = select(plan, args.changed.read_text().splitlines() if args.changed else None)
+    if args.shard and not args.family:
+        parser.error("--shard requires --family")
+    if args.shard and args.family == "internal-crosscheck":
+        if not args.replay_out:
+            parser.error("internal replay shard requires --replay-out")
+        with args.replay_out.open("xb") as output:
+            plan["internal_replay"] = partition_replay(args.internal_corpus, args.shard, output)
+    elif args.replay_out:
+        parser.error("--replay-out requires an internal replay shard")
+    elif not args.family and "internal-crosscheck" in plan["selected"]:
+        plan["internal_replay"] = partition_replay(args.internal_corpus)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(plan, indent=2) + "\n")
     if args.family:
         if args.family not in plan["families"]:
             parser.error(f"unknown family {args.family}")
-        apply_family(plan, args.family, src)
+        apply_family(plan, args.family, src, args.shard)
     print("formal families: " + ", ".join(plan["selected"]))
 
 
