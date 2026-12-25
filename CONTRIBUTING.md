@@ -130,28 +130,29 @@ each archive. Numerical and performance qualification remain separate.
 Release-plz owns the shared tag and GitHub release. Configure crates.io
 [Trusted Publishing](https://crates.io/docs/trusted-publishing) on **both**
 crates for `MorphIQ-Labs/morphiq-numerics`, workflow `publish.yml`, environment
-`crates-io`. Restrict that GitHub environment to `main` and require the owner's
-approval. Revoke the initial publication token and remove its environment
-secret; the workflow uses only short-lived OIDC credentials.
+`crates-io`. Restrict that GitHub environment to `main` with no required
+deployment reviewers. Revoke the initial publication token and remove its
+environment secret; the workflow uses only short-lived OIDC credentials.
 
-1. Review the release PR, numerical qualification and package checks. After
-   `ci` and `release` succeed on a push to `main`, [publish.yml](.github/workflows/publish.yml)
+1. Review numerical qualification and package checks before merging the
+   release PR. **The owner's merge is the only approval.** After `ci` and
+   `release` succeed on a push to `main`, [publish.yml](.github/workflows/publish.yml)
    checks that push's workspace version. If both crates already exist at that
-   version it stops without requesting approval. A later push can pick up an
+   version it stops. A later push can pick up an
    unpublished version, but only the matching `vX.Y.Z` commit is packaged.
 2. Verification requires that tag in the push's history, the merged release-plz
-   PR and successful `main` push CI for the tagged commit. Review the tagged
-   commit and archive hashes before approving deployment. Cargo records the
-   squash commit in the archives, so their hashes change from the PR.
-3. After approval, the publishing job reproduces the tagged receipt, obtains
-   a temporary token and publishes the architecture dependency before the
-   library. Verify both versions, checksums and owners on crates.io.
+   PR and successful `main` push CI for the tagged commit. The verification
+   job records the tagged archive hashes. They differ from the PR's hashes
+   because Cargo records the squash commit in the archives.
+3. The publishing job automatically reproduces the tagged receipt, obtains
+   a temporary token and publishes the architecture dependency before the library.
 
 If interrupted, inspect the registry first: an upload can succeed even when
 Cargo times out waiting for the index. A partial publication stops the workflow
 for owner investigation. If neither crate was uploaded, retry with
 `gh workflow run publish.yml --ref main -f version=X.Y.Z` (omit `-f version=X.Y.Z`
-for the current workspace version). The same tag, CI and approval checks apply.
+for the current workspace version). The merged release PR, tag, post-merge CI
+and package checks are still required.
 
 ## Formal families
 

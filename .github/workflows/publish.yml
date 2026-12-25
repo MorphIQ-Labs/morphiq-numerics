@@ -47,7 +47,7 @@ jobs:
           PUSH_SHA: ${{ github.event.workflow_run.head_sha }}
           VERSION: ${{ inputs.version }}
         run: python3 -m scripts.check_publication
-      - name: Verify the tagged archives before requesting approval
+      - name: Verify the tagged archives and record their checksums
         if: steps.select.outputs.source != ''
         id: check
         env:
@@ -74,7 +74,7 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.source }}
           persist-credentials: false
-      - name: Reproduce the reviewed receipt on the publishing runner
+      - name: Reproduce the verification receipt on the publishing runner
         env:
           RECEIPT: ${{ needs.verify.outputs.receipt }}
         run: |
