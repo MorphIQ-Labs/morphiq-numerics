@@ -341,6 +341,11 @@ fn merge4<S: Simd>(s: S, a: S::F, b: S::F, c: S::F, d: S::F) -> S::F {
     s.pairwise_add(s.pairwise_add(a, b), s.pairwise_add(c, d))
 }
 
+#[inline(always)]
+fn merge8<S: Simd>(s: S, [a, b, c, d, e, f, g, h]: [S::F; 8]) -> S::F {
+    s.pairwise_add(merge4(s, a, b, c, d), merge4(s, e, f, g, h))
+}
+
 /// Keep term formation inside the caller's selected target-feature envelope.
 /// A captured arithmetic closure can be outlined into baseline-feature code.
 #[inline(always)]
@@ -499,11 +504,10 @@ impl WithSimd for ShortDistance<'_> {
                 *root = (s.horizontal_adjacent(v.0), s.horizontal_adjacent(v.1));
             }
             if !xt.is_empty() {
-                let mut x_tail = [0.0; 8];
-                let mut y_tail = [0.0; 8];
-                x_tail[..xt.len()].copy_from_slice(xt);
-                y_tail[..yt.len()].copy_from_slice(yt);
-                let v = distance_subtree8(s, &x_tail, &y_tail);
+                // Fixed-index loads avoid two variable-length copies for 1..7 terms.
+                let pad =
+                    |tail: &[f64]| core::array::from_fn(|i| tail.get(i).copied().unwrap_or(0.0));
+                let v = distance_subtree8(s, &pad(xt), &pad(yt));
                 roots[x.len()] = (s.horizontal_adjacent(v.0), s.horizontal_adjacent(v.1));
             }
             let [a, b, c, d] = roots;
@@ -648,6 +652,16 @@ fn scaled_distance_half<S: Simd, const LO: usize>(
         }
     }
     (dist, ener)
+}
+
+/// Four levels of the adjacent tree. NEON is a compile-time choice, so
+/// finishing a half requires no runtime dispatch or vector ABI boundary.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline(always)]
+pub(super) fn distance_root(residues: [f64; super::HALF]) -> f64 {
+    let s = morphiq_numerics_arch::Neon::new();
+    let pairs = core::array::from_fn(|i| s.load([residues[2 * i], residues[2 * i + 1]]));
+    s.horizontal_adjacent(merge8(s, pairs))
 }
 
 /// The adjacent merge of 32 residues held in natural order in
@@ -925,6 +939,42 @@ fn replay_block<S: Simd, const PAIRS: bool>(s: S, x: &[f64], y: &[f64]) -> f64 {
     long_in::<S, PAIRS, false>(s, x, y, 32)
 }
 
+/// At width two, one native pair fills one register. Only the final
+/// eight-column subtree needs a presence test for each pair.
+#[inline(always)]
+fn pair_subtree8<S: Simd>(s: S, pairs: &[[f64; 2]]) -> S::F {
+    let squared: [_; 8] = core::array::from_fn(|i| {
+        if let Some(pair) = pairs.get(i) {
+            let v = s.load_partial(pair);
+            s.mul(v, v)
+        } else {
+            s.splat(0.0)
+        }
+    });
+    merge8(s, squared)
+}
+
+#[inline(always)]
+fn short_pairs2<S: Simd>(s: S, values: &[f64]) -> f64 {
+    let (pairs, _) = values.as_chunks::<2>();
+    let (blocks, tail) = pairs.as_chunks::<8>();
+    let zero = s.splat(0.0);
+    let last = pair_subtree8(s, tail);
+    let root = match blocks {
+        [a] => merge4(s, pair_subtree8(s, a), last, zero, zero),
+        [a, b] => merge4(s, pair_subtree8(s, a), pair_subtree8(s, b), last, zero),
+        [a, b, c] => merge4(
+            s,
+            pair_subtree8(s, a),
+            pair_subtree8(s, b),
+            pair_subtree8(s, c),
+            last,
+        ),
+        _ => unreachable!("one to three complete eight-pair groups"),
+    };
+    s.horizontal_adjacent(root)
+}
+
 struct ShortRow<'a, const PAIRS: bool, const FIXED: usize> {
     real: &'a [f64],
     imaginary: &'a [f64],
@@ -937,6 +987,10 @@ impl<const PAIRS: bool, const FIXED: usize> WithSimd for ShortRow<'_, PAIRS, FIX
     #[inline(always)]
     fn with<S: Simd>(self, s: S) -> f64 {
         if FIXED == 0 {
+            // With no complete subtree there are no full loads to hoist.
+            if PAIRS && S::LANES == 2 && self.columns >= 8 {
+                return short_pairs2(s, &self.real[..2 * self.columns]);
+            }
             return short::<S, PAIRS, false, false>(s, self.real, self.imaginary, self.columns);
         }
         // Establish the fixed span within the feature-enabled operation.

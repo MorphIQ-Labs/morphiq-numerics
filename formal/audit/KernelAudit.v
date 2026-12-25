@@ -2015,6 +2015,8 @@ Require FastReduceSimd.
 Print Assumptions FastReduceSimd.vector_scalar_feed.
 Print Assumptions FastReduceSimd.all_lengths_all_widths.
 Print Assumptions FastReduceSimd.short_schedule_all_widths.
+Print Assumptions FastReduceSimd.distance_half_roots_exact.
+Print Assumptions FastReduceSimd.native_pair_subtrees_exact.
 Print Assumptions FastReduceSimd.native_pair_reads_within_real_owner.
 Print Assumptions FastReduceSimd.checked_row_start.
 Print Assumptions FastReduceSimd.whole_pair_extent.
