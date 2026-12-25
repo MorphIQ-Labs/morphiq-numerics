@@ -99,6 +99,51 @@ workload coverage. Source snapshots do not themselves prove which sources
 were compiled into a supplied executable. Those obligations and the issue's
 declared matrix remain separate gates.
 
+### Fixed-group tail regression screen
+
+`tails.rs` compares public `fast::reduce` calls against the same contract in
+`v0.1.1` (`0dfdb16`), not against the ordered worker above. Use the pinned
+Rust toolchain on native ARM64 or an FMA-enabled native x86 product (add
+its target flags to every rustc invocation). From the repository root:
+
+```sh
+set -eu
+mkdir -p target
+out=target/tail-screen
+mkdir "$out"
+git diff --exit-code v0.1.1 -- crates/morphiq-numerics-arch/src
+git archive v0.1.1 crates/morphiq-numerics/src | tar xf - -C "$out"
+build() {
+  rustc --edition=2024 --cfg 'feature="std"' --cfg 'feature="simd"' \
+    -Ccodegen-units=1 -Copt-level=3 -Cembed-bitcode=yes -L "$out" --out-dir "$out" "$@"
+}
+build --crate-type rlib --crate-name morphiq_numerics_arch crates/morphiq-numerics-arch/src/lib.rs
+for lib in baseline candidate; do
+  src=.
+  if test "$lib" = baseline; then src=$out; fi
+  build --crate-type rlib --crate-name "$lib" \
+    --extern morphiq_numerics_arch="$out/libmorphiq_numerics_arch.rlib" \
+    "$src/crates/morphiq-numerics/src/lib.rs"
+done
+build -Clto --extern baseline="$out/libbaseline.rlib" \
+  --extern candidate="$out/libcandidate.rlib" scripts/bench_energy/tails.rs
+"$out/tails" --measure > "$out/results.csv"
+```
+
+Retain host notes as above, source identities, binaries and all CSV rows.
+Inspect `llvm-objdump --disassemble --demangle --no-show-raw-insn` on the
+worker and on the consumer build separately. Check for variable-length
+copies, scalarized residue updates, spills and changes to contraction.
+The worker checks both outputs on all eight banks before timing; this is a
+parity check, not an oracle. Each cell warms both methods once and records
+20 alternating pairs, with independent banks and a result-dependent bank
+index measured separately. Report median times and paired ratio quartiles
+per cell. Screen for gains on short tails and the 256-element distance
+merge and investigate any median paired regression above 10%, including
+neighbors and exceptional inputs. Treat quartiles straddling parity as
+inconclusive. This diagnostic selects schedules only; it cannot establish
+native competitor parity, consumer latency or release acceptance.
+
 ## Independent row batches
 
 The same worker/controller supports `batch-sum`, `batch-dot`, `batch-squares`,

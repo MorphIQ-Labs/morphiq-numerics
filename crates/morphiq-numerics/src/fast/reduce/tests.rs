@@ -773,6 +773,40 @@ fn every_distance_tail_matches_exact_polynomial_targets() {
 }
 
 #[test]
+fn short_native_pairs_keep_the_last_subtree_and_ignore_neighbors() {
+    // At 2^54 the spacing is four. Three unit leaves in a separate
+    // eight-column subtree round up together; a left fold loses all three.
+    for start in [8, 16, 24] {
+        let mut pairs = [[-0.0, 0.0]; 32];
+        pairs[0][0] = 134_217_728.0;
+        pairs[start..start + 3].fill([0.0, 1.0]);
+        for n in start..start + 8 {
+            let mut storage = pairs;
+            storage[n] = [f64::NAN, f64::INFINITY];
+            let expected = 0x4350_0000_0000_0000 + u64::from(n >= start + 3);
+            assert_eq!(complex_energy(&storage[..n]).to_bits(), expected, "n={n}");
+        }
+    }
+}
+
+#[test]
+fn long_distance_rounds_squares_before_residue_updates() {
+    // (1 + 3*2^-28)^2 rounds up by 7*2^-56; (1 + 2^-27)^2 rounds
+    // down by 4*2^-56. Their rounded sum is a midpoint above an even
+    // significand. Fusing the second square with the update rounds up.
+    for n in [34, 63, 64, 65, 96] {
+        for lane in 0..(n - 32).min(32) {
+            let mut y = [0.0; 96];
+            y[lane] = f64::from_bits(0x3ff0_0000_0300_0000);
+            y[lane + 32] = f64::from_bits(0x3ff0_0000_0200_0000);
+            let result = distance_energy(&[0.0; 96][..n], &y[..n]).unwrap();
+            assert_eq!(result.squared_distance.to_bits(), 0x4000_0000_0500_0000);
+            assert_eq!(result.reference_energy.to_bits(), 0x4000_0000_0500_0000);
+        }
+    }
+}
+
+#[test]
 fn long_distance_rows_keep_each_residue_in_index_order() {
     // The documented graph, written out independently of the kernel's passes:
     // term i enters partial i mod 32 in index order, then adjacent partials

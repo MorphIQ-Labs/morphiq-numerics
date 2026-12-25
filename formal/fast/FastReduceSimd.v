@@ -110,6 +110,22 @@ Theorem short_schedule_all_widths {A} w (v : vstate A) :
 Proof.
   intros W. destruct W as [W|[W|[W|W]]]; subst w; reflexivity.
 Qed.
+
+(** Two lanes: finish each 16-residue distance subtree independently.
+    Three pairwise levels and one horizontal level precede the root. *)
+Theorem distance_half_roots_exact {A} (s : tstate A) :
+  let halves := vmerge 3 2 (vfrom 2 s) in
+  Tadd (horizontal 1 (halves 0) 0) (horizontal 1 (halves 1) 0) =
+    tmerge 5 s 0.
+Proof. reflexivity. Qed.
+
+(** Each register holds the two separately rounded component squares.
+    The first pairwise level forms the terms, not a sum across columns. *)
+Theorem native_pair_subtrees_exact {A} (squares : vstate A) :
+  horizontal 1 (vmerge 2 2 (vmerge 3 2 squares) 0) 0 =
+    tmerge 5 (fun i => Tadd (squares i 0) (squares i 1)) 0.
+Proof. reflexivity. Qed.
+
 Theorem all_lengths_all_widths {A} w (xs : list A) :
   width_ok w ->
   lane_root w (vfeed w 0 xs vzero)=tmerge 5 (seed_feed 0 xs tinitial) 0.

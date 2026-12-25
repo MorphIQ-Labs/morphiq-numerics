@@ -56,10 +56,17 @@ storage unchanged.
 The graph is independent of ISA width, features, alignment and representation.
 A row's result does not depend on other rows. The kernels take O(n) work per
 reduction and O(1) stack storage (32 partials per output), with no allocation.
-Distance rows longer than 33 terms accumulate the blocks after the first in
-two passes, residues 0-15 and then 16-31, so 16 partials per output are live
-in each; every residue keeps its index order, so the passes change no bits. The
-split keeps the partials in registers on AVX2's sixteen vector registers.
+The plain distance path for rows longer than 33 terms visits residues 0–15
+and then 16–31. Each pass seeds from the first full block, accumulates in
+block order and updates just the residues present in the tail. For a tail
+of length `t`, the half starting at `L` has `min(16, max(0, t-L))` updates.
+Each output's first four adjacent levels are wholly within that half, so the
+pass can finish them before starting the other half. Only the root adds
+the two results, low before high. This bounds live state to 16 partials per
+output without changing any rounding edge. The NEON finish uses three
+pairwise levels and one horizontal addition per half
+(`FastReduceSimd.distance_half_roots_exact`); other targets use the scalar
+adjacent tree. The separate scaled executor is unchanged.
 
 ### Exact units for underflowing products
 
@@ -390,6 +397,17 @@ tree edge remains. Longer rows seed `32/L` vectors at lane width `L`, update
 residues in order, preserve absent tail lanes by selection, and only then
 merge neighboring vectors with `pairwise_add` and `horizontal_adjacent`.
 These operations specify the balanced adjacent tree, not an arbitrary sum.
+
+For two-lane native pairs with at least one complete eight-column group
+and fewer than 32 columns, each register holds one pair of component
+squares. A first pairwise add forms the terms; the next two levels form
+two four-column roots per group. Two more pairwise levels and a horizontal
+addition finish the tree (`FastReduceSimd.native_pair_subtrees_exact`).
+Only the last incomplete group needs individual presence checks. Absent
+pairs supply two positive zeros, and absent groups supply zero roots
+(`short_distance_padding` proves the zero products and additions). This
+uses the checked `2*n` span only; no neighboring row supplies padding.
+Rows shorter than eight use the general short schedule.
 
 Contiguous eight-column split and native-pair rows use one fully occupied
 eight-term subtree and the positive-zero roots of the other three. At 33

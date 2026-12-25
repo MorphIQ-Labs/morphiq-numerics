@@ -41,11 +41,14 @@ fn supported_length(n: usize) -> bool {
 }
 
 #[inline]
-fn merge(mut partials: [f64; PARTIALS]) -> f64 {
-    for stride in [1, 2, 4, 8, 16] {
-        for start in (0..PARTIALS).step_by(2 * stride) {
+fn merge<const N: usize>(mut partials: [f64; N]) -> f64 {
+    const { assert!(N.is_power_of_two()) };
+    let mut stride = 1;
+    while stride < N {
+        for start in (0..N).step_by(2 * stride) {
             partials[start] += partials[start + stride];
         }
+        stride *= 2;
     }
     partials[0]
 }
@@ -60,19 +63,34 @@ fn distance_core(x: &[f64], y: &[f64]) -> EnergyPair {
 
 const HALF: usize = PARTIALS / 2;
 
-/// Residues `LO..LO + HALF` of the blocks after the first, in block order.
+/// Finish the subtree for residues `LO..LO + HALF` before starting the other
+/// half. Only the final addition of each output crosses the half boundary.
 ///
 /// The partials are rebuilt by value each block, not updated in place, so the
 /// compiler keeps them in registers rather than in a stack array.
 #[inline(always)]
 fn accumulate_half<const LO: usize>(
-    xr: &[[f64; PARTIALS]],
-    yr: &[[f64; PARTIALS]],
-    distance: &[f64; PARTIALS],
-    energy: &[f64; PARTIALS],
-) -> ([f64; HALF], [f64; HALF]) {
-    let mut distance: [f64; HALF] = core::array::from_fn(|i| distance[LO + i]);
-    let mut energy: [f64; HALF] = core::array::from_fn(|i| energy[LO + i]);
+    xb: &[[f64; PARTIALS]],
+    yb: &[[f64; PARTIALS]],
+    xt: &[f64],
+    yt: &[f64],
+) -> EnergyPair {
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    use self::merge as distance_root;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    use lanes::distance_root;
+
+    let (first_x, xr) = xb
+        .split_first()
+        .expect("long distance has at least 34 terms");
+    let (first_y, yr) = yb
+        .split_first()
+        .expect("equal lengths checked before dispatch");
+    let mut distance: [f64; HALF] = core::array::from_fn(|i| {
+        let d = first_x[LO + i] - first_y[LO + i];
+        d * d
+    });
+    let mut energy: [f64; HALF] = core::array::from_fn(|i| first_y[LO + i] * first_y[LO + i]);
     for (x, y) in xr.iter().zip(yr) {
         distance = core::array::from_fn(|i| {
             let d = x[LO + i] - y[LO + i];
@@ -80,7 +98,15 @@ fn accumulate_half<const LO: usize>(
         });
         energy = core::array::from_fn(|i| energy[i] + y[LO + i] * y[LO + i]);
     }
-    (distance, energy)
+    for i in 0..xt.len().saturating_sub(LO).min(HALF) {
+        let d = xt[LO + i] - yt[LO + i];
+        distance[i] += d * d;
+        energy[i] += yt[LO + i] * yt[LO + i];
+    }
+    EnergyPair {
+        squared_distance: distance_root(distance),
+        reference_energy: distance_root(energy),
+    }
 }
 
 #[inline]
@@ -103,69 +129,11 @@ fn scaled_distance_core_long(x: &[f64], y: &[f64]) -> EnergyPair {
 fn distance_core_long_plain(x: &[f64], y: &[f64]) -> EnergyPair {
     let (xb, xt) = x.as_chunks::<PARTIALS>();
     let (yb, yt) = y.as_chunks::<PARTIALS>();
-    let (mut distance, mut energy) = if let Some((x, y)) = xb.first().zip(yb.first()) {
-        (
-            core::array::from_fn(|lane| {
-                let d = x[lane] - y[lane];
-                d * d
-            }),
-            core::array::from_fn(|lane| y[lane] * y[lane]),
-        )
-    } else {
-        (
-            core::array::from_fn(|lane| {
-                if lane < x.len() {
-                    let d = x[lane] - y[lane];
-                    d * d
-                } else {
-                    0.0
-                }
-            }),
-            core::array::from_fn(|lane| {
-                if lane < y.len() {
-                    y[lane] * y[lane]
-                } else {
-                    0.0
-                }
-            }),
-        )
-    };
-    // Each residue still accumulates its terms in block order. Splitting the
-    // residues into two passes changes no bits; it bounds the live partials
-    // to what the narrowest x86 register file holds.
-    let (xr, yr) = (
-        xb.get(1..).unwrap_or_default(),
-        yb.get(1..).unwrap_or_default(),
-    );
-    let low = accumulate_half::<0>(xr, yr, &distance, &energy);
-    let high = accumulate_half::<HALF>(xr, yr, &distance, &energy);
-    distance = core::array::from_fn(|lane| {
-        if lane < HALF {
-            low.0[lane]
-        } else {
-            high.0[lane - HALF]
-        }
-    });
-    energy = core::array::from_fn(|lane| {
-        if lane < HALF {
-            low.1[lane]
-        } else {
-            high.1[lane - HALF]
-        }
-    });
-    // With no full block, the short row was completely seeded above.
-    if !xb.is_empty() {
-        for lane in 0..PARTIALS {
-            if lane < xt.len() {
-                let d = xt[lane] - yt[lane];
-                distance[lane] += d * d;
-                energy[lane] += yt[lane] * yt[lane];
-            }
-        }
-    }
+    let low = accumulate_half::<0>(xb, yb, xt, yt);
+    let high = accumulate_half::<HALF>(xb, yb, xt, yt);
     EnergyPair {
-        squared_distance: merge(distance),
-        reference_energy: merge(energy),
+        squared_distance: low.squared_distance + high.squared_distance,
+        reference_energy: low.reference_energy + high.reference_energy,
     }
 }
 
@@ -313,7 +281,7 @@ fn complex_core(real: RowBatch<'_>, imaginary: RowBatch<'_>, row: usize) -> f64 
             for column in PARTIALS..columns {
                 partials[column % PARTIALS] += term(column);
             }
-            merge(partials)
+            merge::<PARTIALS>(partials)
         }
     }
 }
@@ -353,7 +321,7 @@ fn complex_chunks<const RS: usize, const IS: usize>(
         })
     } else {
         let mut terms = re_tail.iter().step_by(RS).zip(im_tail.iter().step_by(IS));
-        return merge(core::array::from_fn(|_| {
+        return merge::<PARTIALS>(core::array::from_fn(|_| {
             terms.next().map_or(0.0, |(&re, &im)| re * re + im * im)
         }));
     };
@@ -372,7 +340,7 @@ fn complex_chunks<const RS: usize, const IS: usize>(
     {
         partials[lane] += re * re + im * im;
     }
-    merge(partials)
+    merge::<PARTIALS>(partials)
 }
 
 #[cold]
