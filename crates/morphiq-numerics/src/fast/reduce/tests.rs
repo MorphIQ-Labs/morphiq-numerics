@@ -838,6 +838,8 @@ fn long_distance_rows_keep_each_residue_in_index_order() {
             (state & ((1_u64 << 63) | ((1_u64 << 52) - 1))) | ((960 + (state >> 52) % 120) << 52),
         )
     };
+    #[cfg(feature = "simd")]
+    let backends = crate::lanes::tests::backends();
     for n in (34..=200).chain([1023, 1024, 1025, 4095, 4096, 4097]) {
         let x: std::vec::Vec<_> = (0..n).map(|_| next()).collect();
         let y: std::vec::Vec<_> = (0..n).map(|_| next()).collect();
@@ -846,6 +848,13 @@ fn long_distance_rows_keep_each_residue_in_index_order() {
         for result in [distance_core(&x, &y), distance_energy(&x, &y).unwrap()] {
             assert_eq!(result.squared_distance.to_bits(), d.to_bits(), "length {n}");
             assert_eq!(result.reference_energy.to_bits(), e.to_bits(), "length {n}");
+        }
+        #[cfg(feature = "simd")]
+        for backend in &backends {
+            let pair = backend.vectorize(lanes::LongDistance { x: &x, y: &y });
+            let name = backend.name();
+            assert_eq!(pair.squared_distance.to_bits(), d.to_bits(), "{name} D {n}");
+            assert_eq!(pair.reference_energy.to_bits(), e.to_bits(), "{name} E {n}");
         }
     }
 }
@@ -977,28 +986,34 @@ fn tiny_components_keep_the_unscaled_graph_bits() {
                 assert_eq!(split.to_bits(), c.to_bits(), "{} split", S::NAME);
                 assert_eq!(pairs.to_bits(), c.to_bits(), "{} pairs", S::NAME);
             }
-            if self.re.len() <= 33 {
-                let pair = lanes::ShortDistance {
+            let pair = if self.re.len() <= 33 {
+                lanes::ShortDistance {
                     x: self.re,
                     y: self.im,
                 }
-                .with(s);
-                if d.is_finite() {
-                    assert_eq!(
-                        pair.squared_distance.to_bits(),
-                        d.to_bits(),
-                        "{} short D",
-                        S::NAME
-                    );
+                .with(s)
+            } else {
+                lanes::LongDistance {
+                    x: self.re,
+                    y: self.im,
                 }
-                if e.is_finite() {
-                    assert_eq!(
-                        pair.reference_energy.to_bits(),
-                        e.to_bits(),
-                        "{} short E",
-                        S::NAME
-                    );
-                }
+                .with(s)
+            };
+            if d.is_finite() {
+                assert_eq!(
+                    pair.squared_distance.to_bits(),
+                    d.to_bits(),
+                    "{} D",
+                    S::NAME
+                );
+            }
+            if e.is_finite() {
+                assert_eq!(
+                    pair.reference_energy.to_bits(),
+                    e.to_bits(),
+                    "{} E",
+                    S::NAME
+                );
             }
             if S::FMA && self.re.len() >= 32 {
                 let scaled = lanes::ScaledLongDistance {

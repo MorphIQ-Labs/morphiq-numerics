@@ -18,6 +18,8 @@
 # The batched tridiagonal solve must also contain packed division in both
 # vector widths, with no fused operations: scalar-only dispatch would satisfy
 # numerical tests while failing to provide the promised SIMD implementation.
+# Long distance must keep the ordinary updates inside the selected backend,
+# not just dispatch the leading-tiny check. Its scaled FMA path is separate.
 # Bounded exp's AVX-512 kernels must contain a hardware gather, which the
 # backend selects on Intel processors without the GDS microcode mitigation:
 # assembling scalar loads occupied the 512-bit arithmetic ports and made them
@@ -59,6 +61,14 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
         printf "fused operation in %s\n", fn > "/dev/stderr"
         fused++
     }
+    fn ~ /fast::reduce::lanes::LongDistance>/ {
+        if (fn ~ /avx2_run/ && /%ymm/) distance["avx2", $2]++
+        if (fn ~ /avx512_run/ && /%zmm/) distance["avx512", $2]++
+        if (/vf(m|nm)(add|sub)/) {
+            printf "fused operation in %s\n", fn > "/dev/stderr"
+            distance_fused++
+        }
+    }
     /v(p)?gather/ && fn ~ /(exp::bounded::|ln::bounded::|fast::lanes::(Cdf|FinishCdf|finish_cdf|LogCdf)|fast::normal::(CdfPacket|norm_cdf_packet|norm_cdf_slice_loop))/ {
         if (fn ~ /exp::bounded::/ && fn ~ /avx512_run/) { exp_avx512_gather++; next }
         if (fn ~ /(exp::bounded::|fast::lanes::(Cdf|FinishCdf|finish_cdf|LogCdf))/ && fn ~ /(avx512_run|x86_64::Avx512)/) next
@@ -87,6 +97,14 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
         if (!tri_avx2 || !tri_avx512 || fused) {
             print "tridiagonal lanes require AVX2/AVX-512 packed division without FMA" > "/dev/stderr"
             exit 1
+        }
+        if (distance_fused) exit 1
+        split("vsubpd vmulpd vaddpd", ops, " ")
+        for (i in ops) {
+            if (!distance["avx2", ops[i]] || !distance["avx512", ops[i]]) {
+                printf "long distance requires AVX2 and AVX-512 %s inside dispatch\n", ops[i] > "/dev/stderr"
+                exit 1
+            }
         }
         n = 0
         for (f in bad) { printf "%5d out-of-line lane operations in %s\n", bad[f], f; n++ }

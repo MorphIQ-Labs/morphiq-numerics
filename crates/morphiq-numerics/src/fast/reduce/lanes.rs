@@ -191,7 +191,7 @@ impl ColumnPacket<'_, '_> {
 // A block holding a tiny nonzero component is evaluated with every value scaled
 // by 2^52: products and sums then stay normal, and each scaled value is exactly
 // 2^52 times the unscaled one; see FastReduceScaled.v and the derivation.
-pub(super) const TINY_ASSISTS: bool = cfg!(target_arch = "x86_64");
+const TINY_ASSISTS: bool = cfg!(target_arch = "x86_64");
 const SCALED_GRID: f64 = f64::from_bits(0x0350_0000_0000_0000); // 2^-970
 const UNSCALE: f64 = f64::from_bits(0x3cb0_0000_0000_0000); // 2^-52
 const RESCALE: f64 = f64::from_bits(0x4330_0000_0000_0000); // 2^52
@@ -473,7 +473,7 @@ impl WithSimd for ShortDistance<'_> {
             && S::LANES == 4
             && self.x.len() >= 32
             && leading_tiny_rows::<S, false>(s, self.x, self.y)
-            && let Some(pair) = scaled_short_distance(s, self.x, self.y)
+            && let Some(pair) = scaled_distance(s, self.x, self.y)
         {
             return pair;
         }
@@ -523,10 +523,10 @@ impl WithSimd for ShortDistance<'_> {
     }
 }
 
-// Keep the scaled evaluator and its storage outside the ordinary short path.
+// Keep the scaled evaluator and its storage outside the ordinary paths.
 #[cold]
 #[inline(never)]
-fn scaled_short_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> Option<super::EnergyPair> {
+fn scaled_distance<S: Simd>(s: S, x: &[f64], y: &[f64]) -> Option<super::EnergyPair> {
     s.vectorize(ScaledLongDistance { x, y })
 }
 
@@ -550,23 +550,30 @@ fn leading_tiny_rows<S: Simd, const PAIRS: bool>(s: S, re: &[f64], im: &[f64]) -
     s.mask_bits(any) != 0
 }
 
-/// Whether either row's leading vector holds a tiny nonzero component.
-pub(super) struct LeadingTiny<'a> {
+/// Select the arithmetic domain and accumulate with the same backend token.
+pub(super) struct LongDistance<'a> {
     pub(super) x: &'a [f64],
     pub(super) y: &'a [f64],
 }
 
-impl WithSimd for LeadingTiny<'_> {
-    type Output = bool;
+impl WithSimd for LongDistance<'_> {
+    type Output = super::EnergyPair;
 
     #[inline(always)]
-    fn with<S: Simd>(self, s: S) -> bool {
-        S::FMA && leading_tiny_rows::<S, false>(s, self.x, self.y)
+    fn with<S: Simd>(self, s: S) -> Self::Output {
+        if TINY_ASSISTS
+            && S::FMA
+            && leading_tiny_rows::<S, false>(s, self.x, self.y)
+            && let Some(pair) = scaled_distance(s, self.x, self.y)
+        {
+            return pair;
+        }
+        super::distance_core_long_plain(self.x, self.y)
     }
 }
 
 /// Long distance rows in the scaled domain: the residues and merge of
-/// `distance_core_long`, with every square and sum `2^52` times the
+/// `distance_core_long_plain`, with every square and sum `2^52` times the
 /// unscaled one. `None` when the scaled domain overflowed or a value is NaN:
 /// the unscaled graph then decides.
 pub(super) struct ScaledLongDistance<'a> {

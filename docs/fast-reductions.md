@@ -65,8 +65,18 @@ pass can finish them before starting the other half. Only the root adds
 the two results, low before high. This bounds live state to 16 partials per
 output without changing any rounding edge. The NEON finish uses three
 pairwise levels and one horizontal addition per half
-(`FastReduceSimd.distance_half_roots_exact`); other targets use the scalar
-adjacent tree. The separate scaled executor is unchanged.
+(`FastReduceSimd.distance_half_roots_exact`); other targets use the same
+adjacent tree expressed as scalar additions.
+
+On x86-64, `LongDistance` keeps both the leading-vector check and the plain
+accumulation inside the selected backend. Dispatching only the check would
+leave the ordinary loop compiled for the baseline ISA even on a wider CPU.
+The two passes still visit the same disjoint residues. The AVX2 and AVX-512F
+wrappers can group four and eight independent updates respectively, without
+contracting a product and its accumulation. `scripts/check_lane_codegen.sh`
+checks for packed subtraction, multiplication and addition at both widths.
+The cold scaled executor reuses the selected token. If it declines the row,
+the same plain path evaluates both outputs before per-output selection.
 
 ### Exact units for underflowing products
 
