@@ -28,7 +28,8 @@
 # gathers nobody chose, which `read_lane` prevents. A build for x86-64-v4 forms
 # them where the baseline build does not, so without BINARY that build is
 # checked too, for gathers only. `fast::random::bulk_pairs` is exempt: it is a
-# scalar loop the compiler vectorizes itself, not a lane kernel.
+# scalar loop the compiler vectorizes itself, not a lane kernel. Test-only code
+# (`tests`, `internal_crosscheck`) is exempt.
 # Exit 1 on a violation, 2 when the check cannot run or the
 # binary has no AVX2 or AVX-512F kernels to check. x86-64 only; needs objdump.
 set -eu
@@ -52,9 +53,10 @@ check_gathers() {
             next
         }
         /v(p)?gather/ {
-            if (fn !~ /morphiq_numerics/ || fn ~ /::tests::|fast::random::bulk_pairs/) next
-            # The chosen gather is always the 512-bit one.
-            if (/vgatherqpd/ && /%zmm/ && fn ~ /(exp::bounded::|fast::(lanes|normal|elementary)::)/) next
+            if (fn !~ /morphiq_numerics/ || fn ~ /::tests::|::internal_crosscheck::|fast::random::bulk_pairs/) next
+            # The chosen gather is always the 512-bit one: in its owner, or in
+            # a kernel that inlines it.
+            if (/vgatherqpd/ && /%zmm/ && fn ~ /(helpers::avx512::gather_wrapped|exp::bounded::|fast::(lanes|normal|elementary)::)/) next
             bad[fn]++
         }
         END {
