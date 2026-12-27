@@ -10,6 +10,13 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.2...v0.1.3) - 2026-12-27
+
+### Performance
+
+- *(fast)* reduce NEON coefficient loading overhead in batched normal CDF ([#475](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/475))
+- *(normal)* run the density's first stage on lanes ([#473](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/473))
+
 ## [0.1.2](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.1...v0.1.2) - 2026-12-25
 
 ### Performance
