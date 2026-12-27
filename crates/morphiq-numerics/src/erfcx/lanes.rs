@@ -4,7 +4,7 @@ use super::{
     CS, DEG, EPS_N, EPS_T, EPS_Y, PA, Region, T, X_SUB, erfcx, f, pow2, region, special, t_reduce,
 };
 use crate::lanes::{Dw, Kernel, decide_relative, fast_two_sum, mask_from, two_prod, two_sum};
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 pub(crate) struct Erfcx;
 
@@ -28,11 +28,11 @@ pub(crate) fn table<K: Simd>(k: K, x: K::F) -> Dw<K> {
         let (idx, _, residual, e) = t_reduce(x);
         h.as_mut()[i] = residual;
         shift.as_mut()[i] = f((((1023 + 29 + e) as u64) << 52) | (1 << 51));
-        for (a, &bits) in low.iter_mut().zip(&T[idx][..7]) {
-            a.as_mut()[i] = f(bits);
+        for (a, bits) in low.iter_mut().zip(&T[idx][..7]) {
+            a.as_mut()[i] = f(read_lane(bits));
         }
-        for (a, &bits) in high.iter_mut().zip(&T[idx][7..]) {
-            a.as_mut()[i] = f(bits);
+        for (a, bits) in high.iter_mut().zip(&T[idx][7..]) {
+            a.as_mut()[i] = f(read_lane(bits));
         }
     }
     let h = k.load(h);

@@ -4,7 +4,7 @@
 //!
 //! [`docs/lanes.md`]: https://github.com/MorphIQ-Labs/morphiq-numerics/blob/main/docs/lanes.md
 
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 use super::stage_tables::{EL, H, L0, L1, OFF, R, T};
 use super::stages::{A_H, K_H, K2_H, TWO_53, TWO_M46};
@@ -123,8 +123,9 @@ fn stage_fields<K: Simd, const NORMALIZED: bool>(k: K, (y, e): (K::F, K::F)) -> 
             {
                 re.as_mut()[lane] = ((u as i64) >> 52) as f64;
             }
-            r.as_mut()[lane] = f64::from_bits(R[i]);
-            (th.as_mut()[lane], tl.as_mut()[lane]) = T[i];
+            r.as_mut()[lane] = f64::from_bits(read_lane(&R[i]));
+            th.as_mut()[lane] = read_lane(&T[i].0);
+            tl.as_mut()[lane] = read_lane(&T[i].1);
         }
         (
             k.to_float(k.sub_u(k.to_bits(k.load(r)), k.and_u(u, k.splat_bits(!FRACTION)))),
@@ -506,9 +507,11 @@ pub(super) fn stage_h<K: Simd>(k: K, x: &K::Array) -> (StageH<K>, u64) {
         // ((E + 64) & 127), E the top 12 bits of u in two's complement.
         #[allow(clippy::cast_possible_truncation)] // 7 bits
         let e = (((u >> 52) + 64) & 127) as usize;
-        r.as_mut()[lane] = f64::from_bits(R[i]);
-        (th.as_mut()[lane], tl.as_mut()[lane]) = T[i];
-        (eh.as_mut()[lane], el.as_mut()[lane]) = EL[e];
+        r.as_mut()[lane] = f64::from_bits(read_lane(&R[i]));
+        th.as_mut()[lane] = read_lane(&T[i].0);
+        tl.as_mut()[lane] = read_lane(&T[i].1);
+        eh.as_mut()[lane] = read_lane(&EL[e].0);
+        el.as_mut()[lane] = read_lane(&EL[e].1);
     }
     let rs = k.to_float(k.sub_u(k.to_bits(k.load(r)), k.and_u(u, k.splat_bits(!FRACTION))));
     let hh = k.to_float(k.and_u(hb, k.splat_bits(!0x3ff)));

@@ -1,5 +1,5 @@
 //! Scalar operation order in lanes, with shared exact integer reduction.
-use morphiq_numerics_arch::{Simd, WithSimd};
+use morphiq_numerics_arch::{Simd, WithSimd, read_lane};
 
 use super::{
     COS_SMALL, EPS, EPS_TAN, Function, POLY_C, POLY_S, Reduced, SHIFTER, SIN_IS_X, TABLE, TAN_IS_X,
@@ -142,11 +142,11 @@ fn fast_pair<K: Simd>(k: K, r: &Reduction<K>) -> (Dw<K>, Dw<K>) {
     for (lane, &index) in k.store(i).as_ref().iter().enumerate() {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // reduction proves integer 0 <= index <= 50
-        let [(a, b), (c, d)] = TABLE[index as usize];
-        sh.as_mut()[lane] = f64::from_bits(a);
-        sl.as_mut()[lane] = f64::from_bits(b);
-        ch.as_mut()[lane] = f64::from_bits(c);
-        cl.as_mut()[lane] = f64::from_bits(d);
+        let [(a, b), (c, d)] = &TABLE[index as usize];
+        sh.as_mut()[lane] = f64::from_bits(read_lane(a));
+        sl.as_mut()[lane] = f64::from_bits(read_lane(b));
+        ch.as_mut()[lane] = f64::from_bits(read_lane(c));
+        cl.as_mut()[lane] = f64::from_bits(read_lane(d));
     }
     let s = two_sum(k, k.load(sh), k.load(sl));
     let c = two_sum(k, k.load(ch), k.load(cl));

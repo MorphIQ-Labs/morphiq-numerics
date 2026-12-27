@@ -5,7 +5,7 @@
 //!
 //! [`docs/lanes.md`]: https://github.com/MorphIQ-Labs/morphiq-numerics/blob/main/docs/lanes.md
 
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 use super::tables::{HALF_PI, POLY0, SEGMENTS};
 use super::{EPS, SHIFTER, atan2};
@@ -54,9 +54,9 @@ fn series<K: Simd>(k: K, (t_hi, t_lo): Dw<K>) -> Dw<K> {
     let mut rows = [K::Array::default(); 13];
     for (lane, index) in k.store(i).as_ref().iter().enumerate() {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0 <= i <= 64
-        let row = SEGMENTS[(*index as usize).clamp(1, 64) - 1];
+        let row = &SEGMENTS[(*index as usize).clamp(1, 64) - 1];
         for (column, word) in rows.iter_mut().zip(row) {
-            column.as_mut()[lane] = word;
+            column.as_mut()[lane] = read_lane(word);
         }
     }
     let [y_hi, y_lo, c_hi, c_lo, g0, g1, g2, g3, g4, g5, g6, g7, g8] = rows.map(|a| k.load(a));

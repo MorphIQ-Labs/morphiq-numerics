@@ -26,10 +26,10 @@ pub(crate) fn lanes<K: morphiq_numerics_arch::Simd>(k: K, input: K::F) -> K::F {
         let (index, _, residual, _) = t_reduce(x);
         h.as_mut()[i] = residual;
         for (out, j) in low.iter_mut().zip([0, 2, 4, 6, 7]) {
-            out.as_mut()[i] = f(T[index][j]);
+            out.as_mut()[i] = f(morphiq_numerics_arch::read_lane(&T[index][j]));
         }
-        for (out, &bits) in high.iter_mut().zip(&T[index][8..]) {
-            out.as_mut()[i] = f(bits);
+        for (out, bits) in high.iter_mut().zip(&T[index][8..]) {
+            out.as_mut()[i] = f(morphiq_numerics_arch::read_lane(bits));
         }
     }
     let a = |j: usize| k.load(if j < 5 { low[j] } else { high[j - 5] });
