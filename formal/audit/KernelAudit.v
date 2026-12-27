@@ -662,6 +662,7 @@ Print Assumptions NormalDensityDecision.normal_density_guard_bounds.
 Print Assumptions NormalDensityDecision.normal_density_fast_decided.
 
 Require Import NormalDensityFirst.
+Print Assumptions NormalDensityFirst.normal_density_first_parts_ok.
 Print Assumptions NormalDensityFirst.normal_density_first_ok.
 
 Require Import NormalTailFirst.
@@ -2156,6 +2157,8 @@ Print Assumptions LaneTridiagonal.finite_le_max.
 Print Assumptions LaneTridiagonal.lane_solve_some.
 Print Assumptions LaneTridiagonal.lane_solve_none.
 Print Assumptions LaneNormalEntry.normal_entry_decided.
+Print Assumptions LaneNormalPdf.pf_lane.
+Print Assumptions LaneNormalPdf.pf_entry.
 Print Assumptions LaneNormalFinite.ft_lane.
 Print Assumptions LaneNormalPdfTop.pt_out_ok.
 Print Assumptions LaneNormalCenter.nc_center_lane.
