@@ -157,7 +157,7 @@ Proof.
     rewrite E1. reflexivity.
 Qed.
 
-Local Opaque normal_center_small64 normal_center_regular64 add_f64_64.
+Local Opaque normal_center_small64 add_f64_64.
 
 Theorem sm_lane fma op kv i : (op = NormalCdf \/ op = NormalCentered) ->
   normal_lt (b64_abs (kv i)) (erfcx_pow2 (-33)) = true ->
@@ -205,7 +205,7 @@ Proof.
   destruct (cfa_ok (sm_y fma op kv) (sm_e fma op kv) i); reflexivity.
 Qed.
 
-Local Transparent normal_center_small64 normal_center_regular64 add_f64_64.
+Local Transparent normal_center_small64 add_f64_64.
 
 Theorem cs_out_ok fma W two op kv i : (op = NormalCdf \/ op = NormalCentered) -> (i < W)%nat ->
   cs_out fma W two op kv i = normal_entry64 op (kv i).
