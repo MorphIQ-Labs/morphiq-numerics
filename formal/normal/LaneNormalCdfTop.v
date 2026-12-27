@@ -8,7 +8,7 @@ From Coq Require Import ZArith Reals Lia Lra Psatz Bool List.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
 From Interval Require Import Tactic.
 From Binary64 Require Import Binary64Add IEEE64 IEEE64Add Encodings RoundingTest LaneModel LaneInt LaneDw LaneTwoProd SignBits.
-Require Import StageGappa ErfcxDecision NormalConstants NormalTailThresholdConstants NormalComparisons NormalFastDispatch NormalPublicModel NormalPublicSpecial
+Require Import StageGappa ErfcxDecision NormalConstants NormalTailThresholdConstants NormalComparisons NormalCenterSmall NormalCenterCentral NormalCdfCentralFast NormalFastDecision NormalFastDispatch NormalPublicModel NormalPublicSpecial
   LaneNormalEntry LaneNormalPdf LaneNormalCenter LaneNormalOuterLane LaneNormalFirst LaneNormalTailFirst LaneNormalPdfTop.
 Open Scope R_scope.
 
@@ -73,8 +73,19 @@ Definition cs_count : nat := List.length (List.filter cs_active (List.seq 0 W)).
 Definition cs_central : nat := List.length (List.filter (fun i => cs_active i && normal_le (b64_abs (kv i)) (erfcx_pow2 (-1)))%bool (List.seq 0 W)).
 Definition cs_split : bool := (two && negb (Nat.eqb cs_central 0) && negb (Nat.eqb cs_central cs_count))%bool.
 
+(** [small]: a chunk wholly below the first stages' domain, where the series is
+    its leading term. *)
+Definition cs_small : bool := (List.forallb (fun j => normal_lt (b64_abs (kv j)) (erfcx_pow2 (-33))) (List.seq 0 W) &&
+  List.forallb (fun j => normal_le (erfcx_pow2 (-450)) (b64_abs (kv j))) (List.seq 0 W))%bool.
+Definition sm_y : dwv := match op with
+  | NormalCentered => nc_leading fma kv
+  | _ => vadd_f64 (nc_leading fma kv) (vsplat ExpFast.c_half) end.
+Definition sm_e : vec := vmul (vabs (fst sm_y)) (vsplat (erfcx_pow2 (-64))).
+
 Definition cs_out (i : nat) : f64 :=
-  if (Nat.leb cs_count 1 || cs_split)%bool then normal_entry64 op (kv i)
+  if (Nat.leb cs_count 1 || cs_split)%bool then
+    (if cs_small then (if cfa_ok sm_y sm_e i then cfa_low sm_y sm_e i else normal_later64 op (kv i))
+     else normal_entry64 op (kv i))
   else if cs_active i then
     (let y := cs_y fma op cs_x in let e := cs_e fma op cs_x in
      if cfa_ok y e i then cfa_low y e i else normal_later64 op (kv i))
@@ -116,11 +127,95 @@ Proof.
     rewrite E1. reflexivity.
 Qed.
 
-Theorem cs_out_ok fma W two op kv i : (op = NormalCdf \/ op = NormalCentered) ->
+(** A small argument is not a special value, and only the fast dispatch can decide it. *)
+Lemma sm_special op x : (op = NormalCdf \/ op = NormalCentered) -> finite x ->
+  bpow radix2 (-450) <= Rabs (B x) <= /2 -> normal_special64 op x = None.
+Proof.
+  intros Op F X.
+  assert (Nn : is_nan 53 1024 x = false) by (destruct x; try reflexivity; cbn in F; discriminate).
+  assert (Fz : finite normal_zero) by reflexivity. assert (Zv : B normal_zero = 0) by reflexivity.
+  pose proof (bpow_gt_0 radix2 (-450)) as P450.
+  assert (Ne : normal_eq x normal_zero = false).
+  { destruct (normal_eq x normal_zero) eqn:E; [| reflexivity]. exfalso.
+    apply (normal_eq_true _ _ F Fz) in E. rewrite Zv in E. rewrite E, Rabs_R0 in X. lra. }
+  unfold normal_special64. rewrite Nn, Ne.
+  destruct X as [X1 X2]. pose proof X2 as Xa. apply Rabs_le_inv in X2 as [Xl Xh].
+  destruct Op as [-> | ->].
+  - destruct normal_cdf_one_ok as [Fo Ov]. destruct normal_tail_zero_ok as [Ft Tv].
+    assert (Fn : finite (fneg normal_tail_zero)) by (unfold fneg, b64_opp; rewrite is_finite_Bopp; exact Ft).
+    assert (Nv : B (fneg normal_tail_zero) = - B normal_tail_zero) by apply B2R_Bopp.
+    assert (Big : 8 < 4668184281381965 / 2 ^ 49) by interval with (i_prec 80).
+    assert (Big2 : 8 < 5416339707476952 / 2 ^ 47) by interval with (i_prec 80).
+    assert (E1 : normal_le normal_cdf_one x = false) by (apply (normal_le_false _ _ Fo F); rewrite Ov; lra).
+    assert (E2 : normal_le x (fneg normal_tail_zero) = false) by (apply (normal_le_false _ _ F Fn); rewrite Nv, Tv; lra).
+    rewrite E1, E2. reflexivity.
+  - destruct normal_centered_half_ok as [Fo Ov].
+    assert (Fa : finite (b64_abs x)) by (unfold b64_abs; destruct x; exact F).
+    assert (Big : 8 < 4714361854172776 / 2 ^ 49) by interval with (i_prec 80).
+    assert (E1 : normal_le normal_centered_half (b64_abs x) = false).
+    { apply (normal_le_false _ _ Fo Fa). rewrite Ov, B_abs. lra. }
+    rewrite E1. reflexivity.
+Qed.
+
+Local Opaque normal_center_small64 add_f64_64.
+
+Theorem sm_lane fma op kv i : (op = NormalCdf \/ op = NormalCentered) ->
+  normal_lt (b64_abs (kv i)) (erfcx_pow2 (-33)) = true ->
+  normal_le (erfcx_pow2 (-450)) (b64_abs (kv i)) = true ->
+  (if cfa_ok (sm_y fma op kv) (sm_e fma op kv) i then cfa_low (sm_y fma op kv) (sm_e fma op kv) i
+   else normal_later64 op (kv i)) = normal_entry64 op (kv i).
+Proof.
+  intros Op Lt Ge.
+  destruct (erfcx_pow2_ok (-33) ltac:(lia)) as [Fs Sv]. destruct (erfcx_pow2_ok (-450) ltac:(lia)) as [Ft Tv].
+  destruct (erfcx_pow2_ok (-1) ltac:(lia)) as [Fh Hv]. change (bpow radix2 (-1)) with (/2) in Hv.
+  destruct normal_thirty_seven_ok as [F37 V37]. destruct thirty_six_ok as [F36 V36].
+  assert (F : finite (kv i)).
+  { destruct (kv i) as [s|s|s p Hp|s m e Hm]; try reflexivity; vm_compute in Lt; discriminate. }
+  assert (Fa : finite (b64_abs (kv i))) by (unfold b64_abs; destruct (kv i); exact F).
+  pose proof Lt as Lt'. apply (normal_lt_true _ _ Fa Fs) in Lt'. rewrite B_abs, Sv in Lt'.
+  pose proof Ge as Ge'. apply (normal_le_true _ _ Ft Fa) in Ge'. rewrite B_abs, Tv in Ge'.
+  assert (P33 : bpow radix2 (-33) <= /2) by (change (/2) with (bpow radix2 (-1)); apply bpow_le; lia).
+  assert (X : bpow radix2 (-450) <= Rabs (B (kv i)) <= /2) by lra.
+  assert (L36 : normal_lt normal_thirty_six (b64_abs (kv i)) = false)
+    by (apply (normal_lt_false _ _ F36 Fa); rewrite B_abs, V36; lra).
+  assert (L37 : normal_lt normal_thirty_seven (b64_abs (kv i)) = false)
+    by (apply (normal_lt_false _ _ F37 Fa); rewrite B_abs, V37; lra).
+  assert (Lh : normal_le (b64_abs (kv i)) (erfcx_pow2 (-1)) = true)
+    by (apply (normal_le_true _ _ Fa Fh); rewrite B_abs, Hv; lra).
+  assert (Lt450 : normal_lt (b64_abs (kv i)) (erfcx_pow2 (-450)) = false)
+    by (apply (normal_lt_false _ _ Fa Ft); rewrite B_abs, Tv; lra).
+  rewrite (entry_by_first op (kv i) (sm_special op (kv i) Op F X)).
+  assert (First : normal_first64 op (kv i) = None)
+    by (destruct Op as [-> | ->]; unfold normal_first64; rewrite L36, Lh, Lt; reflexivity).
+  rewrite First.
+  pose proof (nc_leading_lane fma kv i F X) as LL. unfold dw_at in LL.
+  assert (Cen : normal_center_central64 (kv i) = normal_center_small64 (kv i)).
+  { unfold normal_center_central64.
+    assert (S : normal_center_small_input (kv i) = true) by exact Lt. rewrite S. reflexivity. }
+  assert (D : normal_fast_dispatch64 op (kv i) =
+    if cfa_ok (sm_y fma op kv) (sm_e fma op kv) i then Some (cfa_low (sm_y fma op kv) (sm_e fma op kv) i) else None).
+  { rewrite <- cfa_decide. unfold normal_fast_dispatch64. rewrite L37.
+    unfold normal_ordinary_dispatch64. rewrite L37, Lt450, Lh.
+    destruct Op as [-> | ->]; cbn [orb].
+    - unfold normal_cdf_central_decide64, normal_cdf_central_fast64. rewrite Cen, <- LL.
+      pose proof (vadd_f64_lane (nc_leading fma kv) (vsplat ExpFast.c_half) i) as AL.
+      change (vsplat ExpFast.c_half i) with ExpFast.c_half in AL. rewrite <- AL. reflexivity.
+    - unfold normal_center_central_decide64. rewrite Cen, <- LL. reflexivity. }
+  unfold normal_later64. rewrite D.
+  destruct (cfa_ok (sm_y fma op kv) (sm_e fma op kv) i); reflexivity.
+Qed.
+
+Local Transparent normal_center_small64 add_f64_64.
+
+Theorem cs_out_ok fma W two op kv i : (op = NormalCdf \/ op = NormalCentered) -> (i < W)%nat ->
   cs_out fma W two op kv i = normal_entry64 op (kv i).
 Proof.
-  intros Op. unfold cs_out. cbv zeta.
-  destruct (Nat.leb (cs_count W op kv) 1 || cs_split W two op kv)%bool; [reflexivity |].
+  intros Op Hi. unfold cs_out. cbv zeta.
+  destruct (Nat.leb (cs_count W op kv) 1 || cs_split W two op kv)%bool.
+  { destruct (cs_small W kv) eqn:Sm; [| reflexivity].
+    unfold cs_small in Sm. apply andb_true_iff in Sm as [S1 S2]. rewrite List.forallb_forall in S1, S2.
+    assert (In : List.In i (List.seq 0 W)) by (apply List.in_seq; lia).
+    exact (sm_lane fma op kv i Op (S1 i In) (S2 i In)). }
   destruct (cs_active op kv i) eqn:Act; [| reflexivity].
   destruct (cs_active_facts op kv i Op Act) as [F [X Sp]].
   assert (Rx : cs_x op kv i = kv i) by (unfold cs_x, vshare; rewrite Act; reflexivity).
@@ -236,7 +331,7 @@ Proof.
   destruct (ct_all (fun j => normal_le normal_centered_half (b64_abs (x j)))) eqn:S.
   - unfold ct_all in S. rewrite List.forallb_forall in S. pose proof (S i In) as Si.
     rewrite (sat_half _ Si). symmetry. exact (entry_cent_sat _ Si).
-  - apply cs_out_ok. right. reflexivity.
+  - apply cs_out_ok; [right; reflexivity | exact Hi].
 Qed.
 
 Lemma ct_central_facts j : ct_central j = true ->

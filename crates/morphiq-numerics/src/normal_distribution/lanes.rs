@@ -117,6 +117,23 @@ fn center_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
     (low, k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))))
 }
 
+/// `fast_decide` for `TINY <= |x| < SMALL`, with the scalar operation sequence
+/// in every lane: the series is its leading term. The low endpoint, and the
+/// lanes whose rounding test decides.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn small<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
+    let c = mul_f64(k, constant(k, tables::DENSITY), x);
+    let y = if matches!(op, Operation::Cdf) {
+        add_f64(k, c, k.splat(0.5))
+    } else {
+        c
+    };
+    let e = k.mul(k.abs(y.0), k.splat(super::guard(op)));
+    let low = k.add(y.0, k.sub(y.1, e));
+    let high = k.add(y.0, k.add(y.1, e));
+    (low, k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))))
+}
+
 /// `density_first`, with the scalar operation sequence in every lane: the
 /// scaled low endpoint, and the lanes whose rounding test decides.
 /// Inputs are restricted to SMALL <= |x| <= 37 by the caller.
@@ -446,7 +463,8 @@ impl<const OP: u8> Normal<OP> {
     /// The CDF family's first stages on the lanes in their domain; `x` is
     /// the argument of `operation::<OP>()`. A lane its rounding test leaves
     /// undecided goes on to the scalar later stages, and a lane outside the
-    /// domain, NaNs included, to the scalar function.
+    /// domain, NaNs included, to the scalar function. A chunk wholly below the
+    /// domain runs `small`.
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn cdf_regular<K: Simd>(k: K, input: K::Array, x: K::F) -> K::Array {
         let op = operation::<OP>();
@@ -465,6 +483,17 @@ impl<const OP: u8> Normal<OP> {
         // repay the vector setup.
         let split = K::LANES == 2 && central != 0 && central != active;
         if active.count_ones() <= 1 || split {
+            let all = lanes_mask::<K>();
+            if k.mask_bits(k.lt(a, k.splat(SMALL))) == all
+                && k.mask_bits(k.le(k.splat(TINY), a)) == all
+            {
+                let (value, accepted) = small(k, op, x);
+                let mut out = k.store(value);
+                if accepted != all {
+                    Self::cdf_rest(&mut out, input.as_ref(), k.store(x).as_ref(), all, accepted);
+                }
+                return out;
+            }
             let mut out = input;
             for v in out.as_mut() {
                 *v = Self::scalar(*v);

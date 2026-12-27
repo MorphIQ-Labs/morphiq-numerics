@@ -1,9 +1,11 @@
 --- a/crates/morphiq-numerics/src/quantile/mod.rs
 +++ b/crates/morphiq-numerics/src/quantile/mod.rs
-@@ -118,5 +118,5 @@
-     };
-     let rest = remainder(Scalar::new(), t, |i| cell.hi[i]);
+@@ -150,7 +150,7 @@
+     let Reduced { cell, t, low } = reduced;
+     let rest = remainder(Scalar::new(), t, &[reduced]);
      let v = if FAST {
 -        (cell.hi[0] + t * cell.hi[1]) + rest
 +        (cell.hi[0] + t * cell.hi[2]) + rest
      } else {
+         // Nonzero |t| is at least 2^-49 and c1 is in [2^-6, 1].
+         // Thus TwoProd is exact even at the median's neighbours.

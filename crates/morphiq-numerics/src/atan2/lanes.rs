@@ -61,17 +61,10 @@ fn series<K: Simd>(k: K, (t_hi, t_lo): Dw<K>) -> Dw<K> {
     }
     let [y_hi, y_lo, c_hi, c_lo, g0, g1, g2, g3, g4, g5, g6, g7, g8] = rows.map(|a| k.load(a));
     let (s_hi, s_lo) = two_sum(k, k.sub(t_hi, k.mul(i, k.splat(0.015_625))), t_lo);
-    let horner = |c: K::F, rest: K::F| k.add(c, k.mul(s_hi, rest));
-    let g = horner(
-        g0,
-        horner(
-            g1,
-            horner(
-                g2,
-                horner(g3, horner(g4, horner(g5, horner(g6, horner(g7, g8))))),
-            ),
-        ),
-    );
+    let mut g = g8;
+    for c in [g7, g6, g5, g4, g3, g2, g1, g0] {
+        g = k.add(c, k.mul(s_hi, g));
+    }
     let (p_hi, p_lo) = two_prod(k, s_hi, c_hi);
     let tail = k.add(
         k.add(p_lo, k.add(k.mul(s_hi, c_lo), k.mul(s_lo, c_hi))),

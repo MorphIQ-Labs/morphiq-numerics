@@ -1,20 +1,11 @@
 //! Each lane can use a different cell. Keep the polynomial in lanes even
 //! when a packet spans both tails, the center and exceptional probabilities.
 
-use super::{Reduced, evaluate, reduce, reflect, special};
+use super::{Reduced, coefficient, evaluate, gather, reduce, reflect, special};
 use crate::lanes::{Kernel, two_prod, two_sum};
 use morphiq_numerics_arch::Simd;
 
 pub(crate) struct Quantile<const FAST: bool>;
-
-#[inline(always)]
-fn gather<K: Simd>(k: K, reduced: &[Reduced; 8], field: impl Fn(&Reduced) -> f64) -> K::F {
-    let mut a = K::Array::default();
-    for (v, r) in a.as_mut().iter_mut().zip(reduced) {
-        *v = field(r);
-    }
-    k.load(a)
-}
 
 impl<const FAST: bool> Kernel for Quantile<FAST> {
     fn scalar(p: f64) -> f64 {
@@ -38,18 +29,26 @@ impl<const FAST: bool> Kernel for Quantile<FAST> {
                 exceptional = true;
             }
         }
-        let hi = |i: usize| gather(k, &reduced, |r| r.cell.hi[i]);
         let t = gather(k, &reduced, |r| r.t);
-        let rest = super::remainder(k, t, hi);
+        let rest = super::remainder(k, t, &reduced);
         let v = if FAST {
-            k.add(k.add(hi(0), k.mul(t, hi(1))), rest)
+            k.add(
+                k.add(
+                    coefficient(k, &reduced, 0),
+                    k.mul(t, coefficient(k, &reduced, 1)),
+                ),
+                rest,
+            )
         } else {
-            let (p, pe) = two_prod(k, t, hi(1));
-            let (s, se) = two_sum(k, hi(0), p);
+            let (p, pe) = two_prod(k, t, coefficient(k, &reduced, 1));
+            let (s, se) = two_sum(k, coefficient(k, &reduced, 0), p);
             let low = gather(k, &reduced, |r| r.low);
             let c0 = gather(k, &reduced, |r| r.cell.lo[0]);
             let c1 = gather(k, &reduced, |r| r.cell.lo[1]);
-            let lo = k.add(c0, k.add(k.mul(t, c1), k.mul(low, hi(1))));
+            let lo = k.add(
+                c0,
+                k.add(k.mul(t, c1), k.mul(low, coefficient(k, &reduced, 1))),
+            );
             let correction = k.add(lo, k.add(pe, se));
             k.add(s, k.add(correction, rest))
         };

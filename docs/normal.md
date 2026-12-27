@@ -203,7 +203,9 @@ kernel seeing a safe substitute in the other lanes; a chunk in one region
 runs only that kernel. An undecided lane continues at the scalar fast
 composition, without repeating the first stage, and every other lane takes
 the scalar function. A chunk with one such lane, or a two-lane chunk split
-between the regions, is scalar throughout. Lane tests compare the words and
+between the regions, is scalar throughout. A chunk wholly in
+`2^-450 <= abs(x) < 2^-33` evaluates the fast composition's linear term and
+rounding test on lanes (`lanes::small`, `LaneNormalCdfTop.sm_lane`). Lane tests compare the words and
 every acceptance decision with the scalar stages before checking public
 results; the proof is `LaneNormalTailFirst.cs_lane` ([lanes.md](lanes.md)).
 

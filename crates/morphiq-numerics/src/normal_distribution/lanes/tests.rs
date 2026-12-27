@@ -81,6 +81,28 @@ impl WithSimd for Compare<'_> {
                 );
             }
         }
+        let tiny: Vec<_> = regular
+            .iter()
+            .copied()
+            .filter(|x| x.abs() < SMALL)
+            .collect();
+        for chunk in tiny.chunks_exact(K::LANES) {
+            let mut input = K::Array::default();
+            input.as_mut().copy_from_slice(chunk);
+            for op in [Operation::Cdf, Operation::Centered] {
+                let (value, accepted) = small(k, op, k.load(input));
+                let value = k.store(value);
+                for (i, &x) in chunk.iter().enumerate() {
+                    let lane = (accepted >> i & 1 != 0).then_some(value.as_ref()[i].to_bits());
+                    assert_eq!(
+                        lane,
+                        super::super::fast_decide(op, x).map(f64::to_bits),
+                        "small decision {op:?} at {x:e}, {}",
+                        K::NAME
+                    );
+                }
+            }
+        }
         // Chunks of both regions, central lanes beside tail lanes.
         let first: Vec<_> = regular
             .iter()
@@ -182,10 +204,32 @@ fn normal_lanes_preserve_scalar_intermediates_and_results() {
             -0.5,
             -0.5_f64.next_up(),
             -SMALL.next_down(),
+            TINY.next_down(),
+            TINY,
+            -TINY,
+            -TINY.next_down(),
             -0.0,
             f64::from_bits(1),
         ] {
             backend.vectorize(Compare(&[x; 17]));
+        }
+        // Chunks wholly below the first stages' domain, over its binades, and
+        // the same lanes beside inputs that leave it.
+        let mut tiny = Vec::new();
+        for _ in 0..2048 {
+            let word = rng.next_u64();
+            let exponent = TINY.to_bits() + (((word >> 52) % 417) << 52);
+            tiny.push(f64::from_bits(
+                ((word & 1) << 63) | exponent | (rng.next_u64() >> 12),
+            ));
+        }
+        backend.vectorize(Compare(&tiny));
+        for other in [0.0, TINY.next_down(), SMALL, 0.25, 1.25, f64::NAN] {
+            for at in 0..8 {
+                let mut xs = tiny[..8].to_vec();
+                xs[at] = other;
+                backend.vectorize(Compare(&xs));
+            }
         }
         // The edges of the CDF family's first-stage domain, alone and beside
         // an ordinary lane.
