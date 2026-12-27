@@ -395,3 +395,27 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | the absolute and relative bounds on both domains | proved | `FastCdfFar.fast_cdf_far_entry_ok` | — |
 | screens, saturation, fallback, non-finite, `Φ(±0)` | proved | `FastCdfFar.fast_cdf_far_split_eq`, `fast_cdf_saturated_split_eq`, `fast_cdf_far_fallback_contract`, `fast_cdf_far_nonfinite`, `fast_cdf_far_zeros` | — |
 | slices return the scalar bits | proved (driver segmentation tested) | `LaneFastCdf.fast_cdf_slice_ok` | — |
+
+## Short NEON slices
+
+An option-pricing loop repeatedly supplies 16 values at a time. With
+two binary64 lanes per NEON packet, the cost of loading the polynomial
+coefficients recurs up to eight times per call. LLVM 23 can build
+constants from several immediate instructions and spill vectors to the
+stack. On AArch64 the lane kernel passes the body and rational table
+references through `core::hint::black_box` so LLVM can load and broadcast
+coefficients directly. The hint is an identity on references. It adds no
+rounding, changes no coefficients and keeps the scalar evaluation order,
+screens, substitutions and result masks described above.
+
+Both rows matter. Optimizing only the rational row can slow packets
+that use both rows. Grouping adjacent packets also makes performance
+depend on how often they share a row. Keeping the original packet
+boundaries and changing only table access avoids that tradeoff.
+
+This choice depends on compiler code generation. When changing the
+compiler, inspect the loop for repeated immediate construction and run
+the [short-slice comparison](../scripts/bench_fast/README.md#short-fast-cdf-slices)
+against the same source without the hints. Require identical scalar bits,
+a repeatable improvement on the consumer trace and a review of any control
+regression. Measure the full solver separately on its deployment target.

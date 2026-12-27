@@ -70,6 +70,27 @@ fn accelerated_domains_meet_their_bound_including_reference_uncertainty() {
 }
 
 #[test]
+fn short_cdf_slices_match_the_oracle_checked_scalar_bits() {
+    let data: Value = serde_json::from_str(include_str!("../fixtures/fast.json")).unwrap();
+    let xs: Vec<_> = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["primitive"] == "cdf")
+        .map(|row| word(&row["x"]))
+        .collect();
+    assert!(xs.len() >= 16);
+    let mut out = [f64::NAN; 16];
+    for chunk in xs.chunks(16) {
+        let ys = &mut out[..chunk.len()];
+        normal::norm_cdf_slice(chunk, ys);
+        for (&x, y) in chunk.iter().zip(ys) {
+            assert_eq!(y.to_bits(), normal::norm_cdf(x).to_bits(), "x={x:?}");
+        }
+    }
+}
+
+#[test]
 fn oracle_interval_rejects_results_outside_the_public_budget() {
     let ulp = f64::from_bits(0x3cb0_0000_0000_0000);
     for (relative, exponent, inside, outside) in [

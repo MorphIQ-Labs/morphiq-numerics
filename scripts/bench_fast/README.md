@@ -633,3 +633,44 @@ to the same adapter. Before timing, run the release reference suite and the
 fast scalar/slice tests on that host, including its determinism digest.
 Retain OS/glibc, CPU, compiler and binary hashes; Linux/ARM measurements do
 not establish macOS/Apple-libm performance.
+
+## Short fast CDF slices
+
+Use the same native host, Rust toolchain, release profile and benchmark
+source for both builds. For a baseline that predates the benchmark, copy
+the binary source and its `[[bin]]` entry into a clean baseline worktree.
+Build each revision separately and save the executables as
+`target/before` and `target/after` in the comparison directory.
+
+```sh
+cargo build --locked --release -p morphiq-numerics-reference \
+  --features simd,std --bin bench-fast-cdf-short
+# Save target/release/bench-fast-cdf-short for each revision.
+```
+
+The optional trace is a text file with one batch per line. Each line
+contains 16 input bit patterns followed by 16 expected output bit
+patterns, all decimal u64s separated by whitespace. Omit the argument
+to run only the deterministic controls. The benchmark checks every
+recorded output and every scalar comparison before timing that workload.
+It warms up for a quarter of the requested duration and reports the
+workload and slice length, passes, elapsed nanoseconds and ns per value.
+Each pass processes the entire input bank in order.
+
+```sh
+# To include a trace, run `set -- /path/to/trace` before the loop.
+for i in 1 2 3 4 5 6 7; do
+  first=before second=after
+  if [ $((i % 2)) -eq 0 ]; then first=after second=before; fi
+  for build in "$first" "$second"; do
+    MORPHIQ_CDF_MS=100 "target/$build" "$@" > "target/$build.$i"
+  done
+done
+```
+
+Compare medians, ranges and paired differences over all seven rounds.
+Review central, outer, alternating, ordinary and screened packets,
+short and odd lengths and the 4096-value throughput control. Multiply
+ns per value by the trace length in values for elapsed time per replay.
+Use a separate CPU timer for the full application. Keep the trace and
+timings outside Git.
