@@ -540,7 +540,18 @@ that is tested and measured:
   arithmetic. Of 40,332 constructed near-contact refusals on ill-conditioned
   matrices, 34,339 were resolved; the rest alternate between a pinned row whose
   residual is below `−τ` and a released row below its obstacle, and need a more
-  accurate solve than the binary64 recurrence.
+  accurate solve than the binary64 recurrence. Those cases all lie outside
+  the domain of `policy_succeeds`. Each puts one obstacle at the exact solution
+  rounded down, so the row's gap is below `2u |x*[i]| <= 2u X`, while the domain
+  asks for more than `E >= 6u X`.
+- Tests place every row just inside that domain
+  (`policy_iteration_succeeds_just_inside_its_proved_domain`, in the reference
+  harness). The exact solution is chosen first, in small dyadics, and the
+  obstacle and right-hand side are set from it so that each row clears its
+  margin by less than an eighth, the nearest by 0.1%. All 75 systems (orders 6 to 160, margins
+  down to about `2^-22`, three data scales) are solved within the `2τ`
+  statement in exact arithmetic, and wherever the policy decides, its contact
+  set is the exact one.
 
 **Cost.** One sweep, then per policy solve one factorization and substitution
 and two passes of the check's row arithmetic. On one aarch64 host a refused

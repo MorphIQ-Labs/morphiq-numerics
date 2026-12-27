@@ -502,40 +502,13 @@ fn exactly_within_twice_bound(system: &Factored, rhs: &[f64], obstacle: &[f64], 
 // ratio near 1 is not decisive. The underflow unit is taken as 2^-1074, twice
 // the proof's.
 fn domain_ratio(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> (f64, f64) {
-    let n = x.len();
-    let (u, h) = (f64::EPSILON / 2.0, f64::from_bits(1));
-    let lower = |i: usize| if i > 0 { system.lower[i - 1] } else { 0.0 };
-    let upper = |i: usize| if i + 1 < n { system.upper[i] } else { 0.0 };
-    let margin = |i: usize| system.diagonal[i] - lower(i).abs() - upper(i).abs();
-    let size = |i: usize| lower(i).abs() + system.diagonal[i] + upper(i).abs();
-    let mut big_x = obstacle.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
-    for (i, b) in rhs.iter().enumerate() {
-        let (s, m) = (size(i), margin(i));
-        let (alpha, beta) = (40.0 * h * (1.0 + s), 6.0 * u * s + 40.0 * h * (1.0 + s));
-        if m <= beta {
-            return (0.0, 0.0);
-        }
-        big_x = big_x.max((b.abs() + alpha) / (m - beta));
-    }
-    let r_bound = |s: f64| 6.0 * u * s * big_x + 40.0 * h * (1.0 + s) * (1.0 + big_x);
-    let e = (0..n).fold(0.0_f64, |e, i| e.max(r_bound(size(i)) / margin(i)));
-    let f = Dy::from_f64;
-    (0..n)
+    let Some(needs) = domain_needs(system, rhs, obstacle) else {
+        return (0.0, 0.0);
+    };
+    (0..x.len())
         .map(|i| {
-            let mut r = f(system.diagonal[i]).mul(&f(x[i])).sub(&f(rhs[i]));
-            if i > 0 {
-                r = r.add(&f(system.lower[i - 1]).mul(&f(x[i - 1])));
-            }
-            if i + 1 < n {
-                r = r.add(&f(system.upper[i]).mul(&f(x[i + 1])));
-            }
-            let residual = ratio_trunc(&r, &Dy::one());
-            let s = size(i);
-            let t = 40.0 * u * s * big_x
-                + 20.0 * u * rhs[i].abs()
-                + 100.0 * h * (1.0 + s) * (1.0 + big_x);
-            let need_contact = (lower(i).abs() + upper(i).abs()) * e + r_bound(s);
-            let need_free = e.max(t / margin(i));
+            let residual = ratio_trunc(&exact_row_residual(system, rhs, x, i, x[i]), &Dy::one());
+            let (need_contact, need_free) = needs[i];
             let ratio = if x[i] == obstacle[i] {
                 residual / need_contact
             } else {
@@ -548,6 +521,39 @@ fn domain_ratio(system: &Factored, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> 
         .fold((f64::INFINITY, f64::INFINITY), |(a, b), (r, q)| {
             (a.min(r), b.min(q))
         })
+}
+
+// The margins `policy_succeeds` needs on each row, for the smallest `X` and `E`
+// it admits: the residual of a row in contact, and the gap of a row above its
+// obstacle. `None` if a dominance margin is too small for any `X`.
+fn domain_needs(system: &Factored, rhs: &[f64], obstacle: &[f64]) -> Option<Vec<(f64, f64)>> {
+    let n = rhs.len();
+    let (u, h) = (f64::EPSILON / 2.0, f64::from_bits(1));
+    let lower = |i: usize| if i > 0 { system.lower[i - 1] } else { 0.0 };
+    let upper = |i: usize| if i + 1 < n { system.upper[i] } else { 0.0 };
+    let margin = |i: usize| system.diagonal[i] - lower(i).abs() - upper(i).abs();
+    let size = |i: usize| lower(i).abs() + system.diagonal[i] + upper(i).abs();
+    let mut big_x = obstacle.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
+    for (i, b) in rhs.iter().enumerate() {
+        let (s, m) = (size(i), margin(i));
+        let (alpha, beta) = (40.0 * h * (1.0 + s), 6.0 * u * s + 40.0 * h * (1.0 + s));
+        if m <= beta {
+            return None;
+        }
+        big_x = big_x.max((b.abs() + alpha) / (m - beta));
+    }
+    let r_bound = |s: f64| 6.0 * u * s * big_x + 40.0 * h * (1.0 + s) * (1.0 + big_x);
+    let e = (0..n).fold(0.0_f64, |e, i| e.max(r_bound(size(i)) / margin(i)));
+    let needs = (0..n).map(|i| {
+        let s = size(i);
+        let t =
+            40.0 * u * s * big_x + 20.0 * u * rhs[i].abs() + 100.0 * h * (1.0 + s) * (1.0 + big_x);
+        (
+            (lower(i).abs() + upper(i).abs()) * e + r_bound(s),
+            e.max(t / margin(i)),
+        )
+    });
+    Some(needs.collect())
 }
 
 // Original coefficients, with zero for missing neighbours. Substitute `center`
@@ -2138,6 +2144,143 @@ mod tests {
             barrier_check(&a, &[2.0], &[0.5], &[0.25]),
             "shape-or-witness"
         );
+    }
+
+    // A policy problem whose exact solution is chosen first, in small dyadics:
+    // rows `contact` rest on the obstacle, the others lie above it. The
+    // obstacle and right-hand side are then set so that every row clears the
+    // margin `policy_succeeds` needs by as little as binary64 allows.
+    fn just_inside(n: usize, margin_bits: u32, scale: f64) -> (Factored, [Vec<f64>; 3]) {
+        let margin = f64::from_bits(u64::from(1023 - margin_bits) << 52);
+        let lower: Vec<f64> = (1..n).map(|i| -0.5 - 0.25 * (i % 4) as f64).collect();
+        let upper: Vec<f64> = (1..n).map(|i| -0.5 - 0.25 * (i % 3) as f64).collect();
+        let diagonal: Vec<f64> = (0..n)
+            .map(|i| {
+                let below = if i > 0 { -lower[i - 1] } else { 0.0 };
+                let above = if i + 1 < n { -upper[i] } else { 0.0 };
+                below + above + margin * (1 + i % 2) as f64
+            })
+            .collect();
+        let system = Factored::new(lower, diagonal, upper).unwrap();
+        let x: Vec<f64> = (0..n).map(|i| scale * (1 + i % 3) as f64).collect();
+        // Interior blocks of three rows in contact, between free ones.
+        let contact = |i: usize| i % 6 >= 2 && i % 6 < 5;
+        let product: Vec<f64> = (0..n)
+            .map(|i| {
+                let row = exact_row_residual(&system, &vec![0.0; n], &x, i, x[i]);
+                let value = ratio_trunc(&row, &Dy::one());
+                assert_eq!(row.sub(&Dy::from_f64(value)).sign(), 0, "A x is exact");
+                value
+            })
+            .collect();
+        // The needs grow with the data they place: start from the solution
+        // itself, then allow for that growth.
+        let needs = domain_needs(&system, &product, &x).expect("a domain");
+        let slack = 1.0 + 1.0 / 1024.0;
+        let below = |v: f64, gap: f64| {
+            let mut g = v - gap;
+            while v - g < gap {
+                g = g.next_down();
+            }
+            g
+        };
+        let (mut rhs, mut obstacle) = (product.clone(), x.clone());
+        for i in 0..n {
+            if contact(i) {
+                rhs[i] = below(product[i], needs[i].0 * slack);
+            } else {
+                obstacle[i] = below(x[i], needs[i].1 * slack);
+            }
+        }
+        (system, [x, rhs, obstacle])
+    }
+
+    #[test]
+    fn policy_iteration_succeeds_just_inside_its_proved_domain() {
+        let (mut nearest, mut decided) = (f64::INFINITY, 0);
+        for n in [6, 7, 12, 41, 160] {
+            for margin_bits in [0, 4, 10, 16, 22] {
+                for scale in [1.0, scale2(1.0, -40), scale2(1.0, 60)] {
+                    let case = format!("order {n}, margin 2^-{margin_bits}, scale {scale:e}");
+                    let (system, [x, rhs, obstacle]) = just_inside(n, margin_bits, scale);
+                    // Every row is inside, and none by more than an eighth.
+                    let needs = domain_needs(&system, &rhs, &obstacle).unwrap();
+                    for i in 0..n {
+                        let ratio = if x[i] == obstacle[i] {
+                            ratio_trunc(&exact_row_residual(&system, &rhs, &x, i, x[i]), &Dy::one())
+                                / needs[i].0
+                        } else {
+                            // The free rows solve the system exactly.
+                            assert_eq!(exact_row_residual(&system, &rhs, &x, i, x[i]).sign(), 0);
+                            (x[i] - obstacle[i]) / needs[i].1
+                        };
+                        assert!(
+                            ratio > 1.0 + 1e-6 && ratio < 1.125,
+                            "{case}, row {i}: {ratio}"
+                        );
+                        nearest = nearest.min(ratio);
+                    }
+                    let (result, out) = fallback(&system, &rhs, &obstacle);
+                    assert!(
+                        result.admitted && result.iterations <= 6 * n + 1,
+                        "{case}: {result:?}"
+                    );
+                    assert!(
+                        exactly_within_twice_bound(&system, &rhs, &obstacle, &out),
+                        "{case}"
+                    );
+                    // The sweep admits some of these within its tolerance. Where
+                    // the policy decides, its contact set is the exact one.
+                    if result.iterations > 0 {
+                        decided += 1;
+                        for i in 0..n {
+                            let held = out[i] == obstacle[i];
+                            assert_eq!(held, x[i] == obstacle[i], "{case}, row {i}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(nearest < 1.01 && decided > 40, "{nearest} {decided}");
+    }
+
+    // The near-contact refusals policy iteration cannot resolve put one
+    // obstacle at the exact solution rounded down, so its gap is below
+    // `2u |x*| <= 2u X`, while the domain needs more than `E >= 6u X`.
+    #[test]
+    fn unresolved_near_contact_refusals_are_outside_the_proved_domain() {
+        let mut unresolved = 0;
+        for margin_bits in [24, 32, 40] {
+            for seed in 1..=4 {
+                let (system, rhs) = adversary_system(&Adversary {
+                    family: "random",
+                    order: 41,
+                    margin_bits,
+                    seed,
+                });
+                let n = rhs.len();
+                let exact = exact_sweep(&system.lower, &system.diagonal, &system.upper, &rhs, None);
+                let floor: Vec<f64> = (0..n).map(|k| exact.value(k)).collect();
+                // Obstacles the solution clears easily, so that the data scale
+                // `X` is the solution's own and not that of a sentinel.
+                let clear: Vec<f64> = floor.iter().map(|v| -v).collect();
+                for j in 0..n {
+                    let mut obstacle = clear.clone();
+                    obstacle[j] = floor[j];
+                    if solve_once(&system, &rhs, &obstacle).result.is_ok()
+                        || fallback(&system, &rhs, &obstacle).0.admitted
+                    {
+                        continue;
+                    }
+                    unresolved += 1;
+                    let gap = exact.minus(j, floor[j]);
+                    if let Some(needs) = domain_needs(&system, &rhs, &obstacle) {
+                        assert!(gap >= 0.0 && 2.0 * gap < needs[j].1, "row {j}: {gap:e}");
+                    }
+                }
+            }
+        }
+        assert!(unresolved > 0);
     }
 
     #[test]

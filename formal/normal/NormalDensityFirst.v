@@ -69,14 +69,19 @@ Proof.
     rewrite Rabs_left1; lra.
 Qed.
 
-Theorem normal_density_first_ok x v : finite x ->
+(** What the rounding test needs of the stage's words: [y + w] is within
+    [23·2^-65 + 2^-92] of [φ(x)/2^k], on the arguments stage A is proved for. *)
+Theorem normal_density_first_parts_ok x : finite x ->
   bpow radix2 (-33) <= Rabs (B x) <= 37 ->
-  normal_density_first64 x = Some v ->
-  finite v /\ B v = rndF (normal_density (B x)).
+  let '(s, se, y, w, k) := normal_density_first_parts64 x in
+  finite s /\ Rabs (B s) < 704 /\ finite y /\ finite w /\ Rabs (B y) <= 4 /\
+  Rabs (B w) + B normal_density_first_e <= bpow radix2 (-9) /\ (-1016 <= k <= 1016)%Z /\
+  exists Z, normal_density (B x) = Z * bpow radix2 k /\ 9 / 10 <= Z <= 21 / 10 /\
+    Rabs (Z - (B y + B w)) <= IZR 23 * bpow radix2 (-65) + bpow radix2 (-92).
 Proof.
   intros Fx X.
   assert (Fa : finite (b64_abs x)) by (unfold b64_abs; destruct x; simpl in *; congruence).
-  pose proof (B_abs x) as Ba. unfold normal_density_first64, normal_density_first_parts64.
+  pose proof (B_abs x) as Ba. unfold normal_density_first_parts64.
   revert Fa Ba. generalize (b64_abs x). intros a Fa Ba.
   assert (Xa : bpow radix2 (-400) <= B a <= 39).
   { rewrite Ba. split; [apply Rle_trans with (bpow radix2 (-33)); [apply bpow_le; lia | lra] | lra]. }
@@ -171,7 +176,6 @@ Proof.
       clear - En Hdelta. lra.
     - clear. bpow_num. lra. }
   destruct normal_density_first_e_ok as [Fe' Ev].
-  intros Hd. rewrite Density.
   assert (Zr : 9 / 10 <= Z <= 21 / 10).
   { unfold Z. apply z_range_dw; [exact Hj | ].
     replace (R - delta) with (R + - delta) by ring.
@@ -179,10 +183,35 @@ Proof.
     clear - HR Hdelta. bpow_num_all. lra. }
   assert (Yl : Rabs (B yl) + B normal_density_first_e <= bpow radix2 (-9)).
   { rewrite Ev. clear - Hyl. bpow_num_all. lra. }
+  refine (conj Fs (conj Hs (conj Fy (conj Fyl (conj Hy (conj Yl (conj Hk _))))))).
+  exists Z. exact (conj Density (conj Zr Zerr)).
+Qed.
+
+Lemma normal_density_first_e_nonneg : 0 <= B normal_density_first_e.
+Proof. destruct normal_density_first_e_ok as [_ Ev]. rewrite Ev. pose proof (bpow_ge_0 radix2 (-63)). lra. Qed.
+
+(** The rounding test on any words that meet those bounds. *)
+Lemma normal_density_first_test y yl k T v : finite y -> finite yl -> Rabs (B y) <= 4 ->
+  Rabs (B yl) + B normal_density_first_e <= bpow radix2 (-9) -> (-1016 <= k <= 1016)%Z ->
+  (exists Z, T = Z * bpow radix2 k /\ 9 / 10 <= Z <= 21 / 10 /\
+    Rabs (Z - (B y + B yl)) <= IZR 23 * bpow radix2 (-65) + bpow radix2 (-92)) ->
+  decide_const y yl normal_density_first_e k = Some v -> finite v /\ B v = rndF T.
+Proof.
+  intros Fy Fyl Hy Yl Hk (Z & -> & Zr & Zerr) Hd.
+  destruct normal_density_first_e_ok as [Fe Ev].
   assert (Eps : IZR 23 * bpow radix2 (-65) + bpow radix2 (-92) + bpow radix2 (-9 - 54) <= B normal_density_first_e).
   { rewrite Ev. clear. change (-9 - 54)%Z with (-63)%Z. bpow_num. lra. }
-  assert (E0 : 0 <= B normal_density_first_e).
-  { rewrite Ev. clear. pose proof (bpow_ge_0 radix2 (-63)). lra. }
   exact (decide_const_ok y yl normal_density_first_e k Z (IZR 23 * bpow radix2 (-65) + bpow radix2 (-92)) (-9) v
-           Fy Fyl Fe' Hy ltac:(lia) E0 Yl Eps Zerr Zr Hk Hd).
+           Fy Fyl Fe Hy ltac:(lia) normal_density_first_e_nonneg Yl Eps Zerr Zr Hk Hd).
+Qed.
+
+Theorem normal_density_first_ok x v : finite x ->
+  bpow radix2 (-33) <= Rabs (B x) <= 37 ->
+  normal_density_first64 x = Some v ->
+  finite v /\ B v = rndF (normal_density (B x)).
+Proof.
+  intros Fx X. pose proof (normal_density_first_parts_ok x Fx X) as P. revert P.
+  unfold normal_density_first64. generalize (normal_density_first_parts64 x).
+  intros [[[[s se] y] yl] k] (_ & _ & Fy & Fyl & Hy & Yl & Hk & Hz).
+  exact (normal_density_first_test y yl k _ v Fy Fyl Hy Yl Hk Hz).
 Qed.

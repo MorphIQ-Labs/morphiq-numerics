@@ -63,12 +63,22 @@ impl WithSimd for Compare<'_> {
         for chunk in regular.chunks_exact(K::LANES) {
             let mut input = K::Array::default();
             input.as_mut().copy_from_slice(chunk);
-            for op in [
-                Operation::Pdf,
-                Operation::Cdf,
-                Operation::Centered,
-                Operation::LogCdf,
-            ] {
+            // The density's lanes run its first stage: the same decisions and
+            // values, on the arguments the scalar screen passes to it.
+            if chunk.iter().all(|x| x.abs() >= SMALL) {
+                let (value, accepted) = density_first(k, k.load(input));
+                let value = k.store(value);
+                for (i, &x) in chunk.iter().enumerate() {
+                    let lane = (accepted >> i & 1 != 0).then_some(value.as_ref()[i].to_bits());
+                    assert_eq!(
+                        lane,
+                        super::super::density_first(x).map(f64::to_bits),
+                        "density decision at {x:e}, {}",
+                        K::NAME
+                    );
+                }
+            }
+            for op in [Operation::Cdf, Operation::Centered, Operation::LogCdf] {
                 let y = candidate(k, op, k.load(input));
                 let (hi, lo) = (k.store(y.0), k.store(y.1));
                 for (i, &x) in chunk.iter().enumerate() {

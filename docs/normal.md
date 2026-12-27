@@ -124,6 +124,19 @@ Because both stages return only `RN(φ(x))` when they return, the first
 stage changes no result. It removes the double-word exponential's stage B
 and the double-word multiplication by `1/sqrt(2π)` from the common path.
 
+The SIMD kernel runs the same stage in every lane (`lanes::density_first`),
+with the scalar operation sequence and rounding test. A lane it does not decide
+takes the scalar function, so the lanes have no second density stage. That is
+proved lane by lane (`LaneNormalPdf.pf_lane`, `pf_entry`; [lanes.md](lanes.md)).
+
+The fast composition behind the first stage keeps the explicit product by
+`1/sqrt(2π)`. Only the arguments the first stage leaves undecided reach it.
+Folding the constant there would save one double-word product on under 1% of
+calls, and would need its own error bound: the shifted argument's low word
+is bounded by `2^-42`, beyond the `2^-44` that the double-word exponential's
+theorem assumes. The finite tail beyond `abs(x) = 37` keeps the product for the same
+reason; its Gaussian words also serve the CDF tail.
+
 ## The CDF family's tail first stage
 
 For `1/2 < abs(x) <= 36`, CDF, CCDF (through CDF at `-x`) and the centered
