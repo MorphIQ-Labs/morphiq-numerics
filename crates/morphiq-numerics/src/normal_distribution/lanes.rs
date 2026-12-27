@@ -180,6 +180,64 @@ fn tail<K: Simd>(k: K, x: K::F) -> Dw<K> {
     scaled(k, mul(k, g, scaled_erfcx(k, x)), k.mul(scale, k.splat(0.5)))
 }
 
+/// `tail_first_parts`, with the scalar operation sequence in every lane.
+/// Inputs are restricted to 1/2 < a <= 36 by the caller.
+#[inline(always)]
+fn tail_first_parts<K: Simd>(k: K, a: K::F) -> Dw<K> {
+    let (h, l) = two_prod(k, a, k.mul(k.splat(-0.5), a));
+    let (y, scale) = crate::exp::lanes::stage_a_double_word(k, h, l);
+    let f = scaled_erfcx(k, a);
+    let (p, pe) = two_prod(k, y.0, f.0);
+    let pl = k.add(pe, k.add(k.mul(y.0, f.1), k.mul(y.1, f.0)));
+    let scale = k.mul(scale, k.splat(0.5));
+    (k.mul(p, scale), k.mul(pl, scale))
+}
+
+/// `tail_first`: the low endpoint, and the lanes whose rounding test decides.
+#[inline(always)]
+fn tail_first<K: Simd>(k: K, op: Operation, x: K::F, a: K::F) -> (K::F, u64) {
+    let (qh, ql) = tail_first_parts(k, a);
+    let negative = k.lt(x, k.splat(0.0));
+    let e = k.mul(qh, k.splat(super::E_TAIL_FIRST));
+    let one = k.add(e, k.splat(super::E_TAIL_FIRST_ONE));
+    let c = k.splat(if matches!(op, Operation::Cdf) {
+        1.0
+    } else {
+        0.5
+    });
+    let (s, t) = fast_two_sum(k, c, k.neg(qh));
+    let complement = (s, k.sub(t, ql));
+    let (y, e) = if matches!(op, Operation::Cdf) {
+        (
+            select(k, negative, (qh, ql), complement),
+            k.select(negative, e, one),
+        )
+    } else {
+        (select(k, negative, neg(k, complement), complement), one)
+    };
+    let low = k.add(y.0, k.sub(y.1, e));
+    let high = k.add(y.0, k.add(y.1, e));
+    (low, k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))))
+}
+
+/// The CDF family's first stages, each lane by its own region. Inputs are
+/// restricted to SMALL <= |x| <= 36 by the caller.
+#[inline(always)]
+fn cdf_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
+    let a = k.abs(x);
+    let central = k.le(a, k.splat(0.5));
+    let bits = k.mask_bits(central);
+    if bits == lanes_mask::<K>() {
+        return center_first(k, op, x);
+    }
+    if bits == 0 {
+        return tail_first(k, op, x, a);
+    }
+    let (c, dc) = center_first(k, op, k.select(central, x, k.splat(0.25)));
+    let (t, dt) = tail_first(k, op, x, k.select(central, k.splat(1.0), a));
+    (k.select(central, c, t), dc & bits | dt & !bits)
+}
+
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn log_dw<K: Simd>(k: K, x: Dw<K>) -> Dw<K> {
     add_f64(k, crate::ln::lanes::fallback::ln(k, x.0), k.div(x.1, x.0))
@@ -206,63 +264,44 @@ fn log_complement<K: Simd>(k: K, q: Dw<K>) -> Dw<K> {
     y
 }
 
-/// Candidate values for finite |x| <= 37 and |x| >= TINY, for every operation
-/// but the density, which `density_first` serves. The caller screens special
+/// Log-CDF candidates for TINY <= |x| <= 37. The caller screens special
 /// values and replaces inactive lanes before entering here.
 // In debug builds, keep a call boundary so composing several kernels does
 // not accumulate every intrinsic temporary in one multi-megabyte frame.
 // Optimized builds inline into the backend's target-feature context.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn candidate<K: Simd>(k: K, op: Operation, x: K::F) -> Dw<K> {
+fn log_candidate<K: Simd>(k: K, x: K::F) -> Dw<K> {
     let a = k.abs(x);
     let central = k.le(a, k.splat(0.5));
     let central_bits = k.mask_bits(central);
     let mut y = (k.splat(0.0), k.splat(0.0));
     if central_bits != 0 {
         let c = center(k, k.select(central, x, k.splat(0.25)));
-        y = match op {
-            Operation::Centered => c,
-            Operation::Cdf => add_f64(k, c, k.splat(0.5)),
-            Operation::LogCdf => log_dw(k, add_f64(k, c, k.splat(0.5))),
-            Operation::Pdf => unreachable!(),
-        };
+        y = log_dw(k, add_f64(k, c, k.splat(0.5)));
     }
     if central_bits == lanes_mask::<K>() {
         return y;
     }
     let a = k.select(central, k.splat(1.0), a);
     let negative = k.lt(x, k.splat(0.0));
-    let outer = if matches!(op, Operation::LogCdf) {
-        let negative_bits = k.mask_bits(negative) & !central_bits;
-        let positive_bits = !k.mask_bits(negative) & !central_bits & lanes_mask::<K>();
-        let mut z = (k.splat(0.0), k.splat(0.0));
-        if negative_bits != 0 {
-            let input = k.select(mask_from(k, negative_bits), a, k.splat(1.0));
-            let square = two_prod(k, input, k.mul(k.splat(-0.5), input));
-            let ln = add_dw(
-                k,
-                log_dw(k, scaled_erfcx(k, input)),
-                neg(k, constant(k, tables::LN2)),
-            );
-            z = add_dw(k, two_sum(k, square.0, square.1), ln);
-        }
-        if positive_bits != 0 {
-            let input = k.select(mask_from(k, positive_bits), a, k.splat(1.0));
-            z = select(k, negative, z, log_complement(k, tail(k, input)));
-        }
-        z
-    } else {
-        let q = tail(k, a);
-        match op {
-            Operation::Cdf => select(k, negative, q, add_f64(k, neg(k, q), k.splat(1.0))),
-            Operation::Centered => {
-                let z = add_f64(k, neg(k, q), k.splat(0.5));
-                select(k, negative, neg(k, z), z)
-            }
-            _ => unreachable!(),
-        }
-    };
-    select(k, central, y, outer)
+    let negative_bits = k.mask_bits(negative) & !central_bits;
+    let positive_bits = !k.mask_bits(negative) & !central_bits & lanes_mask::<K>();
+    let mut z = (k.splat(0.0), k.splat(0.0));
+    if negative_bits != 0 {
+        let input = k.select(mask_from(k, negative_bits), a, k.splat(1.0));
+        let square = two_prod(k, input, k.mul(k.splat(-0.5), input));
+        let ln = add_dw(
+            k,
+            log_dw(k, scaled_erfcx(k, input)),
+            neg(k, constant(k, tables::LN2)),
+        );
+        z = add_dw(k, two_sum(k, square.0, square.1), ln);
+    }
+    if positive_bits != 0 {
+        let input = k.select(mask_from(k, positive_bits), a, k.splat(1.0));
+        z = select(k, negative, z, log_complement(k, tail(k, input)));
+    }
+    select(k, central, y, z)
 }
 
 impl<const OP: u8> Kernel for Normal<OP> {
@@ -284,16 +323,23 @@ impl<const OP: u8> Kernel for Normal<OP> {
         };
         let all = lanes_mask::<K>();
         // The domain screen establishes every lane's eligibility without
-        // scalar screening or far-tail routing. Keep the all-or-nothing
-        // central decision ahead of those more general compositions.
+        // scalar screening or far-tail routing.
         if matches!(op, Operation::Cdf | Operation::Centered)
             && k.mask_bits(k.le(k.abs(xv), k.splat(0.5))) == all
             && k.mask_bits(k.le(k.splat(SMALL), k.abs(xv))) == all
         {
             let (value, accepted) = center_first(k, op, xv);
-            if accepted == all {
-                return k.store(value);
+            let mut out = k.store(value);
+            if accepted != all {
+                Self::cdf_rest(
+                    &mut out,
+                    input.as_ref(),
+                    k.store(xv).as_ref(),
+                    all,
+                    accepted,
+                );
             }
+            return out;
         }
         // Saturation is itself a vector operation. Ordered comparisons keep
         // NaN payloads on the scalar special-value path.
@@ -327,19 +373,14 @@ impl<const OP: u8> Kernel for Normal<OP> {
             _ => {}
         }
         if OP == 3 {
-            return Self::regular(k, input);
+            return Self::cdf_regular(k, input, xv);
         }
-        let x = if OP == 2 {
-            k.neg(k.load(input))
-        } else {
-            k.load(input)
-        };
-        let a = k.abs(x);
+        let a = k.abs(xv);
         let far = k.lt(k.splat(37.0), a);
         // Most chunks need neither finite-tail nor far-log routing. NaNs
         // also take regular's scalar special-value path.
         if k.mask_bits(far) == 0 {
-            return Self::regular(k, input);
+            return Self::near(k, input);
         }
         let range = k.and_m(
             far,
@@ -354,21 +395,20 @@ impl<const OP: u8> Kernel for Normal<OP> {
         );
         let eligible = match operation::<OP>() {
             Operation::Pdf => range,
-            Operation::Cdf => k.and_m(range, k.lt(x, k.splat(0.0))),
-            Operation::LogCdf => k.and_m(range, k.lt(k.splat(0.0), x)),
+            Operation::Cdf => k.and_m(range, k.lt(xv, k.splat(0.0))),
+            Operation::LogCdf => k.and_m(range, k.lt(k.splat(0.0), xv)),
             Operation::Centered => unreachable!(),
         };
         let active = k.mask_bits(eligible);
         if active.count_ones() < 2 {
-            return Self::log_lanes(k, input);
+            return Self::near(k, input);
         }
         let argument = k.select(eligible, a, k.splat(38.0));
         let (value, accepted) = super::finite_tail::lanes::decide(k, operation::<OP>(), argument);
         let mut out = if active == lanes_mask::<K>() {
             k.store(value)
         } else {
-            let ordinary =
-                Self::log_lanes(k, k.store(k.select(eligible, k.splat(0.0), k.load(input))));
+            let ordinary = Self::near(k, k.store(k.select(eligible, k.splat(0.0), k.load(input))));
             k.store(k.select(eligible, value, k.load(ordinary)))
         };
         let pending = active & !accepted;
@@ -389,11 +429,76 @@ impl<const OP: u8> Kernel for Normal<OP> {
 }
 
 impl<const OP: u8> Normal<OP> {
+    /// Every operation's lanes outside its finite tail.
+    #[inline(always)]
+    fn near<K: Simd>(k: K, input: K::Array) -> K::Array {
+        match OP {
+            1 => Self::cdf_regular(k, input, k.load(input)),
+            2 => Self::cdf_regular(k, input, k.neg(k.load(input))),
+            4 => Self::log_lanes(k, input),
+            _ => Self::regular(k, input),
+        }
+    }
+
+    /// The CDF family's first stages on the lanes in their domain; `x` is
+    /// the argument of `operation::<OP>()`. A lane its rounding test leaves
+    /// undecided goes on to the scalar later stages, and a lane outside the
+    /// domain, NaNs included, to the scalar function.
+    #[inline(always)]
+    fn cdf_regular<K: Simd>(k: K, input: K::Array, x: K::F) -> K::Array {
+        let op = operation::<OP>();
+        let a = k.abs(x);
+        // No argument in this domain is a special value.
+        let below = if matches!(op, Operation::Cdf) {
+            k.lt(x, k.splat(tables::CDF_ONE))
+        } else {
+            k.lt(a, k.splat(tables::CENTERED_HALF))
+        };
+        let inside = k.and_m(k.le(k.splat(SMALL), a), k.le(a, k.splat(36.0)));
+        let inside = k.and_m(inside, below);
+        let active = k.mask_bits(inside);
+        let central = k.mask_bits(k.le(a, k.splat(0.5))) & active;
+        // Two lanes in different regions, or a single active lane, do not
+        // repay the vector setup.
+        let split = K::LANES == 2 && central != 0 && central != active;
+        if active.count_ones() <= 1 || split {
+            let mut out = input;
+            for v in out.as_mut() {
+                *v = Self::scalar(*v);
+            }
+            return out;
+        }
+        let x = k.select(inside, x, k.splat(0.25));
+        let (value, accepted) = cdf_first(k, op, x);
+        let mut out = k.store(value);
+        if accepted & active != lanes_mask::<K>() {
+            Self::cdf_rest(
+                &mut out,
+                input.as_ref(),
+                k.store(x).as_ref(),
+                active,
+                accepted,
+            );
+        }
+        out
+    }
+
+    /// The lanes `cdf_regular`'s first stages do not decide.
+    #[cold]
+    #[inline(never)]
+    fn cdf_rest(out: &mut impl AsMut<[f64]>, input: &[f64], x: &[f64], active: u64, accepted: u64) {
+        let op = operation::<OP>();
+        for (i, o) in out.as_mut().iter_mut().enumerate() {
+            if active >> i & 1 == 0 {
+                *o = Self::scalar(input[i]);
+            } else if accepted >> i & 1 == 0 {
+                *o = super::later_stages(op, x[i]);
+            }
+        }
+    }
+
     #[inline(always)]
     fn log_lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
-        if OP != 4 {
-            return Self::regular(k, input);
-        }
         let x = k.load(input);
         let far = k.and_m(
             k.lt(x, k.splat(-37.0)),
@@ -424,20 +529,14 @@ impl<const OP: u8> Normal<OP> {
         out
     }
 
+    /// The density and the log-CDF for finite |x| <= 37.
     #[inline(always)]
     fn regular<K: Simd>(k: K, input: K::Array) -> K::Array {
         let op = operation::<OP>();
-        let xv = if OP == 2 {
-            k.neg(k.load(input))
-        } else {
-            k.load(input)
-        };
+        let xv = k.load(input);
         let mut x = input;
         let mut active = 0_u64;
         for (i, v) in x.as_mut().iter_mut().enumerate() {
-            if OP == 2 && !v.is_nan() {
-                *v = -*v;
-            }
             if super::special(op, *v).is_none() && (TINY..=37.0).contains(&v.abs()) {
                 active |= 1 << i;
             } else {
@@ -449,12 +548,9 @@ impl<const OP: u8> Normal<OP> {
         let central = k.mask_bits(k.le(k.abs(xv), k.splat(0.5))) & active;
         let negative = k.mask_bits(k.lt(xv, k.splat(0.0))) & active;
         let split_regions = K::LANES == 2
-            && !matches!(op, Operation::Pdf)
+            && matches!(op, Operation::LogCdf)
             && ((central != 0 && central != active)
-                || (matches!(op, Operation::LogCdf)
-                    && central == 0
-                    && negative != 0
-                    && negative != active));
+                || (central == 0 && negative != 0 && negative != active));
         if active.count_ones() <= 1 || split_regions {
             let mut out = input;
             for v in out.as_mut() {
@@ -465,7 +561,7 @@ impl<const OP: u8> Normal<OP> {
         let (low, accepted) = if matches!(op, Operation::Pdf) {
             density_first(k, k.load(x))
         } else {
-            let y = candidate(k, op, k.load(x));
+            let y = log_candidate(k, k.load(x));
             let eps = k.mul(k.abs(y.0), k.splat(super::guard(op)));
             let low = k.add(y.0, k.sub(y.1, eps));
             let high = k.add(y.0, k.add(y.1, eps));

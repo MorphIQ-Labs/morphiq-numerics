@@ -8,7 +8,7 @@ From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
 From Interval Require Import Tactic.
 From Binary64 Require Import Binary64Add IEEE64 IEEE64Add Encodings RoundingTest LaneModel LaneInt LaneDw LaneTwoProd.
 Require Import StageGappa ErfcxDecision NormalConstants NormalTailThresholdConstants NormalComparisons NormalFastDispatch NormalPublicModel
-  NormalPublicSpecial NormalFiniteTail LaneNormalEntry LaneNormalPdf LaneNormalTail LaneNormalFiniteTail LaneNormalRegular LaneNormalFirst
+  NormalPublicSpecial NormalFiniteTail LaneNormalEntry LaneNormalPdf LaneNormalTail LaneNormalFiniteTail LaneNormalFirst
   LaneNormalPdfTop LaneNormalCdfTop.
 Open Scope R_scope.
 
@@ -122,16 +122,18 @@ Definition ck_arg : vec := fun j => if ck_elig j then b64_abs (kv j) else thirty
 Definition ck_kv' : vec := fun j => if ck_elig j then normal_zero else kv j.
 
 Definition ck_out (i : nat) : f64 :=
-  if (ct_all W (ct_central kv) && ct_all W (fun j => cfa_ok (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) j))%bool
-  then cfa_low (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) i
+  if ct_all W (ct_central kv) then
+    (if cfa_ok (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) i
+     then cfa_low (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) i
+     else normal_later64 NormalCdf (kv i))
   else if ct_all W (fun j => normal_le normal_cdf_one (kv j)) then erfcx_pow2 0
   else if ct_all W (fun j => normal_le (kv j) (fneg normal_tail_zero)) then normal_zero
-  else if negb (List.existsb ck_far (List.seq 0 W)) then cr_out fma W two NormalCdf kv i
-  else if Nat.ltb ck_count 2 then cr_out fma W two NormalCdf kv i
+  else if negb (List.existsb ck_far (List.seq 0 W)) then cs_out fma W two NormalCdf kv i
+  else if Nat.ltb ck_count 2 then cs_out fma W two NormalCdf kv i
   else if (ck_elig i && negb (ftt_accepted (nt_p fma ck_arg) (ftt_sc fma ck_arg) i))%bool then normal_accurate64 NormalCdf (kv i)
   else if Nat.eqb ck_count W then ftt_value (nt_p fma ck_arg) (ftt_sc fma ck_arg) i
   else if ck_elig i then ftt_value (nt_p fma ck_arg) (ftt_sc fma ck_arg) i
-  else cr_out fma W two NormalCdf ck_kv' i.
+  else cs_out fma W two NormalCdf ck_kv' i.
 
 End CdfKernel.
 
@@ -140,26 +142,17 @@ Proof.
   intros Hi. assert (In : List.In i (List.seq 0 W)) by (apply List.in_seq; lia).
   unfold ck_out.
   (* the central first stage *)
-  assert (First : (ct_all W (ct_central kv) && ct_all W (fun j => cfa_ok (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) j))%bool = true ->
-    cfa_low (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) i = normal_entry64 NormalCdf (kv i)).
-  { intros A. apply andb_true_iff in A as [C1 C2].
-    unfold ct_all in C1, C2. rewrite List.forallb_forall in C1, C2.
-    pose proof (C1 i In) as Ci. pose proof (C2 i In) as Di.
-    unfold ct_central in Ci. apply andb_true_iff in Ci as [Ci1 Ci2].
-    destruct (erfcx_pow2_ok (-1) ltac:(lia)) as [Fh Hv]. destruct (erfcx_pow2_ok (-33) ltac:(lia)) as [Fs Sv].
-    pose proof (le_finite (kv i) _ Fh Ci1) as Fx.
-    assert (Fa : finite (b64_abs (kv i))) by (unfold b64_abs; destruct (kv i); exact Fx).
-    apply (normal_le_true _ _ Fa Fh) in Ci1. apply (normal_le_true _ _ Fs Fa) in Ci2.
-    rewrite B_abs, Hv in Ci1. rewrite B_abs, Sv in Ci2.
-    symmetry. apply (cf_entry_cdf fma kv i Fx (conj Ci2 Ci1) Di). }
-  destruct ((ct_all W (ct_central kv) && ct_all W (fun j => cfa_ok (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) j))%bool) eqn:A1;
-    [exact (First eq_refl) |].
+  destruct (ct_all W (ct_central kv)) eqn:C1.
+  { unfold ct_all in C1. rewrite List.forallb_forall in C1.
+    destruct (ct_central_facts kv i (C1 i In)) as [Fx X].
+    rewrite (entry_by_first _ _ (special_none_central _ _ (or_introl eq_refl) Fx X)), (cf_first_cdf fma kv i Fx X).
+    destruct (cfa_ok (cfa_cdf (cf_parts fma kv)) (cfa_e (cf_parts fma kv)) i); reflexivity. }
   destruct (ct_all W (fun j => normal_le normal_cdf_one (kv j))) eqn:S1.
   { unfold ct_all in S1. rewrite List.forallb_forall in S1. symmetry. exact (entry_cdf_one _ (S1 i In)). }
   destruct (ct_all W (fun j => normal_le (kv j) (fneg normal_tail_zero))) eqn:S2.
   { unfold ct_all in S2. rewrite List.forallb_forall in S2. symmetry. exact (entry_cdf_zero _ (S2 i In)). }
-  destruct (negb (List.existsb (ck_far kv) (List.seq 0 W))); [apply cr_out_ok; left; reflexivity |].
-  destruct (Nat.ltb (ck_count W kv) 2); [apply cr_out_ok; left; reflexivity |].
+  destruct (negb (List.existsb (ck_far kv) (List.seq 0 W))); [apply cs_out_ok; left; reflexivity |].
+  destruct (Nat.ltb (ck_count W kv) 2); [apply cs_out_ok; left; reflexivity |].
   destruct (ck_elig kv i) eqn:El.
   - pose proof El as El2. unfold ck_elig in El. apply andb_true_iff in El as [El1 Neg]. apply andb_true_iff in El1 as [Far Zero].
     unfold ck_far in Far.
@@ -184,7 +177,7 @@ Proof.
     + exfalso. apply Nat.eqb_eq in Cw. unfold ck_count in Cw.
       rewrite <- (List.seq_length W 0) in Cw at 2.
       pose proof (filter_length_all (ck_elig kv) _ Cw i In) as E. rewrite E in El. discriminate.
-    + rewrite cr_out_ok by (left; reflexivity). unfold ck_kv'. rewrite El. reflexivity.
+    + rewrite cs_out_ok by (left; reflexivity). unfold ck_kv'. rewrite El. reflexivity.
 Qed.
 
 (** * Slices

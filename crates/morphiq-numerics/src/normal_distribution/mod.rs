@@ -323,6 +323,13 @@ pub(crate) fn evaluate(op: Operation, x: f64) -> f64 {
     {
         return value;
     }
+    later_stages(op, x)
+}
+
+/// The stages after the first, for a non-special argument the first stage
+/// left undecided.
+#[inline]
+pub(crate) fn later_stages(op: Operation, x: f64) -> f64 {
     fast_decide(op, x).unwrap_or_else(|| accurate::evaluate(op, x))
 }
 
