@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.3...v0.1.4) - 2026-12-27
+
+### Fixed
+
+- *(normal)* keep tiny-input CDF batches on SIMD lanes ([#481](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/481))
+
 ## [0.1.3](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.2...v0.1.3) - 2026-12-27
 
 ### Performance
