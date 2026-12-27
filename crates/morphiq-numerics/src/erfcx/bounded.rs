@@ -18,19 +18,21 @@ pub(crate) fn table(x: f64) -> f64 {
 #[inline(always)]
 pub(crate) fn lanes<K: morphiq_numerics_arch::Simd>(k: K, input: K::F) -> K::F {
     let words = k.store(input);
-    let mut coefficients = [K::Array::default(); 10];
+    // Two buffers keep their zeroing inline, as in `erfcx::lanes::table`.
+    let mut low = [K::Array::default(); 5];
+    let mut high = [K::Array::default(); 5];
     let mut h = K::Array::default();
     for (i, &x) in words.as_ref().iter().enumerate() {
         let (index, _, residual, _) = t_reduce(x);
         h.as_mut()[i] = residual;
-        for (out, j) in coefficients
-            .iter_mut()
-            .zip([0, 2, 4, 6, 7, 8, 9, 10, 11, 12])
-        {
-            out.as_mut()[i] = f(T[index][j]);
+        for (out, j) in low.iter_mut().zip([0, 2, 4, 6, 7]) {
+            out.as_mut()[i] = f(morphiq_numerics_arch::read_lane(&T[index][j]));
+        }
+        for (out, bits) in high.iter_mut().zip(&T[index][8..]) {
+            out.as_mut()[i] = f(morphiq_numerics_arch::read_lane(bits));
         }
     }
-    let a = |j: usize| k.load(coefficients[j]);
+    let a = |j: usize| k.load(if j < 5 { low[j] } else { high[j - 5] });
     let h = k.load(h);
     let h2 = k.mul(h, h);
     let p0 = k.add(a(0), k.mul(h, a(1)));

@@ -538,3 +538,17 @@ fn dispatch_runs_some_backend() {
     std::eprintln!("dispatch selects {name}");
     assert!(["scalar", "neon", "sse2", "avx2", "avx512"].contains(&name));
 }
+
+#[test]
+fn a_lane_read_returns_the_word_unchanged() {
+    for bits in [
+        0,
+        1 << 63,
+        0x7ff0_0000_0000_0001,
+        0xfff8_0000_0000_1234,
+        u64::MAX,
+    ] {
+        assert_eq!(crate::read_lane(&bits), bits);
+        assert_eq!(crate::read_lane(&f64::from_bits(bits)).to_bits(), bits);
+    }
+}

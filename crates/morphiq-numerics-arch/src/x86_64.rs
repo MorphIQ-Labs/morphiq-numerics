@@ -1189,8 +1189,9 @@ mod helpers {
             #[allow(clippy::cast_possible_truncation)] // masked below N, an array length
             // SAFETY: each word was masked by N-1 above, so it indexes the
             // live array.
-            let word =
-                |lane: usize| unsafe { f64::from_bits(*table.get_unchecked(words[lane] as usize)) };
+            let word = |lane: usize| unsafe {
+                f64::from_bits(crate::read_lane(table.get_unchecked(words[lane] as usize)))
+            };
             let pair = |low: usize, high: usize| _mm_set_pd(word(high), word(low));
             let low = _mm256_set_m128d(pair(2, 3), pair(0, 1));
             let high = _mm256_set_m128d(pair(6, 7), pair(4, 5));

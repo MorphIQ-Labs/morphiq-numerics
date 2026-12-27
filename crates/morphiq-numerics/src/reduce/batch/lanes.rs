@@ -57,7 +57,7 @@ pub(super) fn load<K: Simd>(k: K, rows: RowBatch<'_>, row: usize, column: usize)
             .copy_from_slice(&rows.data[at..at + K::LANES]);
     } else {
         for (lane, value) in values.as_mut().iter_mut().enumerate() {
-            *value = rows.value(row + lane, column);
+            *value = morphiq_numerics_arch::read_lane(rows.entry(row + lane, column));
         }
     }
     k.load(values)

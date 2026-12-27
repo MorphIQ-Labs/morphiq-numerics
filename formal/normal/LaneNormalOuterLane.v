@@ -1,7 +1,5 @@
-(** The outer-region candidates of [cdf] and [centered] on lanes
-    (normal_distribution/lanes.rs, [candidate]): the tail on [|x|], then
-    [q], [1 - q] or [+-(1/2 - q)] by the sign of [x].  Each lane holds the
-    scalar words [LaneNormalOuter.v] decides on. *)
+(** The outer-region tail of the log-CDF on lanes (normal_distribution/lanes.rs,
+    [log_candidate]): the scalar fast tail on [|x|], and the sign of [x]. *)
 
 From Coq Require Import ZArith Reals Lia Lra Psatz Bool.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
@@ -21,10 +19,6 @@ Variable fma : bool.
 Definition oc_a (x : vec) : vec := vselect (vle (vabs x) (vsplat (erfcx_pow2 (-1)))) (vsplat (erfcx_pow2 0)) (vabs x).
 Definition oc_q (x : vec) : dwv := nt_cand fma (oc_a x).
 Definition oc_neg (x : vec) : vmask := vlt x (vsplat normal_zero).
-Definition oc_cdf (x : vec) : dwv :=
-  vsel_dw (oc_neg x) (oc_q x) (vadd_f64 (vneg_dw (oc_q x)) (vsplat (erfcx_pow2 0))).
-Definition oc_z (x : vec) : dwv := vadd_f64 (vneg_dw (oc_q x)) (vsplat (erfcx_pow2 (-1))).
-Definition oc_cent (x : vec) : dwv := vsel_dw (oc_neg x) (vneg_dw (oc_z x)) (oc_z x).
 
 End Outer.
 
@@ -62,63 +56,3 @@ Proof.
 Qed.
 
 Local Opaque fadd fsub fmul fneg b64_abs two_sum64 fast_two_sum64 add_f64_64.
-
-Lemma oc_cdf_neg fma x i : finite (x i) -> /2 < Rabs (B (x i)) <= 37 -> B (x i) < 0 ->
-  let '(h, l, _) := normal_tail_fast64 (b64_abs (x i)) in dw_at (oc_cdf fma x) i = (h, l).
-Proof.
-  intros F X N.
-  pose proof (oc_q_lane fma x i F X) as Q.
-  destruct (normal_tail_fast64 (b64_abs (x i))) as [[h l] k].
-  assert (T : oc_neg x i = true) by (apply (proj2 (neg_iff _ F)); exact N).
-  unfold dw_at, oc_cdf, vsel_dw. cbn [fst snd]. unfold vselect. rewrite T. exact Q.
-Qed.
-
-Lemma oc_cdf_pos fma x i : finite (x i) -> /2 < Rabs (B (x i)) <= 37 -> 0 <= B (x i) ->
-  dw_at (oc_cdf fma x) i = normal_outer_signed_fast64 false (erfcx_pow2 0) (b64_abs (x i)).
-Proof.
-  intros F X P.
-  pose proof (oc_q_lane fma x i F X) as Q.
-  unfold normal_outer_signed_fast64, normal_outer_fast64.
-  destruct (normal_tail_fast64 (b64_abs (x i))) as [[h l] k].
-  unfold dw_at in Q. destruct (dw_inj _ _ _ _ Q) as [Q1 Q2].
-  assert (T : oc_neg x i = false).
-  { destruct (oc_neg x i) eqn:E; [| reflexivity]. exfalso.
-    pose proof (proj1 (neg_iff _ F) E). lra. }
-  unfold dw_at, oc_cdf, vsel_dw. cbn [fst snd]. unfold vselect. rewrite T.
-  pose proof (vadd_f64_lane (vneg_dw (oc_q fma x)) (vsplat (erfcx_pow2 0)) i) as V.
-  unfold vneg_dw, vneg in V. cbn [fst snd] in V. rewrite Q1, Q2 in V. exact V.
-Qed.
-
-Lemma oc_cent_pos fma x i : finite (x i) -> /2 < Rabs (B (x i)) <= 37 -> 0 <= B (x i) ->
-  dw_at (oc_cent fma x) i = normal_outer_signed_fast64 false (erfcx_pow2 (-1)) (b64_abs (x i)).
-Proof.
-  intros F X P.
-  pose proof (oc_q_lane fma x i F X) as Q.
-  unfold normal_outer_signed_fast64, normal_outer_fast64.
-  destruct (normal_tail_fast64 (b64_abs (x i))) as [[h l] k].
-  unfold dw_at in Q. destruct (dw_inj _ _ _ _ Q) as [Q1 Q2].
-  assert (T : oc_neg x i = false).
-  { destruct (oc_neg x i) eqn:E; [| reflexivity]. exfalso.
-    pose proof (proj1 (neg_iff _ F) E). lra. }
-  unfold dw_at, oc_cent, vsel_dw. cbn [fst snd]. unfold vselect. rewrite T.
-  pose proof (vadd_f64_lane (vneg_dw (oc_q fma x)) (vsplat (erfcx_pow2 (-1))) i) as V.
-  unfold vneg_dw, vneg in V. cbn [fst snd] in V. rewrite Q1, Q2 in V.
-  unfold oc_z. exact V.
-Qed.
-
-Lemma oc_cent_neg fma x i : finite (x i) -> /2 < Rabs (B (x i)) <= 37 -> B (x i) < 0 ->
-  dw_at (oc_cent fma x) i = normal_outer_signed_fast64 true (erfcx_pow2 (-1)) (b64_abs (x i)).
-Proof.
-  intros F X N.
-  pose proof (oc_q_lane fma x i F X) as Q.
-  unfold normal_outer_signed_fast64, normal_outer_fast64.
-  destruct (normal_tail_fast64 (b64_abs (x i))) as [[h l] k].
-  unfold dw_at in Q. destruct (dw_inj _ _ _ _ Q) as [Q1 Q2].
-  assert (T : oc_neg x i = true) by (apply (proj2 (neg_iff _ F)); exact N).
-  pose proof (vadd_f64_lane (vneg_dw (oc_q fma x)) (vsplat (erfcx_pow2 (-1))) i) as V.
-  unfold vneg_dw, vneg in V. cbn [fst snd] in V. rewrite Q1, Q2 in V. change (vsplat (erfcx_pow2 (-1)) i) with (erfcx_pow2 (-1)) in V.
-  destruct (add_f64_64 (fneg h) (fneg l) (erfcx_pow2 (-1))) as [a b] eqn:AD.
-  pose proof (f_equal fst V) as V1. pose proof (f_equal snd V) as V2. cbn [fst snd] in V1, V2.
-  unfold dw_at, oc_cent, vsel_dw, oc_z. cbn [fst snd]. unfold vselect. rewrite T.
-  unfold vneg_dw, vneg. cbn [fst snd]. rewrite V1, V2. reflexivity.
-Qed.

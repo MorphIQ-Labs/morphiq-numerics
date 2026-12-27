@@ -163,7 +163,8 @@ pub(super) mod lanes {
             let i = ((x.to_bits() >> 47) & 31) as usize - 5;
             centers.as_mut()[lane] = f64::from_bits((x.to_bits() & !((1 << 47) - 1)) | (1 << 46));
             for (j, column) in coefficients.iter_mut().enumerate() {
-                column.as_mut()[lane] = super::super::log_first_table::C[i][j];
+                column.as_mut()[lane] =
+                    morphiq_numerics_arch::read_lane(&super::super::log_first_table::C[i][j]);
             }
         }
         let d = k.sub(a, k.load(centers));

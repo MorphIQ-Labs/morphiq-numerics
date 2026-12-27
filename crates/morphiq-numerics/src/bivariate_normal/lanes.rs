@@ -10,7 +10,7 @@
 //!
 //! [`docs/lanes.md`]: https://github.com/MorphIQ-Labs/morphiq-numerics/blob/main/docs/lanes.md
 
-use morphiq_numerics_arch::{Simd, WithSimd};
+use morphiq_numerics_arch::{Simd, WithSimd, read_lane};
 
 use super::{
     BivariateNormal, PRODUCT_EXACT_FLOOR, Regime, SATURATED_THRESHOLD, bivariate_norm_cdf,
@@ -84,7 +84,7 @@ fn low<K: Simd>(
     let m = k.mul(e2, e2);
     let widest = (0..K::LANES)
         .filter(|&lane| live_bits >> lane & 1 == 1)
-        .map(|lane| tables[lane].nodes)
+        .map(|lane| read_lane(&tables[lane].nodes))
         .max()
         .unwrap_or(0);
     let (mut high, mut low) = (k.splat(0.0), k.splat(0.0));
@@ -98,9 +98,9 @@ fn low<K: Simd>(
         for (lane, table) in tables.iter().enumerate().take(K::LANES) {
             if live_bits >> lane & 1 == 1 && node < table.nodes {
                 active |= 1 << lane;
-                kw.as_mut()[lane] = table.kw[node];
-                p.as_mut()[lane] = table.p[node];
-                q.as_mut()[lane] = table.q[node];
+                kw.as_mut()[lane] = read_lane(&table.kw[node]);
+                p.as_mut()[lane] = read_lane(&table.p[node]);
+                q.as_mut()[lane] = read_lane(&table.q[node]);
             }
         }
         let active = mask_from(k, active);

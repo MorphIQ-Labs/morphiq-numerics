@@ -1,14 +1,15 @@
 (** The cdf family's lane kernels (normal_distribution/lanes.rs,
-    [Normal<OP>::lanes] and [regular]) for [cdf], its complement and [centered]:
-    each lane is the scalar entry's word.  This file holds the regular path;
-    the shortcuts and the finite tail follow. *)
+    [Normal<OP>::lanes] and [cdf_regular]) for [cdf], its complement and
+    [centered]: each lane is the scalar entry's word.  This file holds the
+    screened first-stage path and the centered kernel; the cdf's shortcuts and
+    finite tail follow.  [cr_active] is the log-CDF's screen. *)
 
 From Coq Require Import ZArith Reals Lia Lra Psatz Bool List.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
 From Interval Require Import Tactic.
 From Binary64 Require Import Binary64Add IEEE64 IEEE64Add Encodings RoundingTest LaneModel LaneInt LaneDw LaneTwoProd SignBits.
 Require Import StageGappa ErfcxDecision NormalConstants NormalTailThresholdConstants NormalComparisons NormalFastDispatch NormalPublicModel NormalPublicSpecial
-  LaneNormalEntry LaneNormalPdf LaneNormalCenter LaneNormalCentral LaneNormalOuter LaneNormalOuterLane LaneNormalRegular LaneNormalFirst LaneNormalPdfTop.
+  LaneNormalEntry LaneNormalPdf LaneNormalCenter LaneNormalOuterLane LaneNormalFirst LaneNormalTailFirst LaneNormalPdfTop.
 Open Scope R_scope.
 
 Section CdfRegular.
@@ -25,15 +26,8 @@ Definition cr_active (i : nat) : bool :=
   end.
 
 Definition cr_x : vec := fun i => if cr_active i then kv i else quarter.
-Definition cr_y : dwv := match op with NormalCentered => rg_y_cent fma cr_x | _ => rg_y_cdf fma cr_x end.
 Definition cr_count : nat := List.length (List.filter cr_active (List.seq 0 W)).
 Definition cr_central : nat := List.length (List.filter (fun i => cr_active i && fle (b64_abs (kv i)) (erfcx_pow2 (-1)))%bool (List.seq 0 W)).
-Definition cr_split : bool := (two && negb (Nat.eqb cr_central 0) && negb (Nat.eqb cr_central cr_count))%bool.
-
-Definition cr_out (i : nat) : f64 :=
-  if (Nat.leb cr_count 1 || cr_split)%bool then normal_entry64 op (kv i)
-  else if cr_active i && rg_decided cr_y i then rg_low cr_y i
-  else normal_entry64 op (kv i).
 
 End CdfRegular.
 
@@ -51,23 +45,88 @@ Proof.
   repeat split; assumption.
 Qed.
 
-Theorem cr_out_ok fma W two op kv i : (op = NormalCdf \/ op = NormalCentered) ->
-  cr_out fma W two op kv i = normal_entry64 op (kv i).
+(** * The first stages on screened lanes ([cdf_regular]) *)
+
+(** [later_stages]: the entry's stages after the first. *)
+Definition normal_later64 op x := match normal_fast_dispatch64 op x with
+  | Some y => y | None => normal_accurate64 op x end.
+
+Lemma entry_by_first op x : normal_special64 op x = None ->
+  normal_entry64 op x = match normal_first64 op x with Some y => y | None => normal_later64 op x end.
+Proof. intros S. unfold normal_entry64, normal_regular64, normal_later64. rewrite S. reflexivity. Qed.
+
+Section Screened.
+Variable fma : bool.
+Variable W : nat.
+Variable two : bool.          (* the lane count is two *)
+Variable op : normal_operation.      (* NormalCdf or NormalCentered *)
+Variable kv : vec.            (* the scalar argument of each lane *)
+
+Definition cs_active (i : nat) : bool :=
+  (normal_le (erfcx_pow2 (-33)) (b64_abs (kv i)) && normal_le (b64_abs (kv i)) normal_thirty_six &&
+   match op with
+   | NormalCentered => normal_lt (b64_abs (kv i)) normal_centered_half
+   | _ => normal_lt (kv i) normal_cdf_one
+   end)%bool.
+Definition cs_x : vec := vshare (fun i => if cs_active i then kv i else quarter).
+Definition cs_count : nat := List.length (List.filter cs_active (List.seq 0 W)).
+Definition cs_central : nat := List.length (List.filter (fun i => cs_active i && normal_le (b64_abs (kv i)) (erfcx_pow2 (-1)))%bool (List.seq 0 W)).
+Definition cs_split : bool := (two && negb (Nat.eqb cs_central 0) && negb (Nat.eqb cs_central cs_count))%bool.
+
+Definition cs_out (i : nat) : f64 :=
+  if (Nat.leb cs_count 1 || cs_split)%bool then normal_entry64 op (kv i)
+  else if cs_active i then
+    (let y := cs_y fma op cs_x in let e := cs_e fma op cs_x in
+     if cfa_ok y e i then cfa_low y e i else normal_later64 op (kv i))
+  else normal_entry64 op (kv i).
+End Screened.
+
+(** An active lane is finite, in the first stages' domain, and not a special value. *)
+Lemma cs_active_facts op kv i : (op = NormalCdf \/ op = NormalCentered) -> cs_active op kv i = true ->
+  finite (kv i) /\ bpow radix2 (-33) <= Rabs (B (kv i)) <= 36 /\ normal_special64 op (kv i) = None.
 Proof.
-  intros Op. unfold cr_out.
-  destruct (Nat.leb (cr_count W op kv) 1 || cr_split W two op kv)%bool; [reflexivity|].
-  destruct (cr_active op kv i) eqn:Act; [|reflexivity].
-  destruct (rg_decided (cr_y fma op kv) i) eqn:Dec; [|reflexivity].
-  cbn [andb].
-  destruct (cr_active_facts op kv i Act) as [Sp [F X]].
-  assert (Rx : cr_x op kv i = kv i) by (unfold cr_x; rewrite Act; reflexivity).
-  destruct Op as [-> | ->].
-  - unfold cr_y in Dec |- *. cbn in Dec |- *.
-    pose proof (reg_cdf_lane fma (cr_x NormalCdf kv) i ltac:(rewrite Rx; exact F) ltac:(rewrite Rx; exact X) Dec) as R.
-    rewrite Rx in R. symmetry. exact R.
-  - unfold cr_y in Dec |- *. cbn in Dec |- *.
-    pose proof (reg_cent_lane fma (cr_x NormalCentered kv) i ltac:(rewrite Rx; exact F) ltac:(rewrite Rx; exact Sp) ltac:(rewrite Rx; exact X) Dec) as R.
-    rewrite Rx in R. symmetry. exact R.
+  intros Op A. unfold cs_active in A. apply andb_true_iff in A as [A A3]. apply andb_true_iff in A as [A1 A2].
+  destruct thirty_six_ok as [F36 V36]. destruct (erfcx_pow2_ok (-33) ltac:(lia)) as [Fs Sv].
+  set (x := kv i) in *. clearbody x.
+  assert (F : finite x).
+  { destruct x as [s|s|s p Hp|s m e Hm]; try reflexivity; vm_compute in A2; discriminate. }
+  assert (Fa : finite (b64_abs x)) by (unfold b64_abs; destruct x; exact F).
+  apply (normal_le_true _ _ Fs Fa) in A1. apply (normal_le_true _ _ Fa F36) in A2.
+  rewrite B_abs, Sv in A1. rewrite B_abs, V36 in A2.
+  split; [exact F | split; [split; assumption |]].
+  assert (Nn : is_nan 53 1024 x = false) by (destruct x; try reflexivity; discriminate F).
+  assert (Fz : finite normal_zero) by reflexivity. assert (Zv : B normal_zero = 0) by reflexivity.
+  assert (Ne : normal_eq x normal_zero = false).
+  { destruct (normal_eq x normal_zero) eqn:E; [| reflexivity]. exfalso.
+    apply (normal_eq_true _ _ F Fz) in E. rewrite Zv in E. rewrite E, Rabs_R0 in A1.
+    pose proof (bpow_gt_0 radix2 (-33)). lra. }
+  unfold normal_special64. rewrite Nn, Ne. destruct Op as [-> | ->]; cbv beta iota in A3 |- *.
+  - destruct normal_cdf_one_ok as [Fo Ov]. destruct normal_tail_zero_ok as [Ft Tv].
+    assert (Fn : finite (fneg normal_tail_zero)) by (unfold fneg, b64_opp; rewrite is_finite_Bopp; exact Ft).
+    assert (Nv : B (fneg normal_tail_zero) = - B normal_tail_zero) by apply B2R_Bopp.
+    apply (normal_lt_true _ _ F Fo) in A3.
+    assert (E1 : normal_le normal_cdf_one x = false) by (apply (normal_le_false _ _ Fo F); exact A3).
+    assert (Big : 36 < 5416339707476952 / 2 ^ 47) by interval with (i_prec 80).
+    assert (E2 : normal_le x (fneg normal_tail_zero) = false).
+    { apply (normal_le_false _ _ F Fn). rewrite Nv, Tv. apply Rabs_le_inv in A2. lra. }
+    rewrite E1, E2. reflexivity.
+  - destruct normal_centered_half_ok as [Fo Ov].
+    apply (normal_lt_true _ _ Fa Fo) in A3.
+    assert (E1 : normal_le normal_centered_half (b64_abs x) = false) by (apply (normal_le_false _ _ Fo Fa); exact A3).
+    rewrite E1. reflexivity.
+Qed.
+
+Theorem cs_out_ok fma W two op kv i : (op = NormalCdf \/ op = NormalCentered) ->
+  cs_out fma W two op kv i = normal_entry64 op (kv i).
+Proof.
+  intros Op. unfold cs_out. cbv zeta.
+  destruct (Nat.leb (cs_count W op kv) 1 || cs_split W two op kv)%bool; [reflexivity |].
+  destruct (cs_active op kv i) eqn:Act; [| reflexivity].
+  destruct (cs_active_facts op kv i Op Act) as [F [X Sp]].
+  assert (Rx : cs_x op kv i = kv i) by (unfold cs_x, vshare; rewrite Act; reflexivity).
+  pose proof (cs_lane fma op (cs_x op kv) i Op ltac:(rewrite Rx; exact F) ltac:(rewrite Rx; exact X)) as L.
+  rewrite Rx in L. rewrite (entry_by_first op (kv i) Sp), L.
+  destruct (cfa_ok (cs_y fma op (cs_x op kv)) (cs_e fma op (cs_x op kv)) i); reflexivity.
 Qed.
 
 (** The centered saturation: the half with the sign of [x], by the sign bit. *)
@@ -161,41 +220,45 @@ Definition ct_central (j : nat) : bool :=
   (normal_le (b64_abs (x j)) (erfcx_pow2 (-1)) && normal_le (erfcx_pow2 (-33)) (b64_abs (x j)))%bool.
 
 Definition ct_out (i : nat) : f64 :=
-  if (ct_all ct_central && ct_all (fun j => cfa_ok (cf_parts fma x) (cfa_e (cf_parts fma x)) j))%bool
-  then cfa_low (cf_parts fma x) (cfa_e (cf_parts fma x)) i
+  if ct_all ct_central then
+    (if cfa_ok (cf_parts fma x) (cfa_e (cf_parts fma x)) i then cfa_low (cf_parts fma x) (cfa_e (cf_parts fma x)) i
+     else normal_later64 NormalCentered (x i))
   else if ct_all (fun j => normal_le normal_centered_half (b64_abs (x j)))
   then b64_of_bits (Z.lor half_bits (Z.land (bits_of_b64 (x i)) (2 ^ 63)))
-  else cr_out fma W two NormalCentered x i.
+  else cs_out fma W two NormalCentered x i.
 
 Lemma ct_rest i : (i < W)%nat ->
   (if ct_all (fun j => normal_le normal_centered_half (b64_abs (x j)))
    then b64_of_bits (Z.lor half_bits (Z.land (bits_of_b64 (x i)) (2 ^ 63)))
-   else cr_out fma W two NormalCentered x i) = normal_entry64 NormalCentered (x i).
+   else cs_out fma W two NormalCentered x i) = normal_entry64 NormalCentered (x i).
 Proof.
   intros Hi. assert (In : List.In i (List.seq 0 W)) by (apply List.in_seq; lia).
   destruct (ct_all (fun j => normal_le normal_centered_half (b64_abs (x j)))) eqn:S.
   - unfold ct_all in S. rewrite List.forallb_forall in S. pose proof (S i In) as Si.
     rewrite (sat_half _ Si). symmetry. exact (entry_cent_sat _ Si).
-  - apply cr_out_ok. right. reflexivity.
+  - apply cs_out_ok. right. reflexivity.
+Qed.
+
+Lemma ct_central_facts j : ct_central j = true ->
+  finite (x j) /\ bpow radix2 (-33) <= Rabs (B (x j)) <= /2.
+Proof.
+  intros C. unfold ct_central in C. apply andb_true_iff in C as [C1 C2].
+  destruct (erfcx_pow2_ok (-1) ltac:(lia)) as [Fh Hv]. destruct (erfcx_pow2_ok (-33) ltac:(lia)) as [Fs Sv].
+  pose proof (le_finite (x j) _ Fh C1) as Fx.
+  assert (Fa : finite (b64_abs (x j))) by (unfold b64_abs; destruct (x j); exact Fx).
+  apply (normal_le_true _ _ Fa Fh) in C1. apply (normal_le_true _ _ Fs Fa) in C2.
+  rewrite B_abs, Hv in C1. rewrite B_abs, Sv in C2.
+  split; [exact Fx | split; [exact C2 | exact C1]].
 Qed.
 
 Theorem ct_out_ok i : (i < W)%nat -> ct_out i = normal_entry64 NormalCentered (x i).
 Proof.
   intros Hi. assert (In : List.In i (List.seq 0 W)) by (apply List.in_seq; lia).
-  unfold ct_out.
-  destruct (ct_all ct_central) eqn:C1; cbn [andb].
-  - destruct (ct_all (fun j => cfa_ok (cf_parts fma x) (cfa_e (cf_parts fma x)) j)) eqn:C2.
-    + unfold ct_all in C1, C2. rewrite List.forallb_forall in C1, C2.
-      pose proof (C1 i In) as Ci. pose proof (C2 i In) as Di.
-      unfold ct_central in Ci. apply andb_true_iff in Ci as [Ci1 Ci2].
-      destruct (erfcx_pow2_ok (-1) ltac:(lia)) as [Fh Hv]. destruct (erfcx_pow2_ok (-33) ltac:(lia)) as [Fs Sv].
-      pose proof (le_finite (x i) _ Fh Ci1) as Fx.
-      assert (Fa : finite (b64_abs (x i))) by (unfold b64_abs; destruct (x i); exact Fx).
-      apply (normal_le_true _ _ Fa Fh) in Ci1. apply (normal_le_true _ _ Fs Fa) in Ci2.
-      rewrite B_abs, Hv in Ci1. rewrite B_abs, Sv in Ci2.
-      symmetry. apply (cf_entry_cent fma x i Fx (conj Ci2 Ci1) Di).
-    + exact (ct_rest i Hi).
-  - exact (ct_rest i Hi).
+  unfold ct_out. destruct (ct_all ct_central) eqn:C1; [| exact (ct_rest i Hi)].
+  unfold ct_all in C1. rewrite List.forallb_forall in C1.
+  destruct (ct_central_facts i (C1 i In)) as [Fx X].
+  rewrite (entry_by_first _ _ (special_none_central _ _ (or_intror eq_refl) Fx X)), (cf_first_cent fma x i Fx X).
+  destruct (cfa_ok (cf_parts fma x) (cfa_e (cf_parts fma x)) i); reflexivity.
 Qed.
 End CentTop.
 

@@ -80,8 +80,16 @@ shuffle port to the store and load ports: on Cascade Lake, bounded exp ran
 about 16% faster than with extraction at four and eight vectors per call and
 about 24% faster in bulk, but a single vector waits on the store-to-load round
 trip, and its time varied by up to 1.8x with the process's stack position. `batched()` is the identity on
-every other backend and on a gathering token. The bounded exp
-code-generation gate requires the AVX-512 gather and rejects one elsewhere.
+every other backend and on a gathering token. The code-generation gate
+(`scripts/check_lane_codegen.sh`) requires the AVX-512 gather in bounded exp and
+rejects one in any function that does not contain that lookup, in the default and
+`x86-64-v4` builds.
+
+`read_lane(&word)` reads one lane's table word. A kernel that fills a lane array
+from ordinary table reads leaves the compiler free to merge them into a hardware
+gather, whatever this crate chose for the processor. Every per-lane table read
+outside `gather_wrapped`'s gather form therefore goes through `read_lane`, which
+returns the same word through a volatile load on x86-64 and a plain one elsewhere.
 
 `gather_pair_wrapped(table, index)` requires a power-of-two table of at least
 two words. It masks each index by `N-2` and loads that even word and its

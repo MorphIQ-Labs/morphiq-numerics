@@ -216,58 +216,27 @@ Definition cfa_low (y : dwv) (e : vec) : vec := vadd (fst y) (vsub (snd y) e).
 Definition cfa_high (y : dwv) (e : vec) : vec := vadd (fst y) (vadd (snd y) e).
 Definition cfa_ok (y : dwv) (e : vec) : vmask := veq_u (vto_bits (cfa_low y e)) (vto_bits (cfa_high y e)).
 
-Lemma cfa_scalar y e i v : cfa_ok y e i = true -> cfa_low y e i = v ->
-  normal_interval_decide64 (fst y i) (snd y i) (e i) = Some v.
-Proof.
-  intros D L.
-  assert (G : normal_interval_decide64 (fst y i) (snd y i) (e i) =
-    if Z.eqb (bits_of_b64 (cfa_low y e i)) (bits_of_b64 (cfa_high y e i)) then Some (cfa_low y e i) else None) by reflexivity.
-  assert (D' : Z.eqb (bits_of_b64 (cfa_low y e i)) (bits_of_b64 (cfa_high y e i)) = true) by exact D.
-  rewrite G, D', L. reflexivity.
-Qed.
-
-Lemma entry_of_first op x v : normal_special64 op x = None -> normal_first64 op x = Some v -> normal_entry64 op x = v.
-Proof. intros S F. unfold normal_entry64, normal_regular64. rewrite S, F. reflexivity. Qed.
+(** The lane test, in both directions. *)
+Lemma cfa_decide y e i : normal_interval_decide64 (fst y i) (snd y i) (e i) =
+  if cfa_ok y e i then Some (cfa_low y e i) else None.
+Proof. reflexivity. Qed.
 
 Local Opaque fadd fsub fmul fneg flt fle b64_abs bits_of_b64 b64_of_bits.
 
-Theorem cf_entry_cent fma x i : finite (x i) -> bpow radix2 (-33) <= Rabs (B (x i)) <= /2 ->
-  cfa_ok (cf_parts fma x) (cfa_e (cf_parts fma x)) i = true ->
-  normal_entry64 NormalCentered (x i) = cfa_low (cf_parts fma x) (cfa_e (cf_parts fma x)) i.
+Theorem cf_first_cent fma x i : finite (x i) -> bpow radix2 (-33) <= Rabs (B (x i)) <= /2 ->
+  let y := cf_parts fma x in let e := cfa_e (cf_parts fma x) in
+  normal_first64 NormalCentered (x i) = if cfa_ok y e i then Some (cfa_low y e i) else None.
 Proof.
-  intros F X D.
-  pose proof (cfa_scalar _ _ i _ D eq_refl) as Dec.
-  pose proof (cf_parts_lane fma x i F X) as P. unfold dw_at in P.
-  destruct (normal_center_first_parts64 (x i)) as [ch cl] eqn:CP.
-  pose proof (f_equal fst P) as P1. pose proof (f_equal snd P) as P2. cbn [fst snd] in P1, P2.
-  rewrite P1, P2 in Dec.
-  assert (E : cfa_e (cf_parts fma x) i = fmul (b64_abs ch) normal_tail_first_e) by (unfold cfa_e, vmul, vabs, vsplat; rewrite P1; reflexivity).
-  rewrite E in Dec.
-  assert (F1 : normal_first64 NormalCentered (x i) = Some (cfa_low (cf_parts fma x) (cfa_e (cf_parts fma x)) i)).
-  { rewrite (first_stage_central NormalCentered (x i) (or_intror eq_refl) F X). unfold normal_center_first64. rewrite CP. exact Dec. }
-  exact (entry_of_first _ _ _ (special_none_central _ _ (or_intror eq_refl) F X) F1).
+  intros F X y e. rewrite <- cfa_decide. subst y e.
+  rewrite (first_stage_central NormalCentered (x i) (or_intror eq_refl) F X). unfold normal_center_first64.
+  rewrite <- (cf_parts_lane fma x i F X). reflexivity.
 Qed.
 
-Theorem cf_entry_cdf fma x i : finite (x i) -> bpow radix2 (-33) <= Rabs (B (x i)) <= /2 ->
-  cfa_ok (cfa_cdf (cf_parts fma x)) (cfa_e (cf_parts fma x)) i = true ->
-  normal_entry64 NormalCdf (x i) = cfa_low (cfa_cdf (cf_parts fma x)) (cfa_e (cf_parts fma x)) i.
+Theorem cf_first_cdf fma x i : finite (x i) -> bpow radix2 (-33) <= Rabs (B (x i)) <= /2 ->
+  let y := cfa_cdf (cf_parts fma x) in let e := cfa_e (cf_parts fma x) in
+  normal_first64 NormalCdf (x i) = if cfa_ok y e i then Some (cfa_low y e i) else None.
 Proof.
-  intros F X D.
-  pose proof (cfa_scalar _ _ i _ D eq_refl) as Dec.
-  pose proof (cf_parts_lane fma x i F X) as P. unfold dw_at in P.
-  destruct (normal_center_first_parts64 (x i)) as [ch cl] eqn:CP.
-  pose proof (f_equal fst P) as P1. pose proof (f_equal snd P) as P2. cbn [fst snd] in P1, P2.
-  pose proof (vfast_two_sum_lane (vsplat (erfcx_pow2 (-1))) (fst (cf_parts fma x)) i) as V.
-  change (vsplat (erfcx_pow2 (-1)) i) with (erfcx_pow2 (-1)) in V. rewrite P1 in V.
-  destruct (fast_two_sum64 (erfcx_pow2 (-1)) ch) as [u v] eqn:FS.
-  assert (V1 : fst (vfast_two_sum (vsplat (erfcx_pow2 (-1))) (fst (cf_parts fma x))) i = u) by exact (f_equal fst V).
-  assert (V2 : snd (vfast_two_sum (vsplat (erfcx_pow2 (-1))) (fst (cf_parts fma x))) i = v) by exact (f_equal snd V).
-  assert (U1 : fst (cfa_cdf (cf_parts fma x)) i = u) by exact V1.
-  assert (U2 : snd (cfa_cdf (cf_parts fma x)) i = fadd v cl) by (unfold cfa_cdf; cbv [vadd]; cbn [fst snd]; rewrite V2, P2; reflexivity).
-  rewrite U1, U2 in Dec.
-  assert (E : cfa_e (cf_parts fma x) i = fmul (b64_abs ch) normal_tail_first_e) by (unfold cfa_e, vmul, vabs, vsplat; rewrite P1; reflexivity).
-  rewrite E in Dec.
-  assert (F1 : normal_first64 NormalCdf (x i) = Some (cfa_low (cfa_cdf (cf_parts fma x)) (cfa_e (cf_parts fma x)) i)).
-  { rewrite (first_stage_central NormalCdf (x i) (or_introl eq_refl) F X). unfold normal_center_first64. rewrite CP, FS. exact Dec. }
-  exact (entry_of_first _ _ _ (special_none_central _ _ (or_introl eq_refl) F X) F1).
+  intros F X y e. rewrite <- cfa_decide. subst y e.
+  rewrite (first_stage_central NormalCdf (x i) (or_introl eq_refl) F X). unfold normal_center_first64.
+  rewrite <- (cf_parts_lane fma x i F X). reflexivity.
 Qed.

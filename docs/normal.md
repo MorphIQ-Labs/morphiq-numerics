@@ -195,14 +195,17 @@ about 99.1% of CDF and 95.5% of centered-CDF arguments are decided (16
 million uniform arguments over four ranges), and the rest continue to the
 fast composition below.
 
-The NEON, SSE2, AVX2 and AVX-512 kernels evaluate the same central-stage
-words and endpoint test. The vector domain check establishes eligibility
-before scalar screening and far-tail routing. A homogeneous eligible chunk
-returns early only when every lane is decided. Otherwise the existing composition and scalar
-completion own the whole chunk. This keeps partial first-stage vectors out
-of the fallback path and preserves the tiny-input dispatch. Lane tests
-compare both words and every acceptance decision with the scalar stage
-before checking public results.
+The NEON, SSE2, AVX2 and AVX-512 kernels evaluate both first stages with the
+scalar words and endpoint tests. A chunk whose lanes are all in this region
+runs the central stage alone. Otherwise lanes with `2^-33 <= abs(x) <= 36`
+below the saturation threshold run the stage of their region, each region's
+kernel seeing a safe substitute in the other lanes; a chunk in one region
+runs only that kernel. An undecided lane continues at the scalar fast
+composition, without repeating the first stage, and every other lane takes
+the scalar function. A chunk with one such lane, or a two-lane chunk split
+between the regions, is scalar throughout. Lane tests compare the words and
+every acceptance decision with the scalar stages before checking public
+results; the proof is `LaneNormalTailFirst.cs_lane` ([lanes.md](lanes.md)).
 
 ## Fast compositions
 

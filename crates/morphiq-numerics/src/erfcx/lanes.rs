@@ -4,7 +4,7 @@ use super::{
     CS, DEG, EPS_N, EPS_T, EPS_Y, PA, Region, T, X_SUB, erfcx, f, pow2, region, special, t_reduce,
 };
 use crate::lanes::{Dw, Kernel, decide_relative, fast_two_sum, mask_from, two_prod, two_sum};
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 pub(crate) struct Erfcx;
 
@@ -16,15 +16,23 @@ fn mul<K: Simd>(k: K, a: Dw<K>, b: Dw<K>) -> Dw<K> {
 #[inline(always)]
 pub(crate) fn table<K: Simd>(k: K, x: K::F) -> Dw<K> {
     let words = k.store(x);
-    let mut coefficients = [K::Array::default(); 13];
+    // Two buffers, not one: at eight lanes a single 832-byte buffer is zeroed
+    // by a `memset` call, which spills every live vector around it. Loading
+    // each column straight from its rows instead compiles to AVX-512 gathers,
+    // which `docs/arch.md` keeps to the processors where they are faster.
+    let mut low = [K::Array::default(); 7];
+    let mut high = [K::Array::default(); 6];
     let mut h = K::Array::default();
     let mut shift = K::Array::default();
     for (i, &x) in words.as_ref().iter().enumerate() {
         let (idx, _, residual, e) = t_reduce(x);
         h.as_mut()[i] = residual;
         shift.as_mut()[i] = f((((1023 + 29 + e) as u64) << 52) | (1 << 51));
-        for (a, &bits) in coefficients.iter_mut().zip(&T[idx]) {
-            a.as_mut()[i] = f(bits);
+        for (a, bits) in low.iter_mut().zip(&T[idx][..7]) {
+            a.as_mut()[i] = f(read_lane(bits));
+        }
+        for (a, bits) in high.iter_mut().zip(&T[idx][7..]) {
+            a.as_mut()[i] = f(read_lane(bits));
         }
     }
     let h = k.load(h);
@@ -33,7 +41,7 @@ pub(crate) fn table<K: Simd>(k: K, x: K::F) -> Dw<K> {
     let l = k.sub(h, hh);
     // Load only the coefficient being consumed; avoid materializing a second
     // array of vectors through the generic array-map machinery.
-    let a = |j: usize| k.load(coefficients[j]);
+    let a = |j: usize| k.load(if j < 7 { low[j] } else { high[j - 7] });
     let a1 = k.to_float(k.and_u(k.to_bits(a(2)), k.splat_bits(!((1 << 18) - 1))));
     let b1 = k.add(k.sub(a(2), a1), a(3));
     let a2 = k.to_float(k.and_u(k.to_bits(a(4)), k.splat_bits(!((1 << 36) - 1))));

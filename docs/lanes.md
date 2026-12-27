@@ -336,15 +336,15 @@ words scaled by `2^(k+600)` (`ft_scaled_lane`), the normal-grid test as the scal
 
 `formal/normal/LaneNormalCdfKernel.v` and `LaneNormalCdfTop.v` do the same for `cdf`, its complement and
 `centered` (`ck_out_ok`, `ct_out_ok`): every lane's word is `normal_entry64` of its argument. The central
-first stage is `center_first_parts` in every lane (`cf_parts_lane`, `LaneNormalFirst.v`), and a lane its
-interval test accepts is the scalar first stage's value (`cf_entry_cdf`, `cf_entry_cent`). The regular
-path's central candidate is the centered series (`nc_center_lane`) and its outer candidate is the tail on
-`|x|` (`nt_lane`, `LaneNormalTail.v`: the Gaussian, the scaled `erfcx` correction and one exact power of two,
-each the scalar fast tail's words) combined by the sign of `x`. The lane's guard interval is not the
-scalar's decision rule, so a lane it accepts is tied to the entry by rounding stability: the scalar entry
-is `rndF Z` for a `Z` within `2^-112` of the target (`norm_cdf_rn`, `centered_regular_rn`), the candidate
-is within `3*2^-66` of the target, and the interval `|h|*2^-64` pins the rounding of every such `Z`
-(`guard_decide`, `outer_core`, `reg_cdf_lane`, `reg_cent_lane`). Beyond `|x| = 37` the finite tail is
+first stage is `center_first_parts` in every lane (`cf_parts_lane`, `LaneNormalFirst.v`) and the outer first
+stage is `tail_first_parts` (`tf_parts_lane`, `LaneNormalTailFirst.v`: the exact half square, exponential stage
+A, the scaled `erfcx`, one exact product and the scale). Each lane's rounding test is the scalar interval
+decision on the same words, so a lane decides exactly when the scalar first stage does and holds its value
+(`cs_lane`). A chunk whose lanes all lie in `[2^-33, 1/2]` runs the central stage alone. Otherwise the
+screened path (`cs_out`) runs the stages on the lanes in `[2^-33, 36]` below the saturation threshold, with
+a substitute argument in every other lane; an undecided lane takes the scalar function's later stages, and
+a screened-out lane the scalar function. One screened lane, or a two-lane chunk split between the regions,
+takes the scalar function throughout. Beyond `|x| = 37` the finite tail is
 `normal_finite_tail64` (`ft_tail_lane`) and a lane it rejects takes the accurate path as the scalar entry
 does (`entry_cdf_far`); the saturated chunks are the scalar special values (`entry_cdf_one`,
 `entry_cdf_zero`, `entry_cent_sat`, `sat_half`).
@@ -613,6 +613,10 @@ and the checks are in [bivariate_normal.md](bivariate_normal.md) section 12.
   `ln::lanes::finish_ln_1p` prefix, which enter and leave the wrapper (§7).
   An out-of-line operation still returns the scalar bits, so only the code
   shows it.
+- **No unrequested gather** (the same script): only the kernels that contain
+  bounded exp's lookup may hold a hardware gather, in the default and the
+  `x86-64-v4` build. Other per-lane table reads go through
+  `morphiq_numerics_arch::read_lane` ([arch.md](arch.md)).
 
 **Backends in CI.** `MORPHIQ_REQUIRE_BACKENDS` fails the run when a listed
 backend is absent, so each job states what it exercised: the `test` job

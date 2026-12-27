@@ -1,5 +1,5 @@
 //! Stage B's value, retaining both words for composed kernels.
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 use crate::lanes::{Dw, two_prod};
 use crate::ln::stage_tables::{B, L0, L1, OFF, R, T};
@@ -56,8 +56,9 @@ pub(crate) fn value<K: Simd>(k: K, x: K::F) -> Dw<K> {
         {
             ef.as_mut()[lane] = ((u as i64) >> 52) as f64;
         }
-        r.as_mut()[lane] = f64::from_bits(R[i]);
-        (th.as_mut()[lane], tl.as_mut()[lane]) = T[i];
+        r.as_mut()[lane] = f64::from_bits(read_lane(&R[i]));
+        th.as_mut()[lane] = read_lane(&T[i].0);
+        tl.as_mut()[lane] = read_lane(&T[i].1);
     }
     let rs = k.to_float(k.sub_u(
         k.to_bits(k.load(r)),

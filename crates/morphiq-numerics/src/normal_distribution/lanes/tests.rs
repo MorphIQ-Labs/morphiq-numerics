@@ -60,6 +60,50 @@ impl WithSimd for Compare<'_> {
                 }
             }
         }
+        let outer: Vec<_> = regular
+            .iter()
+            .copied()
+            .filter(|x| x.abs() > 0.5 && x.abs() <= 36.0)
+            .collect();
+        for chunk in outer.chunks_exact(K::LANES) {
+            let mut input = K::Array::default();
+            input.as_mut().copy_from_slice(chunk);
+            let x = k.load(input);
+            let (hi, lo) = tail_first_parts(k, k.abs(x));
+            let (hi, lo) = (k.store(hi), k.store(lo));
+            for (i, &x) in chunk.iter().enumerate() {
+                let scalar = super::super::tail_first_parts(x);
+                assert_eq!(
+                    (hi.as_ref()[i].to_bits(), lo.as_ref()[i].to_bits()),
+                    (scalar.0.to_bits(), scalar.1.to_bits()),
+                    "tail words at {x:e}, {}",
+                    K::NAME
+                );
+            }
+        }
+        // Chunks of both regions, central lanes beside tail lanes.
+        let first: Vec<_> = regular
+            .iter()
+            .copied()
+            .filter(|x| (SMALL..=36.0).contains(&x.abs()))
+            .collect();
+        for chunk in first.chunks_exact(K::LANES) {
+            let mut input = K::Array::default();
+            input.as_mut().copy_from_slice(chunk);
+            for op in [Operation::Cdf, Operation::Centered] {
+                let (value, accepted) = cdf_first(k, op, k.load(input));
+                let value = k.store(value);
+                for (i, &x) in chunk.iter().enumerate() {
+                    let lane = (accepted >> i & 1 != 0).then_some(value.as_ref()[i].to_bits());
+                    assert_eq!(
+                        lane,
+                        super::super::first_decide(op, x).map(f64::to_bits),
+                        "first-stage decision {op:?} at {x:e}, {}",
+                        K::NAME
+                    );
+                }
+            }
+        }
         for chunk in regular.chunks_exact(K::LANES) {
             let mut input = K::Array::default();
             input.as_mut().copy_from_slice(chunk);
@@ -78,18 +122,16 @@ impl WithSimd for Compare<'_> {
                     );
                 }
             }
-            for op in [Operation::Cdf, Operation::Centered, Operation::LogCdf] {
-                let y = candidate(k, op, k.load(input));
-                let (hi, lo) = (k.store(y.0), k.store(y.1));
-                for (i, &x) in chunk.iter().enumerate() {
-                    let scalar = super::super::fast(op, x).unwrap().0;
-                    assert_eq!(
-                        (hi.as_ref()[i].to_bits(), lo.as_ref()[i].to_bits()),
-                        (scalar.hi().to_bits(), scalar.lo().to_bits()),
-                        "{op:?} at {x:e}, backend {}",
-                        K::NAME
-                    );
-                }
+            let y = log_candidate(k, k.load(input));
+            let (hi, lo) = (k.store(y.0), k.store(y.1));
+            for (i, &x) in chunk.iter().enumerate() {
+                let scalar = super::super::fast(Operation::LogCdf, x).unwrap().0;
+                assert_eq!(
+                    (hi.as_ref()[i].to_bits(), lo.as_ref()[i].to_bits()),
+                    (scalar.hi().to_bits(), scalar.lo().to_bits()),
+                    "log-cdf at {x:e}, backend {}",
+                    K::NAME
+                );
             }
         }
     }
@@ -144,6 +186,20 @@ fn normal_lanes_preserve_scalar_intermediates_and_results() {
             f64::from_bits(1),
         ] {
             backend.vectorize(Compare(&[x; 17]));
+        }
+        // The edges of the CDF family's first-stage domain, alone and beside
+        // an ordinary lane.
+        for edge in [
+            super::super::tables::CDF_ONE,
+            super::super::tables::CENTERED_HALF,
+            36.0,
+        ] {
+            for x in [edge.next_down(), edge, edge.next_up()] {
+                for x in [x, -x] {
+                    backend.vectorize(Compare(&[x; 17]));
+                    backend.vectorize(Compare(&[x, 1.25, x, -1.25, x, 0.25, x, f64::NAN, x]));
+                }
+            }
         }
         // Exercise homogeneous saturation as well as the mixed fixture stream,
         // including both finite neighbors of the log-CDF overflow boundary.
