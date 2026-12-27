@@ -13,6 +13,20 @@ fn mul<K: Simd>(k: K, a: Dw<K>, b: Dw<K>) -> Dw<K> {
     crate::lanes::mul_dw(k, a, b)
 }
 
+/// Loads one coefficient column, `low` then `high`. Loading only the column
+/// being consumed avoids a second array of vectors. A function because a
+/// closure's inlining cannot be forced: compiled on its own, outside the
+/// vector wrapper, each of its lane operations becomes a call.
+#[inline(always)]
+pub(super) fn column<K: Simd, const L: usize, const H: usize>(
+    k: K,
+    low: &[K::Array; L],
+    high: &[K::Array; H],
+    j: usize,
+) -> K::F {
+    k.load(if j < L { low[j] } else { high[j - L] })
+}
+
 #[inline(always)]
 pub(crate) fn table<K: Simd>(k: K, x: K::F) -> Dw<K> {
     let words = k.store(x);
@@ -39,31 +53,40 @@ pub(crate) fn table<K: Simd>(k: K, x: K::F) -> Dw<K> {
     let shift = k.load(shift);
     let hh = k.sub(k.add(h, shift), shift);
     let l = k.sub(h, hh);
-    // Load only the coefficient being consumed; avoid materializing a second
-    // array of vectors through the generic array-map machinery.
-    let a = |j: usize| k.load(if j < 7 { low[j] } else { high[j - 7] });
-    let a1 = k.to_float(k.and_u(k.to_bits(a(2)), k.splat_bits(!((1 << 18) - 1))));
-    let b1 = k.add(k.sub(a(2), a1), a(3));
-    let a2 = k.to_float(k.and_u(k.to_bits(a(4)), k.splat_bits(!((1 << 36) - 1))));
-    let b2 = k.add(k.sub(a(4), a2), a(5));
+    let a1 = k.to_float(k.and_u(
+        k.to_bits(column(k, &low, &high, 2)),
+        k.splat_bits(!((1 << 18) - 1)),
+    ));
+    let b1 = k.add(
+        k.sub(column(k, &low, &high, 2), a1),
+        column(k, &low, &high, 3),
+    );
+    let a2 = k.to_float(k.and_u(
+        k.to_bits(column(k, &low, &high, 4)),
+        k.splat_bits(!((1 << 36) - 1)),
+    ));
+    let b2 = k.add(
+        k.sub(column(k, &low, &high, 4), a2),
+        column(k, &low, &high, 5),
+    );
     let p1 = k.mul(a1, hh);
     let sq = k.mul(hh, hh);
     let p2 = k.mul(a2, sq);
-    let mut q = a(6 + DEG - 3);
+    let mut q = column(k, &low, &high, 6 + DEG - 3);
     for j in (6..6 + DEG - 3).rev() {
-        q = k.add(a(j), k.mul(h, q));
+        q = k.add(column(k, &low, &high, j), k.mul(h, q));
     }
     let lh = k.mul(l, k.add(h, hh));
     let h2 = k.add(sq, lh);
     let t3 = k.mul(k.mul(h2, h), q);
     let rest = k.add(
         k.add(
-            k.add(a(1), k.add(k.mul(a1, l), k.mul(b1, h))),
-            k.add(k.mul(a(4), lh), k.mul(b2, sq)),
+            k.add(column(k, &low, &high, 1), k.add(k.mul(a1, l), k.mul(b1, h))),
+            k.add(k.mul(column(k, &low, &high, 4), lh), k.mul(b2, sq)),
         ),
         t3,
     );
-    let (s, e1) = fast_two_sum(k, a(0), p1);
+    let (s, e1) = fast_two_sum(k, column(k, &low, &high, 0), p1);
     let (s2, e2) = fast_two_sum(k, s, p2);
     fast_two_sum(k, s2, k.add(k.add(e1, e2), rest))
 }

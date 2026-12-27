@@ -17,6 +17,7 @@ pub(crate) fn table(x: f64) -> f64 {
 #[cfg(feature = "simd")]
 #[inline(always)]
 pub(crate) fn lanes<K: morphiq_numerics_arch::Simd>(k: K, input: K::F) -> K::F {
+    use super::lanes::column;
     let words = k.store(input);
     // Two buffers keep their zeroing inline, as in `erfcx::lanes::table`.
     let mut low = [K::Array::default(); 5];
@@ -32,14 +33,28 @@ pub(crate) fn lanes<K: morphiq_numerics_arch::Simd>(k: K, input: K::F) -> K::F {
             out.as_mut()[i] = f(morphiq_numerics_arch::read_lane(bits));
         }
     }
-    let a = |j: usize| k.load(if j < 5 { low[j] } else { high[j - 5] });
     let h = k.load(h);
     let h2 = k.mul(h, h);
-    let p0 = k.add(a(0), k.mul(h, a(1)));
-    let p1 = k.add(a(2), k.mul(h, a(3)));
-    let p2 = k.add(a(4), k.mul(h, a(5)));
-    let p3 = k.add(a(6), k.mul(h, a(7)));
-    let p4 = k.add(a(8), k.mul(h, a(9)));
+    let p0 = k.add(
+        column(k, &low, &high, 0),
+        k.mul(h, column(k, &low, &high, 1)),
+    );
+    let p1 = k.add(
+        column(k, &low, &high, 2),
+        k.mul(h, column(k, &low, &high, 3)),
+    );
+    let p2 = k.add(
+        column(k, &low, &high, 4),
+        k.mul(h, column(k, &low, &high, 5)),
+    );
+    let p3 = k.add(
+        column(k, &low, &high, 6),
+        k.mul(h, column(k, &low, &high, 7)),
+    );
+    let p4 = k.add(
+        column(k, &low, &high, 8),
+        k.mul(h, column(k, &low, &high, 9)),
+    );
     k.add(
         p0,
         k.mul(

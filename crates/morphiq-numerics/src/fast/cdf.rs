@@ -68,11 +68,23 @@ pub(super) fn in_domain(x: f64) -> f64 {
     if x < 0.0 { lower } else { 1.0 - lower }
 }
 
+/// `c[i] + x c[i + 1]`. A function, not a closure: only a function's inlining
+/// into the vector wrapper can be forced.
+#[cfg(feature = "simd")]
+#[inline(always)]
+fn pair<K: Simd>(k: K, c: &[f64], x: K::F, i: usize) -> K::F {
+    k.add(k.splat(c[i]), k.mul(x, k.splat(c[i + 1])))
+}
+
 #[cfg(feature = "simd")]
 #[inline(always)]
 fn estrin9_lanes<K: Simd>(k: K, y: K::F, y2: K::F, y4: K::F, y8: K::F, c: &[f64; 9]) -> K::F {
-    let t = |i: usize| k.add(k.splat(c[i]), k.mul(y, k.splat(c[i + 1])));
-    let (a0, a1, a2, a3) = (t(0), t(2), t(4), t(6));
+    let (a0, a1, a2, a3) = (
+        pair(k, c, y, 0),
+        pair(k, c, y, 2),
+        pair(k, c, y, 4),
+        pair(k, c, y, 6),
+    );
     k.add(
         k.add(
             k.add(a0, k.mul(y2, a1)),
@@ -85,8 +97,13 @@ fn estrin9_lanes<K: Simd>(k: K, y: K::F, y2: K::F, y4: K::F, y8: K::F, c: &[f64;
 #[cfg(feature = "simd")]
 #[inline(always)]
 fn estrin10_lanes<K: Simd>(k: K, y: K::F, y2: K::F, y4: K::F, y8: K::F, c: &[f64; 10]) -> K::F {
-    let t = |i: usize| k.add(k.splat(c[i]), k.mul(y, k.splat(c[i + 1])));
-    let (a0, a1, a2, a3, a4) = (t(0), t(2), t(4), t(6), t(8));
+    let (a0, a1, a2, a3, a4) = (
+        pair(k, c, y, 0),
+        pair(k, c, y, 2),
+        pair(k, c, y, 4),
+        pair(k, c, y, 6),
+        pair(k, c, y, 8),
+    );
     k.add(
         k.add(
             k.add(a0, k.mul(y2, a1)),
@@ -109,11 +126,10 @@ fn body_lanes<K: Simd>(k: K, x: K::F, y: K::F) -> K::F {
     let c = &BODY;
     #[cfg(target_arch = "aarch64")]
     let c = core::hint::black_box(c);
-    let pair = |i: usize| k.add(k.splat(c[i]), k.mul(s, k.splat(c[i + 1])));
     let p = k.add(
         k.add(
-            k.add(pair(0), k.mul(s2, pair(2))),
-            k.mul(s4, k.add(pair(4), k.mul(s2, pair(6)))),
+            k.add(pair(k, c, s, 0), k.mul(s2, pair(k, c, s, 2))),
+            k.mul(s4, k.add(pair(k, c, s, 4), k.mul(s2, pair(k, c, s, 6)))),
         ),
         k.mul(k.mul(s4, s4), k.splat(c[8])),
     );
@@ -226,15 +242,23 @@ fn far_ratio_lanes<K: Simd>(k: K, a: K::F) -> K::F {
     let t = k.mul(inverse, inverse);
     let t2 = k.mul(t, t);
     let t4 = k.mul(t2, t2);
-    let pair = |i: usize| k.add(k.splat(FAR_POLY[i]), k.mul(t, k.splat(FAR_POLY[i + 1])));
     let poly = k.add(
         k.add(
-            k.add(pair(0), k.mul(t2, pair(2))),
-            k.mul(t4, k.add(pair(4), k.mul(t2, pair(6)))),
+            k.add(
+                pair(k, &FAR_POLY, t, 0),
+                k.mul(t2, pair(k, &FAR_POLY, t, 2)),
+            ),
+            k.mul(
+                t4,
+                k.add(
+                    pair(k, &FAR_POLY, t, 4),
+                    k.mul(t2, pair(k, &FAR_POLY, t, 6)),
+                ),
+            ),
         ),
         k.mul(
             k.mul(t4, t4),
-            k.add(pair(8), k.mul(t2, k.splat(FAR_POLY[10]))),
+            k.add(pair(k, &FAR_POLY, t, 8), k.mul(t2, k.splat(FAR_POLY[10]))),
         ),
     );
     k.mul(k.mul(inverse, k.splat(FAR_SCALE)), poly)

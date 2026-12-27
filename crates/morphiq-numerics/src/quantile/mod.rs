@@ -93,19 +93,50 @@ fn reduce<const FAST: bool>(p: f64) -> Option<Reduced> {
     })
 }
 
+#[inline(always)]
+fn gather<K: Simd>(k: K, reduced: &[Reduced], field: impl Fn(&Reduced) -> f64) -> K::F {
+    let mut a = K::Array::default();
+    for (v, r) in a.as_mut().iter_mut().zip(reduced) {
+        *v = field(r);
+    }
+    k.load(a)
+}
+
+/// Each lane's cell's coefficient `i`. A function, not a closure: only a
+/// function's inlining into the vector wrapper can be forced.
+#[inline(always)]
+fn coefficient<K: Simd>(k: K, reduced: &[Reduced], i: usize) -> K::F {
+    gather(k, reduced, |r| r.cell.hi[i])
+}
+
 // The terms of degree >= 2 are small on the entire normalized cell.
 // Evaluate them independently of the linear part, in both tiers.
 #[inline(always)]
-fn remainder<K: Simd>(k: K, t: K::F, c: impl Fn(usize) -> K::F) -> K::F {
+fn remainder<K: Simd>(k: K, t: K::F, reduced: &[Reduced]) -> K::F {
     let t2 = k.mul(t, t);
     let t4 = k.mul(t2, t2);
-    // Keep these in the target-feature wrapper. Nested closures can
+    // Keep these in the target-feature wrapper. Closures can
     // outline the four-term blocks on runtime-selected AVX backends.
-    let p2 = k.add(c(2), k.mul(t, c(3)));
-    let p4 = k.add(c(4), k.mul(t, c(5)));
-    let p6 = k.add(c(6), k.mul(t, c(7)));
-    let p8 = k.add(c(8), k.mul(t, c(9)));
-    let p10 = k.add(c(10), k.mul(t, c(11)));
+    let p2 = k.add(
+        coefficient(k, reduced, 2),
+        k.mul(t, coefficient(k, reduced, 3)),
+    );
+    let p4 = k.add(
+        coefficient(k, reduced, 4),
+        k.mul(t, coefficient(k, reduced, 5)),
+    );
+    let p6 = k.add(
+        coefficient(k, reduced, 6),
+        k.mul(t, coefficient(k, reduced, 7)),
+    );
+    let p8 = k.add(
+        coefficient(k, reduced, 8),
+        k.mul(t, coefficient(k, reduced, 9)),
+    );
+    let p10 = k.add(
+        coefficient(k, reduced, 10),
+        k.mul(t, coefficient(k, reduced, 11)),
+    );
     let lower = k.add(p4, k.mul(t2, p6));
     let upper = k.add(p8, k.mul(t2, p10));
     k.add(k.mul(t2, p2), k.mul(t4, k.add(lower, k.mul(t4, upper))))
@@ -113,10 +144,11 @@ fn remainder<K: Simd>(k: K, t: K::F, c: impl Fn(usize) -> K::F) -> K::F {
 
 #[inline]
 pub(crate) fn evaluate<const FAST: bool>(p: f64) -> f64 {
-    let Some(Reduced { cell, t, low }) = reduce::<FAST>(p) else {
+    let Some(reduced) = reduce::<FAST>(p) else {
         return special(p);
     };
-    let rest = remainder(Scalar::new(), t, |i| cell.hi[i]);
+    let Reduced { cell, t, low } = reduced;
+    let rest = remainder(Scalar::new(), t, &[reduced]);
     let v = if FAST {
         (cell.hi[0] + t * cell.hi[1]) + rest
     } else {
