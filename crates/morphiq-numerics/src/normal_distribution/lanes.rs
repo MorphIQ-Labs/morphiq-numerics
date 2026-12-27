@@ -100,7 +100,7 @@ fn center_first_parts<K: Simd>(k: K, x: K::F) -> Dw<K> {
     fast_two_sum(k, s, k.add(t, rest))
 }
 
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 fn center_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
     let (ch, cl) = center_first_parts(k, x);
     let e = k.mul(k.abs(ch), k.splat(super::E_CENTER_FIRST));
@@ -182,7 +182,7 @@ fn tail<K: Simd>(k: K, x: K::F) -> Dw<K> {
 
 /// `tail_first_parts`, with the scalar operation sequence in every lane.
 /// Inputs are restricted to 1/2 < a <= 36 by the caller.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 fn tail_first_parts<K: Simd>(k: K, a: K::F) -> Dw<K> {
     let (h, l) = two_prod(k, a, k.mul(k.splat(-0.5), a));
     let (y, scale) = crate::exp::lanes::stage_a_double_word(k, h, l);
@@ -194,7 +194,7 @@ fn tail_first_parts<K: Simd>(k: K, a: K::F) -> Dw<K> {
 }
 
 /// `tail_first`: the low endpoint, and the lanes whose rounding test decides.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 fn tail_first<K: Simd>(k: K, op: Operation, x: K::F, a: K::F) -> (K::F, u64) {
     let (qh, ql) = tail_first_parts(k, a);
     let negative = k.lt(x, k.splat(0.0));
@@ -222,7 +222,7 @@ fn tail_first<K: Simd>(k: K, op: Operation, x: K::F, a: K::F) -> (K::F, u64) {
 
 /// The CDF family's first stages, each lane by its own region. Inputs are
 /// restricted to SMALL <= |x| <= 36 by the caller.
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 fn cdf_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
     let a = k.abs(x);
     let central = k.le(a, k.splat(0.5));
@@ -305,6 +305,9 @@ fn log_candidate<K: Simd>(k: K, x: K::F) -> Dw<K> {
 }
 
 impl<const OP: u8> Kernel for Normal<OP> {
+    // Every scalar completion loop calls this. Inlined into them, the scalar
+    // function's stages multiply the log-CDF kernel's code size.
+    #[inline(never)]
     fn scalar(x: f64) -> f64 {
         if OP == 2 && !x.is_nan() {
             super::evaluate(Operation::Cdf, -x)
@@ -444,7 +447,7 @@ impl<const OP: u8> Normal<OP> {
     /// the argument of `operation::<OP>()`. A lane its rounding test leaves
     /// undecided goes on to the scalar later stages, and a lane outside the
     /// domain, NaNs included, to the scalar function.
-    #[inline(always)]
+    #[cfg_attr(not(debug_assertions), inline(always))]
     fn cdf_regular<K: Simd>(k: K, input: K::Array, x: K::F) -> K::Array {
         let op = operation::<OP>();
         let a = k.abs(x);
@@ -497,7 +500,7 @@ impl<const OP: u8> Normal<OP> {
         }
     }
 
-    #[inline(always)]
+    #[cfg_attr(not(debug_assertions), inline(always))]
     fn log_lanes<K: Simd>(k: K, input: K::Array) -> K::Array {
         let x = k.load(input);
         let far = k.and_m(
@@ -530,7 +533,7 @@ impl<const OP: u8> Normal<OP> {
     }
 
     /// The density and the log-CDF for finite |x| <= 37.
-    #[inline(always)]
+    #[cfg_attr(not(debug_assertions), inline(always))]
     fn regular<K: Simd>(k: K, input: K::Array) -> K::Array {
         let op = operation::<OP>();
         let xv = k.load(input);
