@@ -151,8 +151,8 @@ Proof.
   { unfold ct_all in S1. rewrite List.forallb_forall in S1. symmetry. exact (entry_cdf_one _ (S1 i In)). }
   destruct (ct_all W (fun j => normal_le (kv j) (fneg normal_tail_zero))) eqn:S2.
   { unfold ct_all in S2. rewrite List.forallb_forall in S2. symmetry. exact (entry_cdf_zero _ (S2 i In)). }
-  destruct (negb (List.existsb (ck_far kv) (List.seq 0 W))); [apply cs_out_ok; left; reflexivity |].
-  destruct (Nat.ltb (ck_count W kv) 2); [apply cs_out_ok; left; reflexivity |].
+  destruct (negb (List.existsb (ck_far kv) (List.seq 0 W))); [apply cs_out_ok; [left; reflexivity | exact Hi] |].
+  destruct (Nat.ltb (ck_count W kv) 2); [apply cs_out_ok; [left; reflexivity | exact Hi] |].
   destruct (ck_elig kv i) eqn:El.
   - pose proof El as El2. unfold ck_elig in El. apply andb_true_iff in El as [El1 Neg]. apply andb_true_iff in El1 as [Far Zero].
     unfold ck_far in Far.
@@ -177,7 +177,7 @@ Proof.
     + exfalso. apply Nat.eqb_eq in Cw. unfold ck_count in Cw.
       rewrite <- (List.seq_length W 0) in Cw at 2.
       pose proof (filter_length_all (ck_elig kv) _ Cw i In) as E. rewrite E in El. discriminate.
-    + rewrite cs_out_ok by (left; reflexivity). unfold ck_kv'. rewrite El. reflexivity.
+    + rewrite cs_out_ok by (first [left; reflexivity | exact Hi]). unfold ck_kv'. rewrite El. reflexivity.
 Qed.
 
 (** * Slices

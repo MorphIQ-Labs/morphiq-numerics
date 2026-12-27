@@ -344,7 +344,8 @@ decision on the same words, so a lane decides exactly when the scalar first stag
 screened path (`cs_out`) runs the stages on the lanes in `[2^-33, 36]` below the saturation threshold, with
 a substitute argument in every other lane; an undecided lane takes the scalar function's later stages, and
 a screened-out lane the scalar function. One screened lane, or a two-lane chunk split between the regions,
-takes the scalar function throughout. Beyond `|x| = 37` the finite tail is
+takes the scalar function throughout, except that a chunk wholly in `[2^-450, 2^-33)` forms the linear term
+`normal_center_small64` and the fast dispatch's rounding test in every lane (`sm_lane`). Beyond `|x| = 37` the finite tail is
 `normal_finite_tail64` (`ft_tail_lane`) and a lane it rejects takes the accurate path as the scalar entry
 does (`entry_cdf_far`); the saturated chunks are the scalar special values (`entry_cdf_one`,
 `entry_cdf_zero`, `entry_cent_sat`, `sat_half`).
