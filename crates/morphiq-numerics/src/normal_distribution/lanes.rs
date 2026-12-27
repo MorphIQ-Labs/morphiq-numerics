@@ -117,6 +117,20 @@ fn center_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
     (low, k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))))
 }
 
+/// `density_first`, with the scalar operation sequence in every lane: the
+/// scaled low endpoint, and the lanes whose rounding test decides.
+/// Inputs are restricted to SMALL <= |x| <= 37 by the caller.
+#[inline(always)]
+fn density_first<K: Simd>(k: K, x: K::F) -> (K::F, u64) {
+    let a = k.abs(x);
+    let (h, l) = two_prod(k, a, k.mul(k.splat(-0.5), a));
+    let (s, e) = two_sum(k, h, k.splat(-tables::LN_SQRT_2PI.0));
+    let se = k.add(e, k.sub(l, k.splat(tables::LN_SQRT_2PI.1)));
+    let (y, scale) = crate::exp::lanes::stage_a_double_word(k, s, se);
+    let (low, decided) = crate::exp::lanes::decide(k, y, super::E_DENSITY_FIRST);
+    (k.mul(low, scale), decided)
+}
+
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn gaussian<K: Simd>(k: K, x: K::F) -> (Dw<K>, K::F) {
     gaussian_scaled::<K, 0>(k, x)
@@ -192,18 +206,15 @@ fn log_complement<K: Simd>(k: K, q: Dw<K>) -> Dw<K> {
     y
 }
 
-/// Candidate values for finite |x| <= 37 and |x| >= TINY. The caller
-/// screens special values and replaces inactive lanes before entering here.
+/// Candidate values for finite |x| <= 37 and |x| >= TINY, for every operation
+/// but the density, which `density_first` serves. The caller screens special
+/// values and replaces inactive lanes before entering here.
 // In debug builds, keep a call boundary so composing several kernels does
 // not accumulate every intrinsic temporary in one multi-megabyte frame.
 // Optimized builds inline into the backend's target-feature context.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn candidate<K: Simd>(k: K, op: Operation, x: K::F) -> Dw<K> {
     let a = k.abs(x);
-    if matches!(op, Operation::Pdf) {
-        let (g, scale) = gaussian(k, a);
-        return scaled(k, mul(k, g, constant(k, tables::DENSITY)), scale);
-    }
     let central = k.le(a, k.splat(0.5));
     let central_bits = k.mask_bits(central);
     let mut y = (k.splat(0.0), k.splat(0.0));
@@ -451,11 +462,16 @@ impl<const OP: u8> Normal<OP> {
             }
             return out;
         }
-        let y = candidate(k, op, k.load(x));
-        let eps = k.mul(k.abs(y.0), k.splat(super::guard(op)));
-        let low = k.add(y.0, k.sub(y.1, eps));
-        let high = k.add(y.0, k.add(y.1, eps));
-        let decided = k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))) & active;
+        let (low, accepted) = if matches!(op, Operation::Pdf) {
+            density_first(k, k.load(x))
+        } else {
+            let y = candidate(k, op, k.load(x));
+            let eps = k.mul(k.abs(y.0), k.splat(super::guard(op)));
+            let low = k.add(y.0, k.sub(y.1, eps));
+            let high = k.add(y.0, k.add(y.1, eps));
+            (low, k.mask_bits(k.eq_u(k.to_bits(low), k.to_bits(high))))
+        };
+        let decided = accepted & active;
         let mut out = k.store(low);
         if decided != lanes_mask::<K>() {
             for (i, o) in out.as_mut().iter_mut().enumerate() {

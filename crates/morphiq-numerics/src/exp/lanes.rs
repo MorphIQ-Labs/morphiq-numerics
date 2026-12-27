@@ -137,6 +137,18 @@ pub(crate) fn stage_b_double_word<K: Simd>(k: K, s: K::F, se: K::F) -> (Dw<K>, K
     (fast_two_sum(k, y.0, y.1), n)
 }
 
+/// `super::stage_a_double_word` on every lane, with the exact scale `2^k`
+/// in place of `k`. For `|s| < 704`, where `2^k` is normal.
+#[inline(always)]
+pub(crate) fn stage_a_double_word<K: Simd>(k: K, s: K::F, se: K::F) -> (Dw<K>, K::F) {
+    let t = k.add(k.mul(s, k.splat(INV_N)), k.splat(SHIFTER));
+    let n = k.sub(t, k.splat(SHIFTER));
+    let r1 = k.sub(s, k.mul(n, k.splat(S_L1)));
+    let r = k.add(k.sub(r1, k.mul(n, k.splat(S_L2D))), se);
+    let table_exp = table(k, t, 0);
+    (stage_a_at(k, &table_exp, r), table_exp.scale)
+}
+
 /// `Stages::a_value` on every lane.
 #[inline(always)]
 pub(crate) fn stage_a<K: Simd>(k: K, s: &Reduced<K>) -> Dw<K> {
