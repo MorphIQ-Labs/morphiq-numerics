@@ -229,6 +229,11 @@ Proof.
   - unfold normal_special64 in S. cbn in S. discriminate.
 Qed.
 
+Lemma b64_abs_pos h : 0 < B h -> b64_abs h = h.
+Proof.
+  intros P. apply f64_ext; [rewrite B_abs; apply Rabs_pos_eq; lra | rewrite B_abs, Rabs_pos_eq; lra].
+Qed.
+
 (** One lane: the lane's test is the scalar first stage's, and a lane it
     decides holds the scalar entry's word. *)
 Theorem pf_entry fma (a : vec) i x : finite x -> a i = b64_abs x ->
