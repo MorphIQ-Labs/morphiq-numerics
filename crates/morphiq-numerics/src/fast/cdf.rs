@@ -102,7 +102,13 @@ fn body_lanes<K: Simd>(k: K, x: K::F, y: K::F) -> K::F {
     let s = k.mul(y, y);
     let s2 = k.mul(s, s);
     let s4 = k.mul(s2, s2);
+    // On NEON, LLVM can rebuild splats from immediate fragments and spill
+    // vectors inside the loop. Hide only the coefficient addresses here and
+    // in outer_lanes to encourage load-and-replicate instructions. Neither
+    // the coefficient bits nor the arithmetic depend on this hint.
     let c = &BODY;
+    #[cfg(target_arch = "aarch64")]
+    let c = core::hint::black_box(c);
     let pair = |i: usize| k.add(k.splat(c[i]), k.mul(s, k.splat(c[i + 1])));
     let p = k.add(
         k.add(
@@ -163,9 +169,12 @@ fn outer_lanes<K: Simd>(k: K, x: K::F, safe: K::F, ys: K::F) -> K::F {
     let y2 = k.mul(ys, ys);
     let y4 = k.mul(y2, y2);
     let y8 = k.mul(y4, y4);
+    let (num, den) = (&TAIL_N, &TAIL_D);
+    #[cfg(target_arch = "aarch64")]
+    let (num, den) = core::hint::black_box((num, den));
     let r = k.div(
-        estrin9_lanes(k, ys, y2, y4, y8, &TAIL_N),
-        estrin10_lanes(k, ys, y2, y4, y8, &TAIL_D),
+        estrin9_lanes(k, ys, y2, y4, y8, num),
+        estrin10_lanes(k, ys, y2, y4, y8, den),
     );
     let lower = k.mul(k.mul(k.splat(0.5), exponential), k.add(r, k.mul(r, e)));
     k.select(k.lt(x, k.splat(0.0)), lower, k.sub(k.splat(1.0), lower))
