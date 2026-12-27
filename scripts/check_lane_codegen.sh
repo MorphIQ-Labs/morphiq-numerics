@@ -22,26 +22,61 @@
 # backend selects on Intel processors without the GDS microcode mitigation:
 # assembling scalar loads occupied the 512-bit arithmetic ports and made them
 # 1.4-1.8x slower on Granite Rapids. They keep scalar-load forms for mitigated
-# Intel models and AMD, where the gather is slower (docs/arch.md). Every other
-# bounded kernel must not gather. The AVX-512 CDF and log-CDF lanes inline the
-# exp lookup, so they may gather too.
+# Intel models and AMD, where the gather is slower (docs/arch.md). The fast
+# AVX-512 CDF and log-CDF lanes inline that lookup, so they may gather too. No
+# other function may: the compiler merges ordinary per-lane table reads into
+# gathers nobody chose, which `read_lane` prevents. A build for x86-64-v4 forms
+# them where the baseline build does not, so without BINARY that build is
+# checked too, for gathers only. `fast::random::bulk_pairs` is exempt: it is a
+# scalar loop the compiler vectorizes itself, not a lane kernel. Test-only code
+# (`tests`, `internal_crosscheck`) is exempt.
 # Exit 1 on a violation, 2 when the check cannot run or the
 # binary has no AVX2 or AVX-512F kernels to check. x86-64 only; needs objdump.
 set -eu
 cd "$(dirname "$0")/.."
 command -v objdump >/dev/null || { echo "objdump is required" >&2; exit 2; }
-if [ $# -ge 1 ]; then
-    binary=$1
-else
-    binary=$(cargo test --locked --release -p morphiq-numerics --features simd,std --lib --no-run \
+test_binary() {
+    cargo test --locked --release -p morphiq-numerics --features simd,std --lib --no-run \
         --message-format=json 2>/dev/null | python3 -I -c '
 import json, sys
 for line in sys.stdin:
     m = json.loads(line)
     if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "morphiq_numerics":
-        print(m["executable"])')
+        print(m["executable"])'
+}
+# Prints each hardware gather outside the kernels allowed one; fails on any.
+check_gathers() {
+    objdump -d --no-show-raw-insn --demangle=rust "$1" | awk '
+        /^[0-9a-f]+ <.*>:$/ {
+            fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn)
+            if (fn ~ /morphiq_numerics/) functions++
+            next
+        }
+        /v(p)?gather/ {
+            if (fn !~ /morphiq_numerics/ || fn ~ /::tests::|::internal_crosscheck::|fast::random::bulk_pairs/) next
+            # The chosen gather is always the 512-bit one: in its owner, or in
+            # a kernel that inlines it.
+            if (/vgatherqpd/ && /%zmm/ && fn ~ /(helpers::avx512::gather_wrapped|exp::bounded::|fast::(lanes|normal|elementary)::)/) next
+            bad[fn]++
+        }
+        END {
+            if (!functions) { print "no library functions in the binary" > "/dev/stderr"; exit 2 }
+            for (f in bad) { printf "%5d unrequested hardware gathers in %s\n", bad[f], f; n++ }
+            if (n) exit 1
+        }'
+}
+if [ $# -ge 1 ]; then
+    binary=$1
+else
+    binary=$(test_binary)
 fi
 [ -f "$binary" ] || { echo "no test binary: '$binary'" >&2; exit 2; }
+check_gathers "$binary"
+if [ $# -eq 0 ]; then
+    v4=$(RUSTFLAGS="-C target-cpu=x86-64-v4" CARGO_TARGET_DIR=target/lane-codegen-v4 test_binary)
+    [ -f "$v4" ] || { echo "no x86-64-v4 test binary" >&2; exit 2; }
+    check_gathers "$v4"
+fi
 objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
     /^[0-9a-f]+ <.*>:$/ {
         fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn)
@@ -59,15 +94,7 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
         printf "fused operation in %s\n", fn > "/dev/stderr"
         fused++
     }
-    /v(p)?gather/ && fn ~ /(exp::bounded::|ln::bounded::|fast::lanes::(Cdf|FinishCdf|finish_cdf|LogCdf)|fast::normal::(CdfPacket|norm_cdf_packet|norm_cdf_slice_loop))/ {
-        if (fn ~ /exp::bounded::/ && fn ~ /avx512_run/) { exp_avx512_gather++; next }
-        if (fn ~ /(exp::bounded::|fast::lanes::(Cdf|FinishCdf|finish_cdf|LogCdf))/ && fn ~ /(avx512_run|x86_64::Avx512)/) next
-        # Fixed CDF packets may inline the AVX-512 backend into a static build;
-        # their gather must still be the 512-bit operation, never AVX2.
-        if (fn ~ /fast::normal::(CdfPacket|norm_cdf_packet|norm_cdf_slice_loop)/ && /%zmm/) next
-        printf "hardware gather in bounded kernel %s\n", fn > "/dev/stderr"
-        gather++
-    }
+    /v(p)?gather/ && fn ~ /exp::bounded::/ && fn ~ /avx512_run/ { exp_avx512_gather++; next }
     /call.*helpers::(avx2|avx512)::/ {
         if (fn ~ /::tests::/) next
         if (fn ~ /^morphiq_numerics::lanes::cold(::)?</ && fn ~ /fast::lanes::FinishCdf/ && /helpers::avx512::(load|store)>/) {
@@ -80,8 +107,8 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
     }
     END {
         if (!avx2 || !avx512) { print "no AVX2 or AVX-512F kernels in the binary" > "/dev/stderr"; exit 2 }
-        if (!exp_avx2 || !exp_avx512 || !exp_avx512_gather || gather) {
-            print "bounded exp requires an AVX-512 hardware gather and no other bounded gather" > "/dev/stderr"
+        if (!exp_avx2 || !exp_avx512 || !exp_avx512_gather) {
+            print "bounded exp requires an AVX-512 hardware gather" > "/dev/stderr"
             exit 1
         }
         if (!tri_avx2 || !tri_avx512 || fused) {

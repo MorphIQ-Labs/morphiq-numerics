@@ -613,6 +613,10 @@ and the checks are in [bivariate_normal.md](bivariate_normal.md) section 12.
   `ln::lanes::finish_ln_1p` prefix, which enter and leave the wrapper (§7).
   An out-of-line operation still returns the scalar bits, so only the code
   shows it.
+- **No unrequested gather** (the same script): only the kernels that contain
+  bounded exp's lookup may hold a hardware gather, in the default and the
+  `x86-64-v4` build. Other per-lane table reads go through
+  `morphiq_numerics_arch::read_lane` ([arch.md](arch.md)).
 
 **Backends in CI.** `MORPHIQ_REQUIRE_BACKENDS` fails the run when a listed
 backend is absent, so each job states what it exercised: the `test` job

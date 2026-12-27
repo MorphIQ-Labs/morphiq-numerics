@@ -4,7 +4,7 @@
 //!
 //! [`docs/lanes.md`]: https://github.com/MorphIQ-Labs/morphiq-numerics/blob/main/docs/lanes.md
 
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 use super::tables::{INV_N, POLY_S, S_L1, S_L2, S_L2D, S_L3, S_T, SHIFTER};
 use super::{E_A, E_B, HIGH_21, SPLIT, exp};
@@ -101,9 +101,9 @@ fn load_table<K: Simd>(k: K, t: K::F, screened: u64, scale_result: bool) -> Tabl
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // in [0, 512)
         let j = (n_int & 511) as usize;
-        let (hi, lo) = S_T[j];
-        t_hi.as_mut()[i] = f64::from_bits(hi);
-        t_lo.as_mut()[i] = f64::from_bits(lo);
+        let (hi, lo) = &S_T[j];
+        t_hi.as_mut()[i] = f64::from_bits(read_lane(hi));
+        t_lo.as_mut()[i] = f64::from_bits(read_lane(lo));
         scale.as_mut()[i] = if scale_result {
             // Normal 2^k on table()'s documented scaling domain.
             #[allow(clippy::cast_sign_loss)] // biased exponent in [1, 2046]

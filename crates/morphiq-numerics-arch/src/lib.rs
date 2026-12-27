@@ -65,6 +65,11 @@ pub use scalar::Scalar;
 pub use x86_64::{Avx2, Avx2Mask, Avx512, Avx512Mask, Sse2, Sse2Mask};
 
 mod sealed {
+    /// The table words [`read_lane`](super::read_lane) reads.
+    pub trait Word: Copy {}
+    impl Word for u64 {}
+    impl Word for f64 {}
+    impl Word for usize {}
     /// Only this crate's backends implement [`Simd`](super::Simd).
     pub trait Sealed {}
 }
@@ -81,6 +86,27 @@ pub trait WithSimd {
     type Output;
     /// Runs the operation on `simd`'s lanes.
     fn with<S: Simd>(self, simd: S) -> Self::Output;
+}
+
+/// Read one lane's table word, as its own load.
+///
+/// A kernel that fills a lane array from ordinary table reads leaves the
+/// compiler free to merge them into a hardware gather. Whether a gather is
+/// faster depends on the processor, and [`Simd::gather_wrapped`] owns that
+/// choice; every other per-lane table read goes through this function. It
+/// returns `*word` on every target.
+#[inline(always)]
+pub fn read_lane<T: sealed::Word>(word: &T) -> T {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: a reference is valid, aligned and initialized for reads.
+        // Volatile keeps the load separate from the other lanes' loads.
+        unsafe { core::ptr::from_ref(word).read_volatile() }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        *word
+    }
 }
 
 /// A backend's lanes and their operations.
@@ -228,7 +254,7 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
             #[allow(clippy::cast_possible_truncation)]
             // The mask bounds the index by a valid array length.
             let index = (index.to_bits() & (N - 1) as u64) as usize;
-            *out = f64::from_bits(table[index]);
+            *out = f64::from_bits(read_lane(&table[index]));
         }
         self.load(out)
     }
@@ -253,8 +279,8 @@ pub trait Simd: Copy + Send + Sync + core::fmt::Debug + sealed::Sealed + 'static
         for (lane, word) in words.as_ref().iter().enumerate() {
             #[allow(clippy::cast_possible_truncation)] // the mask bounds both accesses
             let i = (word.to_bits() & (N - 2) as u64) as usize;
-            first.as_mut()[lane] = f64::from_bits(table[i]);
-            second.as_mut()[lane] = f64::from_bits(table[i + 1]);
+            first.as_mut()[lane] = f64::from_bits(read_lane(&table[i]));
+            second.as_mut()[lane] = f64::from_bits(read_lane(&table[i + 1]));
         }
         (self.load(first), self.load(second))
     }

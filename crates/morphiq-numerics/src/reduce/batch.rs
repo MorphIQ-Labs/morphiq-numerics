@@ -181,7 +181,12 @@ impl<'a> RowBatch<'a> {
 
     #[inline]
     pub(crate) fn value(self, row: usize, column: usize) -> f64 {
-        self.data[row * self.row_stride + column * self.column_stride]
+        *self.entry(row, column)
+    }
+
+    #[inline]
+    pub(crate) fn entry(self, row: usize, column: usize) -> &'a f64 {
+        &self.data[row * self.row_stride + column * self.column_stride]
     }
 
     /// Minimal borrowed span of a logical row and its element stride.

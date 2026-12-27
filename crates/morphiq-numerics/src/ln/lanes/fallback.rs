@@ -1,5 +1,5 @@
 //! Shared double-word logarithm fallback, in scalar operation order.
-use morphiq_numerics_arch::Simd;
+use morphiq_numerics_arch::{Simd, read_lane};
 
 use super::reduce;
 use crate::lanes::{Dw, add_dw, add_f64, two_prod, two_sum};
@@ -36,10 +36,10 @@ pub(crate) fn ln_y<K: Simd>(k: K, x: K::F) -> (Dw<K>, K::F) {
     for (lane, value) in words.as_ref().iter().enumerate() {
         #[allow(clippy::cast_possible_truncation)] // seven fraction bits
         let i = ((value.to_bits() >> 45) & 127) as usize;
-        r.as_mut()[lane] = f64::from_bits(R_BITS[i]);
-        let (h, l) = NEG_LN_R_BITS[i];
-        nh.as_mut()[lane] = f64::from_bits(h);
-        nl.as_mut()[lane] = f64::from_bits(l);
+        r.as_mut()[lane] = f64::from_bits(read_lane(&R_BITS[i]));
+        let (h, l) = &NEG_LN_R_BITS[i];
+        nh.as_mut()[lane] = f64::from_bits(read_lane(h));
+        nl.as_mut()[lane] = f64::from_bits(read_lane(l));
     }
     let (p, q) = two_prod(k, y, k.load(r));
     let z = two_sum(k, k.sub(p, k.splat(1.0)), q);
