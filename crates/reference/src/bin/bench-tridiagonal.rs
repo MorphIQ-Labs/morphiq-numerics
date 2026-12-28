@@ -408,7 +408,8 @@ impl Work {
         elapsed
     }
 
-    fn measure_unpivoted(&mut self, method: &str, count: usize) -> u128 {
+    fn measure_unpivoted(&mut self, method: &str, count: usize, rhs_count: usize) -> u128 {
+        assert!(rhs_count > 0 && (rhs_count == 1 || matches!(method, "total" | "legacy")));
         let a = UnpivotedTridiagonal::new(&self.lower, &self.diagonal, &self.upper).unwrap();
         let f = a
             .factor_into(&mut self.pivots, &mut self.normalized)
@@ -452,9 +453,11 @@ impl Work {
                     .unwrap();
                 if method == "total" {
                     assert!(f.min_abs_pivot().is_none_or(|p| p >= 1e-300));
-                    f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
-                        .unwrap();
-                    black_box(&self.out);
+                    for _ in 0..rhs_count {
+                        f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
+                            .unwrap();
+                        black_box(&self.out);
+                    }
                 }
                 black_box(f);
             }
@@ -505,15 +508,17 @@ impl Work {
             }
             "legacy" => {
                 for _ in 0..count {
-                    legacy(
-                        black_box(&self.lower),
-                        black_box(&self.diagonal),
-                        black_box(&self.upper),
-                        black_box(&self.rhs),
-                        black_box(&mut self.out),
-                        black_box(&mut self.old_scratch),
-                    );
-                    black_box(&self.out);
+                    for _ in 0..rhs_count {
+                        legacy(
+                            black_box(&self.lower),
+                            black_box(&self.diagonal),
+                            black_box(&self.upper),
+                            black_box(&self.rhs),
+                            black_box(&mut self.out),
+                            black_box(&mut self.old_scratch),
+                        );
+                        black_box(&self.out);
+                    }
                 }
             }
             _ => panic!("unknown unpivoted method"),
@@ -787,9 +792,10 @@ fn main() {
     }
     if args.get(1).is_some_and(|s| s == "--unpivoted-one") {
         let mut work = Work::new(args[2].parse().unwrap(), &args[3]);
+        let rhs_count = args.get(6).map_or(1, |s| s.parse().unwrap());
         println!(
             "{}",
-            work.measure_unpivoted(&args[4], args[5].parse().unwrap())
+            work.measure_unpivoted(&args[4], args[5].parse().unwrap(), rhs_count)
         );
         return;
     }
@@ -929,7 +935,7 @@ mod tests {
 
     #[test]
     fn certificates_cover_exact_residuals_on_benchmark_inputs() {
-        for n in [0, 1, 3, 17, 401, 4096] {
+        for n in [0, 1, 3, 17, 401, 4096, 8192] {
             for kind in [
                 "sign",
                 "sign-intersection",

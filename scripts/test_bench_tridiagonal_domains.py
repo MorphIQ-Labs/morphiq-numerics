@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_tridiagonal_domains import KINDS, ORDERS, WIDTHS, pairs
+from bench_tridiagonal_domains import KINDS, ORDERS, REUSE_ORDERS, WIDTHS, pairs
 from bench_tridiagonal_pairs import measure_pair
 
 
@@ -33,14 +33,17 @@ class CampaignTests(unittest.TestCase):
     def test_each_order_has_a_control_and_the_expected_rhs_population(self):
         for campaign, kinds in KINDS.items():
             for kind in kinds:
-                for n in ORDERS:
+                for n in REUSE_ORDERS if campaign == "reuse" else ORDERS:
                     if campaign == "refusal" and not n:
                         continue
                     cells = list(pairs(kind, n))
                     with self.subTest(kind=kind, n=n):
                         self.assertEqual(len(set(cells)), len(cells))
                         self.assertEqual([rhs for _, b, rhs in cells if b == "copy_control"], [1])
-                        if campaign == "unpivoted":
+                        if campaign == "reuse":
+                            self.assertEqual([rhs for a, b, rhs in cells if (a, b) == ("total", "legacy")],
+                                             [1, 8, 64, 128, 256])
+                        elif campaign == "unpivoted":
                             self.assertIn(("total", "legacy", 1), cells)
                         elif campaign == "refusal":
                             self.assertEqual([rhs for a, _, rhs in cells if a == "range"], list(WIDTHS))

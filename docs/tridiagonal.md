@@ -811,7 +811,7 @@ accuracy tolerance. The determinism corpus includes general factors, batched
 results, residuals and pivot minima. Compile-fail tests prevent mutable factor
 reuse and claiming the dominance-only certificate.
 
-`bench-tridiagonal --unpivoted-one ORDER KIND METHOD CALLS` measures the general
+`bench-tridiagonal --unpivoted-one ORDER KIND METHOD CALLS [RHS_COUNT]` measures the general
 API on public synthetic workload definitions. Kind `unpivoted` uses mixed
 links and alternating negative/positive exact pivots outside the strong domains.
 Methods `admit`,
@@ -822,6 +822,13 @@ admission, factorization, a benchmark caller's pivot floor and solve), and
 timing. These successful finite-domain modes exclude the legacy baseline's
 subnormal-pivot refusals and do not qualify performance by themselves.
 
+The `reuse` campaign of `scripts/bench_tridiagonal_domains.py` uses the
+optional positive RHS count (default one) for `total` and `legacy`.
+For each group, `total` admits and factors the matrix and checks the
+pivot floor once, then performs that many sequential scalar solves.
+`legacy` repeats elimination with every solve. Both replay the same
+input vector. This measures reuse of fixed factors and excludes matrix
+comparison, cache lookup and any dependency between successive RHSs.
 
 The shared scalar recurrence traverses the validated coefficient and factor
 slices with safe iterators. Forward substitution carries the preceding forward
