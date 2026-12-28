@@ -352,9 +352,10 @@ does (`entry_cdf_far`); the saturated chunks are the scalar special values (`ent
 
 `formal/normal/LaneNormalLogCdf.v` does the same for `log_cdf` (`lk_out_ok`): every lane's word is
 `normal_entry64 NormalLogCdf` of its argument. The regular path's three candidates are the scalar fast
-words (`central_log_lane`, `neg_log_lane`, `pos_log_lane`): the central cdf plus the ln fallback's logarithm
-(`lr_ln_lane`, from `ll_fb_ln_ok`), the negative tail's exact half square, scaled `erfcx` logarithm and
-`ln 2` (`nt_e_lane`), and the positive tail's `log_complement`, whose regular branch is stage B of `ln_1p`
+words (`central_log_lane`, `neg_log_lane`, `pos_log_lane`). The central CDF and the negative tail's
+scaled `erfcx` factor (`nt_e_lane`) share the normalized reciprocal logarithm and low-word
+correction (`lr_ln_lane` from `ll_normal_parts_eq` and `ll_stage_ok`). The negative tail also combines the exact half
+square and `ln 2`. The positive tail uses `log_complement`, whose regular branch is stage B of `ln_1p`
 on the lane (`stage_b_value_ok`, `formal/ln/LaneLnStageB.v`: the small branch and the table branch, each the
 scalar `stage_b_parts` words). The log guard `2^-62` is the scalar decision `normal_log_decide64`
 (`rl_decided_scalar`), so a lane its test accepts holds the word the scalar fast dispatch returns

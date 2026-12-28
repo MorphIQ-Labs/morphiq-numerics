@@ -228,8 +228,8 @@ with the same change of variable. The fast degree-12 polynomial uses double-word
 the low degrees and binary64 arithmetic in the small high-degree tail.
 Below `2^-33` it uses the linear term. Non-PDF inputs below `2^-450` enter
 Q256 so the double-word cross products stay inside their proved domain.
-CDF adds one half in double-word arithmetic. Central log-CDF evaluates
-`ln(h) + l/h`, including the division rounding and logarithmic remainder.
+CDF adds one half in double-word arithmetic. Central log-CDF takes the
+logarithm of this unrounded sum.
 
 For positive `a > 1/2`, the tail is
 
@@ -246,6 +246,19 @@ scaling proof includes underflow of the trailing word. CDF and centered CDF
 form their complements in double-word arithmetic.
 
 Negative log-CDF uses `-a²/2 + ln(F(a/sqrt(2))) - ln(2)` directly.
+
+The central probability and the corrected negative-tail factor through
+`a = 37` both have words `h,l` with `1/1024 <= h <= 7/8` and
+`abs(l) <= 2^-53`. For each, the reciprocal logarithm stage evaluates
+`ln(h)` with absolute error at most `2^-65` (`normal_log_high_ieee` in `NormalLogDw.v`).
+TwoSum normalizes its words exactly before adding `RN(l/h)`.
+`NormalLogDw.v` bounds the division, logarithmic remainder and addition
+together by `2^-83`. The central CDF lies in `[1/4,3/4]`, so the magnitude
+of its logarithm is at least `0.287`. This converts the absolute error,
+including the input perturbation, to the relative bound used by the
+central decision (`NormalLogCentralFast.v`). The negative outer composition
+retains its separate factor bound (`NormalLogErfcx.v`).
+
 Positive log-CDF uses the existing `ln_1p` stage on `-q.hi`, corrected by
 `-q.lo/(1-q.hi)`. When `q.hi < 2^-54`, it instead evaluates
 `-q.hi - q.lo - q.hi²/2`; its proof includes underflow of the square.
