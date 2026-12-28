@@ -741,6 +741,57 @@ general entry below. All three campaigns retain an order-specific copy
 control and use a fresh process per sample. Pass their CSV output to
 `scripts/summarize_tridiagonal_bench.py`.
 
+### Native Linux ARM comparison
+
+[`bench_tridiagonal_axion.sh`](../scripts/bench_tridiagonal_axion.sh) is a
+guest workload for a fresh Debian 12 ARM64 benchmark VM with four vCPUs.
+The launcher supplies an absolute evidence directory as the first argument
+and sets `MORPHIQ_SOURCE_ARCHIVE` to a gzip-compressed tar of the pinned
+source. The archive contains the workspace manifests, library and lane
+crates, digest crates, reference harness and tridiagonal scripts.
+Keep the release library fixed when adding an unpublished benchmark.
+For example, from a tree with the measured library and harness together,
+prepare the archive under ignored build output.
+
+```sh
+mkdir -p target
+git archive HEAD Cargo.toml Cargo.lock crates/morphiq-numerics \
+  crates/morphiq-numerics-arch crates/digest crates/digest-embedded \
+  crates/reference/Cargo.toml crates/reference/src 'scripts/*tridiagonal*' \
+  > target/tridiagonal.tar
+gzip -n target/tridiagonal.tar
+```
+
+On the fresh guest, with the archive and script copied to the home directory,
+run the following as a user with passwordless sudo for package installation
+and profiling. The script installs its build and measurement tools there.
+
+```sh
+mkdir "$HOME/evidence"
+MORPHIQ_SOURCE_ARCHIVE="$HOME/tridiagonal.tar.gz" \
+  bash "$HOME/bench_tridiagonal_axion.sh" "$HOME/evidence"
+```
+
+Rust 1.97.1 uses release defaults for the original scalar, dependent-chain,
+independent-system and LAPACK comparisons. Batches and checked-domain
+comparisons enable `simd,std`. Pin the workers to guest CPU 2. Outside
+timing, count packed divides in the actual executable for each width,
+check exact residuals and refusal cases, and collect allocation and
+profile evidence. Record unavailable guest telemetry.
+
+Each pair calibrates on 16 calls per side, warms up once and records 21
+ABBA rounds. Compare the two means within each round. Report the median
+ratio and the sixth and sixteenth ordered ratios (nominal 97.34% coverage
+under independence). Flag relative IQR above 10% on either side or absolute
+copy-control drift above 5% between the first and last ten samples. Check
+contention before one repeat. When repeating a full pass, replace only
+flagged family/order groups and retain both attempts. Group all interface
+phases at the same order together. An unstable repeat
+leaves the group unqualified. Check the complete set of cells separately
+from the summary tool's per-cell checks.
+
+### Fresh spline systems
+
 `bench-tridiagonal --splines` times dominant systems whose matrix changes on
 every call: the interior system of a natural cubic spline in the textbook
 second-derivative form, with diagonal `2*(x[i+1]−x[i−1])`, off-diagonal
