@@ -187,6 +187,7 @@ Print Assumptions Expm1Thresholds.em_tiny_round.
 Print Assumptions Expm1Thresholds.em_overflow_screen.
 Print Assumptions Expm1Thresholds.em_minus_one_round.
 Print Assumptions Expm1.expm1_entry_finite.
+Print Assumptions Expm1.expm1_stages_first.
 Print Assumptions Expm1.expm1_entry_nan.
 Print Assumptions Expm1.expm1_entry_infinities.
 Print Assumptions Expm1.expm1_entry_signed_zeros.
@@ -207,6 +208,7 @@ Print Assumptions LnFastDecision.lf_ln_fast_ok.
 Print Assumptions LnFastDecision.lf_ln1p_fast_ok.
 Print Assumptions LnEntryLemmas.lf_tiny_round.
 Print Assumptions LnEntry.ln_entry_regular.
+Print Assumptions LnEntry.ln_normal_screen.
 Print Assumptions LnEntry.ln1p_entry_regular.
 Print Assumptions LnEntry.ln_entry_specials.
 Print Assumptions LnEntry.ln1p_entry_specials.
@@ -2225,6 +2227,7 @@ Print Assumptions LaneTrig.cos_slice_ok.
 Print Assumptions LaneTrig.sincos_slice_ok.
 Print Assumptions LaneTrig.tan_slice_ok.
 Print Assumptions LaneErfcx.erfcx_slice_ok.
+Print Assumptions LaneErfcx.erfcx_packed_ok.
 Print Assumptions LaneNormalCdfKernel.norm_cdf_slice_ok.
 Print Assumptions LaneNormalCdfKernel.norm_ccdf_slice_ok.
 Print Assumptions LaneNormalCdfTop.norm_cdf_centered_slice_ok.

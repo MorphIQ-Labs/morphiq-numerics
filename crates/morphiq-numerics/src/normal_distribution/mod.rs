@@ -128,10 +128,14 @@ fn scaled(y: Dw, k: i32) -> Dw {
     Dw::sum(y.hi() * scale, y.lo() * scale)
 }
 
+/// The central probability and the corrected erfcx factor both have
+/// 1/1024 <= hi <= 7/8 and |lo| <= 2^-53 (NormalLogCentralFast,
+/// NormalLogErfcx). Normalize the reciprocal stage's words before the
+/// correction. Only the complete log-CDF gets a rounding test.
+#[inline]
 fn log_dw(x: Dw) -> Dw {
-    crate::ln::Reduced::of(x.hi())
-        .fast_value()
-        .add_f64(x.lo() / x.hi())
+    let (h, l, _, _) = crate::ln::stage::normalized_parts(&crate::ln::Reduced::of(x.hi()));
+    Dw::sum(h, l).add_f64(x.lo() / x.hi())
 }
 
 fn log_complement(q: Dw) -> Dw {

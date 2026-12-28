@@ -144,3 +144,27 @@ Proof.
    assert (N : flt x lf_minus_one=true) by (apply (proj2 (flt_true _ _ Fx Fm)); rewrite Vm; exact X).
    rewrite N; reflexivity.
 Qed.
+
+(** The unsigned interval used by scalar ln selects exactly the positive
+    finite normal inputs. It excludes both zeros, both signs of NaN and
+    infinity, and every subnormal. *)
+Theorem ln_normal_screen x :
+  (2 ^ 52 <= bits_of_b64 x < 2047 * 2 ^ 52)%Z <->
+  finite x /\ bpow radix2 (-1022) <= B x.
+Proof.
+  split.
+  - intros Range.
+    destruct (Ln1pReduction.normal_bits _ Range) as [F V].
+    assert (Decode : b64_of_bits (bits_of_b64 x) = x).
+    { unfold b64_of_bits, bits_of_b64.
+      exact (binary_float_of_bits_of_binary_float 52 11 eq_refl eq_refl eq_refl x). }
+    rewrite Decode in F, V. split; [exact F | rewrite V].
+    set (n := bits_of_b64 x) in *.
+    apply Rle_trans with (bpow radix2 52 * bpow radix2 (n / 2 ^ 52 - 1075)).
+    + rewrite <- bpow_plus. apply bpow_le.
+      assert (1 <= n / 2 ^ 52)%Z by (apply Z.div_le_lower_bound; lia). lia.
+    + apply Rmult_le_compat_r; [apply bpow_ge_0 | ].
+      change (bpow radix2 52) with (IZR (2 ^ 52)). apply IZR_le.
+      pose proof (Z.mod_pos_bound n (2 ^ 52) ltac:(lia)). lia.
+  - intros [F N]. exact (proj1 (Ln1pReduction.bits_normal x F N)).
+Qed.
