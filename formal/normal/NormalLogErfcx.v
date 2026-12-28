@@ -42,16 +42,11 @@ Proof.
   assert(InputError : Rabs(ln(B a+B b)-ln f)<=bpow radix2 (-65)).
   { replace(bpow radix2 (-65))with(2*bpow radix2 (-66))by(bpow_num;field).
     apply normal_log_absolute_perturbation;[lra|split;interval with(i_prec 80)|exact FactorError]. }
-  assert(HighError : Rabs(ln(B a)-ln f)<=bpow radix2 (-43)).
-  { replace(bpow radix2 (-43))with(2*bpow radix2 (-44))by(bpow_num;field).
-    apply normal_log_absolute_perturbation;[lra|split;interval with(i_prec 80)|].
-    replace(B a-f)with(((B a+B b)-f)-B b)by ring.
-    eapply Rle_trans;[apply Rabs_triang|];rewrite Rabs_Ropp;bpow_num_all;nra. }
   assert(LogRange : -6<=ln f<= -/4)by(split;interval with(i_prec 80)).
   assert(Error : Rabs((B h+B l)-ln f)<=bpow radix2 (-64)*Rabs(ln f)+bpow radix2 (-64)).
   { replace((B h+B l)-ln f)with(((B h+B l)-ln(B a+B b))+(ln(B a+B b)-ln f))by ring.
     eapply Rle_trans;[apply Rabs_triang|].
-    pose proof(Rabs_triang_inv(ln(B a))(ln f));bpow_num_all;nra. }
+    rewrite(Rabs_left1(ln f))by lra;bpow_num_all;nra. }
   assert(Sum : Rabs(B h+B l)<=8).
   { pose proof(Rabs_triang_inv(B h+B l)(ln f));rewrite(Rabs_left1(ln f))in * by lra;bpow_num_all;lra. }
   assert(H : Rabs(B h)<=8).

@@ -64,6 +64,59 @@ fn erfcx_lanes_return_scalar_bits_on_mixed_regions_and_remainders() {
     }
 }
 
+/// Alternating regions with distinct inputs at every position.
+pub(crate) fn interleaved(i: usize) -> f64 {
+    let offset = f64::from(u16::try_from(i).unwrap()) / 4096.;
+    [-2. - offset, 1. + offset, 16. + offset, 512. + offset][i % 4]
+}
+
+#[test]
+fn erfcx_restores_original_positions_across_full_and_partial_buffers() {
+    let exceptional = [
+        f64::from_bits(0xfff0_0000_0000_0001),
+        f64::from_bits(0x7ff8_abcd_1234_5678),
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        -0.,
+        0.,
+        ONE_NEG,
+        ONE_POS,
+        X_OVF,
+        X_SUB,
+        f64::MAX,
+        -0.5,
+        16.,
+        512.,
+    ];
+    // Ordinary windows on both sides of a mixed one, then a mixed tail.
+    let xs: Vec<_> = (0..2048)
+        .map(|i| {
+            if i / 512 % 2 == 0 {
+                1. + f64::from(u16::try_from(i).unwrap()) / 4096.
+            } else if i % 17 == 0 {
+                exceptional[i / 17 % exceptional.len()]
+            } else {
+                interleaved(i)
+            }
+        })
+        .collect();
+    let expected: Vec<_> = xs.iter().map(|&x| erfcx(x).to_bits()).collect();
+    for start in [0, 1, 511, 512, 515] {
+        for len in [
+            255, 256, 257, 511, 512, 513, 767, 768, 769, 1023, 1025, 1533,
+        ] {
+            let end = start + len;
+            let mut out = std::vec![-1.; len + 2];
+            erfcx_slice(&xs[start..end], &mut out[1..=len]);
+            assert_eq!(out[0].to_bits(), (-1_f64).to_bits());
+            assert_eq!(out[len + 1].to_bits(), (-1_f64).to_bits());
+            for (i, y) in out[1..=len].iter().enumerate() {
+                assert_eq!(y.to_bits(), expected[start + i], "{start} {len} {i}");
+            }
+        }
+    }
+}
+
 #[test]
 fn positive_finite_tail_never_loses_mass() {
     let mut previous = 1.;
@@ -173,7 +226,9 @@ fn decided_by(x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance() {
-    use crate::lanes::tests::bench::{Draw, function, tables};
+    use crate::lanes::tests::bench::{
+        ASYMPTOTIC, Draw, ERFCX_TABLE, PRICING, REFLECTION, tables, unary,
+    };
     use core::mem::size_of_val;
     tables(&[
         ("erfcx::tables::T", size_of_val(&super::tables::T)),
@@ -208,14 +263,15 @@ fn native_performance() {
         Draw::Bits(0x7fc2_0dd7_5042_9b6e, 0x002d_f228_afbd_6491),
         Draw::Values(&ERFCX_SCREENED),
     ];
-    static ERFCX_TABLE: Draw = Draw::Uniform(-0.5, 16.5);
-    function::<super::lanes::Erfcx>(
+    unary::<super::lanes::Erfcx>(
         "erfcx",
         decided_by,
         &[
             ("table", ERFCX_TABLE),
+            ("pricing", PRICING),
+            ("reflection", REFLECTION),
             ("positive_common", Draw::Uniform(0.0, 6.0)),
-            ("asymptotic", Draw::Uniform(16.0, 496.0)),
+            ("asymptotic", ASYMPTOTIC),
             ("reciprocal", Draw::Uniform(512.0, 4096.0)),
             ("negative", Draw::Uniform(-26.6, 26.1)),
             (
@@ -226,5 +282,6 @@ fn native_performance() {
             ("mixed", Draw::Mixed(&ERFCX_MIXED)),
             ("fallback", Draw::Fallback(&ERFCX_BROAD)),
         ],
+        erfcx_slice,
     );
 }

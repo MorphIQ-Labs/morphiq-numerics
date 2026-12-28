@@ -267,3 +267,21 @@ Theorem erfcx_slice_ok fma pad plan xs :
 Proof.
   apply LaneDriver.drive_ok. intros w x i H. apply erfcx_lanes_ok, H.
 Qed.
+
+(** A flush carries the original index beside each input. At every occupied
+    slot, scattering the corresponding result to that index writes exactly
+    the scalar word. The Rust driver must preserve the pairing and cover
+    every original index, which the public slice cross-check exercises. *)
+Theorem erfcx_packed_ok fma pad plan xs (indices : list nat) j i x :
+  nth_error indices j = Some i ->
+  nth_error xs i = Some x ->
+  nth_error (LaneDriver.drive erfcx_entry64 pad
+    (fun w v => erfcx_out w fma v) plan
+    (List.map (fun k => nth k xs pad) indices)) j =
+  Some (erfcx_entry64 x).
+Proof.
+  intros Slot Input.
+  rewrite erfcx_slice_ok, map_map, nth_error_map, Slot.
+  assert (E : nth i xs pad = x) by (apply nth_error_nth; exact Input).
+  cbn [option_map]. rewrite E. reflexivity.
+Qed.

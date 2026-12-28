@@ -1686,6 +1686,12 @@ fn unary_slices(out: &mut String, rng: &mut SplitMix64) {
             fast_exp_pool(rng),
         ),
     ];
+    // A long four-region slice forces full flushes and a partial buffer on
+    // wide x86. Compare in original order with the ungrouped extracted map.
+    let mixed: Vec<_> = (0..257).map(crate::erfcx::tests::interleaved).collect();
+    let mut result = vec![0.; mixed.len()];
+    n::erfcx_slice(&mixed, &mut result);
+    slice_line(out, "erfcx", &[&mixed], &[&result]);
     for (name, function, pool) in functions {
         let mut start = 0;
         for len in SLICE_LENGTHS {

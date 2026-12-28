@@ -39,7 +39,16 @@ const DEGREE: usize = RECIPROCALS.len();
 /// `expm1(NaN)` is NaN, `expm1(+∞) = +∞`, `expm1(−∞) = −1` and
 /// `expm1(±0) = ±0`.
 #[must_use]
+// Keep scalar retries from duplicating the stages inside SIMD loops.
+#[inline(never)]
 pub fn expm1(x: f64) -> f64 {
+    stages::stages(x).unwrap_or_else(|| fallback(x))
+}
+
+// The stage screen excludes all special, saturated and small inputs.
+// Keep their handling and the general refinement off the stage path.
+#[inline(never)]
+fn fallback(x: f64) -> f64 {
     if x.is_nan() {
         return x;
     }
@@ -58,9 +67,6 @@ pub fn expm1(x: f64) -> f64 {
             return y;
         }
         return small_accurate(x).to_f64();
-    }
-    if let Some(y) = stages::stages(x) {
-        return y;
     }
     let reduced = Reduced::of(x);
     if let Some(y) = decide_with(general_fast(&reduced), EPS) {
@@ -117,12 +123,19 @@ fn general_accurate(reduced: &Reduced) -> Q128 {
 /// `2^e` for `−1074 ≤ e ≤ 1023`, from its encoding.
 fn pow2(e: i32) -> f64 {
     if e >= -1022 {
-        #[allow(clippy::cast_sign_loss)] // e + 1023 >= 1
-        f64::from_bits(((e + 1023) as u64) << 52)
+        normal_pow2(e)
     } else {
         #[allow(clippy::cast_sign_loss)] // e + 1074 >= 0
         f64::from_bits(1 << ((e + 1074) as u32))
     }
+}
+
+/// Exact for −1022 ≤ e ≤ 1023 (Expm1Scale.em_pow2_ok).
+#[inline]
+fn normal_pow2(e: i32) -> f64 {
+    debug_assert!((-1022..=1023).contains(&e));
+    #[allow(clippy::cast_sign_loss)] // e + 1023 >= 1
+    f64::from_bits(((e + 1023) as u64) << 52)
 }
 
 /// The actual general fallback and its independently checked reduction metadata.

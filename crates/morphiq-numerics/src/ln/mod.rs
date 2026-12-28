@@ -43,7 +43,36 @@ const DEGREE: usize = RECIPROCALS.len();
 /// Correct rounding is proved assuming the published worst-case distance for `ln`,
 /// which is cited, not proved (`docs/ln.md`, Assurance).
 #[must_use]
+// Keep single-lane retries from duplicating the scalar stage in SIMD loops.
+#[inline(never)]
 pub fn ln(x: f64) -> f64 {
+    let bits = x.to_bits();
+    // Positive finite normals form one interval of unsigned encodings.
+    // Isolate subnormal scaling so the normal stage needs no shared buffer.
+    if !(f64::MIN_POSITIVE.to_bits()..f64::INFINITY.to_bits()).contains(&bits) {
+        return ln_unusual(x);
+    }
+    let first = if stage::unit_cell(bits) {
+        if x == 1.0 {
+            return 0.0;
+        }
+        stage::unit_parts(x).3
+    } else {
+        stage::normalized_parts(&Reduced::normal_bits(bits, 0)).3
+    };
+    first.unwrap_or_else(|| ln_after_stage(x))
+}
+
+// Materialize the full reduction and fallback reciprocal only on rejection.
+#[cold]
+#[inline(never)]
+fn ln_after_stage(x: f64) -> f64 {
+    Reduced::of(x).finish()
+}
+
+#[cold]
+#[inline(never)]
+fn ln_unusual(x: f64) -> f64 {
     if x.is_nan() {
         return x;
     }
@@ -56,19 +85,12 @@ pub fn ln(x: f64) -> f64 {
     if x == f64::INFINITY {
         return x;
     }
-    if x == 1.0 {
-        return 0.0;
-    }
-    if stage::unit_cell(x.to_bits()) {
-        return stage::unit_parts(x)
-            .3
-            .unwrap_or_else(|| Reduced::of(x).finish());
-    }
-    let reduced = Reduced::of(x);
-    if let Some(y) = stage::normalized_parts(&reduced).3 {
-        return y;
-    }
-    reduced.finish()
+    // Only positive subnormals remain. Keep their scaled reduction for
+    // both the first decision and any further refinement.
+    let reduced = Reduced::subnormal(x);
+    stage::normalized_parts(&reduced)
+        .3
+        .unwrap_or_else(|| reduced.finish())
 }
 
 /// `ln(1 + x)`, without rounding `1 + x`: correctly rounded whenever a

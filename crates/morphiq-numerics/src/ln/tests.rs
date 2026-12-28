@@ -309,9 +309,15 @@ fn decided_by(x: f64) -> (&'static str, f64) {
     if x.is_nan() || x <= 0.0 || x == f64::INFINITY || x == 1.0 {
         return ("screen", super::ln(x));
     }
+    let unit = super::stage::unit_cell(x.to_bits());
     let reduced = Reduced::of(x);
-    if let Some(y) = super::stage::parts(reduced.e, reduced.y()).3 {
-        return ("stage", y);
+    let first = if unit {
+        super::stage::unit_parts(x)
+    } else {
+        super::stage::normalized_parts(&reduced)
+    };
+    if let Some(y) = first.3 {
+        return (if unit { "unit" } else { "stage" }, y);
     }
     if let Some(y) = decide(reduced.fast_value()) {
         return ("fast", y);
@@ -365,7 +371,7 @@ fn ln_1p_decided_by(x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance() {
-    use crate::lanes::tests::bench::{Draw, function, tables};
+    use crate::lanes::tests::bench::{Draw, LN_COMMON, RATIOS, function, tables};
     use core::mem::size_of_val;
     tables(&[
         ("ln::tables::R_BITS", size_of_val(&super::tables::R_BITS)),
@@ -415,7 +421,16 @@ fn native_performance() {
         "ln",
         decided_by,
         &[
-            ("common", Draw::Uniform(0.5, 1.5)),
+            ("common", LN_COMMON),
+            ("ratios", RATIOS),
+            (
+                "broad",
+                Draw::LogUniform(
+                    -700.0 * core::f64::consts::LOG2_E,
+                    1400.0 * core::f64::consts::LOG2_E,
+                    0.0,
+                ),
+            ),
             ("positive", LN_POSITIVE),
             ("close_to_one", LN_CLOSE),
             ("subnormal", Draw::Bits(1, 0x000f_ffff_ffff_ffff)),
@@ -450,6 +465,7 @@ fn native_performance() {
                 ),
             ),
             ("wide", LN1P_WIDE),
+            ("control", Draw::Uniform(-0.9, 10.9)),
             ("small", Draw::Uniform(-1.0 / 128.0, 1.0 / 64.0)),
             ("huge", LN1P_HUGE),
             ("screened", Draw::Values(&LN1P_SCREENED)),

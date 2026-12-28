@@ -195,7 +195,12 @@ fn decided_by(x: f64) -> (&'static str, f64) {
         return ("small_accurate", small_accurate(x).to_f64());
     }
     if let Some(y) = stages::stages(x) {
-        return ("stages", y);
+        let label = if super::crosscheck_stage_a(x) {
+            "stage_a"
+        } else {
+            "stage_b"
+        };
+        return (label, y);
     }
     let reduced = Reduced::of(x);
     if let Some(y) = decide_with(general_fast(&reduced), EPS) {
@@ -210,7 +215,7 @@ fn decided_by(x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance() {
-    use crate::lanes::tests::bench::{Draw, function, tables};
+    use crate::lanes::tests::bench::{DISCOUNT, Draw, function, tables};
     use core::mem::size_of_val;
     tables(&[
         ("expm1::POLY", size_of_val(&super::tables::POLY)),
@@ -232,7 +237,7 @@ fn native_performance() {
         "expm1",
         decided_by,
         &[
-            ("common", Draw::Uniform(-30.0, 30.0)),
+            ("common", DISCOUNT),
             ("small", EXPM1_SMALL),
             ("domain", EXPM1_DOMAIN),
             ("screened", Draw::Values(&EXPM1_SCREENED)),

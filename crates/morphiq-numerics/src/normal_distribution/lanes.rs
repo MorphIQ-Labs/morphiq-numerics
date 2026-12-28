@@ -257,7 +257,8 @@ fn cdf_first<K: Simd>(k: K, op: Operation, x: K::F) -> (K::F, u64) {
 
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn log_dw<K: Simd>(k: K, x: Dw<K>) -> Dw<K> {
-    add_f64(k, crate::ln::lanes::fallback::ln(k, x.0), k.div(x.1, x.0))
+    let (h, l, _) = crate::ln::lanes::normal_parts(k, x.0);
+    add_f64(k, two_sum(k, h, l), k.div(x.1, x.0))
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
