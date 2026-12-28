@@ -1,4 +1,4 @@
-# Strong scalar stages and mixed erfcx slices
+# Strong scalar stages, logarithms and mixed erfcx slices
 
 Run locally on an isolated core with its SMT sibling offline. Record CPU,
 frequency policy, temperature, throttling, host load, OS, compiler, flags,
@@ -143,3 +143,68 @@ interleaved bank. Allow up to 5% or 0.5 ns/value on the four uniform regions,
 allow up to 5% or 2 ns/call. Use the remaining lengths, special values,
 subnormal outputs and random bit patterns as diagnostics. The separate
 `native_performance` fallback bank exercises inputs requiring refinement.
+
+## Paired strong ln
+
+Use the paired build above with `paired_ln.rs` in place of `paired_erfcx.rs`.
+Keep the two metadata strings distinct, including when reusing a baseline
+build. Compare to the parent of the scalar entry change. The output columns
+are bank, interface, round, build, nanoseconds, passes and inputs per pass.
+Each bank has 4,096 words. The driver checks every scalar and slice output
+and the final dependent result against the baseline before timing. The chain
+XORs the preceding output's low bit into the next input. The close-to-one
+bank spans 1 ± 2^-48 and intentionally stresses refinement.
+
+Use the same paired ratios, rounds and 5% spread rule as for erfcx. Require
+at least 10% less median scalar time on **each** of common and ratios on both
+std builds. Allow 5% for chain latency. Flag costs above both 5% and
+0.5 ns/value on broad ln, common slices and the ln_1p and broad exp controls.
+Inspect the other consumers and the AVX2-only build separately. Check both
+`ln` and `ln_slice` with `nm -S -C` and `objdump -C -d` for duplicated
+scalar retries, stack traffic and calls before the first rounding decision.
+Use the public harness above with functions `ln` and workloads
+`common,ratios,close_to_one,subnormal,fallback` for short lengths and
+stage frequencies.
+
+### Comparable scalar reference
+
+On Linux x86-64, set `core` to the clean CORE-MATH checkout pinned in
+[the reference procedure](../bench_fast/README.md). Keep the same build
+directory and CPU as the paired run. Use the existing C ABI wrapper and
+timer so both scalar implementations are called through function pointers.
+
+```sh
+test "$(git -C "$core" rev-parse HEAD)" = c7100a07428584639defdd64409e3621884c362b
+test -z "$(git -C "$core" status --porcelain)"
+ref="$out/ref"
+mkdir "$ref"
+cc -O3 -march=native -fPIC -shared -frounding-math -ffp-contract=off \
+  "$core/src/binary64/log/log.c" -lm -o "$ref/libcorelog.so"
+cc -O3 -march=native -fPIC -shared -DNO_SLEEF \
+  scripts/bench_fast/x86/native-matrix.c -o "$ref/timer.so"
+for isa in v3 v4; do
+  a="$out/base-$isa/release"
+  b="$out/final-$isa/release"
+  rustc --edition 2024 -O -C target-cpu=x86-64-$isa \
+    --extern morphiq_numerics="$b/libmorphiq_numerics.rlib" \
+    -L "$(dirname "$(find "$b" -name 'libmorphiq_numerics_arch*.rlib')")" \
+    --crate-type=cdylib scripts/bench_fast/x86/ln-wrapper/src/lib.rs -o "$ref/$isa.so"
+  rustc --edition 2024 -O -C target-cpu=x86-64-$isa \
+    --extern before="$a/libmorphiq_numerics.rlib" \
+    -L "$(dirname "$(find "$a" -name 'libmorphiq_numerics_arch*.rlib')")" \
+    -A dead_code --cfg emit_inputs scripts/bench_strong/paired_ln.rs -o "$ref/$isa-bank"
+  "$ref/$isa-bank" > "$ref/$isa.words"
+  taskset -c "$cpu" python3 scripts/bench_strong/compare_ln.py "$ref" "$isa" > "$ref/$isa.csv"
+done
+cmp "$ref/v3.words" "$ref/v4.words"
+sha256sum "$ref"/*.so "$ref"/*.words
+```
+
+Here build 0 is correctly rounded scalar `cr_log` and build 1 is strong
+`control_ln` or `control_ln_slice`. Both must match every positive finite
+input word's reference result before timing. Special-value behavior and
+floating-point flags are outside this comparison. The timer's dependency
+adds `previous - previous` to each input. Its 100 warm-up passes precede
+each 64-pass sample. Use the same paired analysis within this interface.
+The slice comparison uses a scalar reference loop and cannot establish
+vector competitor parity.

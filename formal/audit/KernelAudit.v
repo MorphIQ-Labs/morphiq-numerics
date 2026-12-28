@@ -207,6 +207,7 @@ Print Assumptions LnFastDecision.lf_ln_fast_ok.
 Print Assumptions LnFastDecision.lf_ln1p_fast_ok.
 Print Assumptions LnEntryLemmas.lf_tiny_round.
 Print Assumptions LnEntry.ln_entry_regular.
+Print Assumptions LnEntry.ln_normal_screen.
 Print Assumptions LnEntry.ln1p_entry_regular.
 Print Assumptions LnEntry.ln_entry_specials.
 Print Assumptions LnEntry.ln1p_entry_specials.
