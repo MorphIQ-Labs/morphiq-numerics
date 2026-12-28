@@ -8,7 +8,7 @@ without attempting to predict application throughput.
 
 ## Reproduce
 
-Use Linux with CPU 2 reserved for the benchmark, GNU binutils, patch, taskset,
+Use Linux with CPU 2 reserved for the benchmark, GNU binutils, taskset,
 Python 3.11 or later and Rust 1.101.0 via rustup. Use a stable fixed clock
 and offline SMT sibling on the i9-10920X. Verify the effective clock under
 load. On Axion use a dedicated C4A standard 4 guest running Debian 12.
@@ -16,24 +16,20 @@ Keep the host snapshots, including unavailable sensors, clock and thermal
 observations and any contention. The build uses release defaults on aarch64
 and x86-64-v3 on the i9. Use an empty output directory on each host.
 
-Run from the repository root with Bash. The tools revision pins the shared
-pairing and summary scripts. If absent, fetch it with
-`git fetch origin refs/pull/487/head`. Only the unpacked inputs under
-`$work` are needed on the guest.
+Run from the repository root with Bash and a full clone. The Git blob IDs
+pin the pairing and summary scripts and the measured row implementation.
+Only the prepared inputs under `$work` are needed on the guest.
 
 ```bash
 set -euo pipefail
 base=2f0c0b3313205c81e172a97d3fc9235115cd0075
-tools=875eea891937583bc48735218d90a838cfb95d9b
 mkdir -p target
 work=$(mktemp -d "$PWD/target/row.XXXXXXXX")
 cp scripts/bench_obstacle_rows/{*.rs,*.py,native.sh} "$work/"
-for tool in bench_tridiagonal_pairs summarize_tridiagonal_bench; do
-    git show "$tools:scripts/$tool.py" > "$work/$tool.py"
-done
+git cat-file blob 3182e67e185beba2a86deb0598752f2653c1b6cb > "$work/bench_tridiagonal_pairs.py"
+git cat-file blob 6710bdac18dee3f9ea7a42257caf10fbd5d8354c > "$work/summarize_tridiagonal_bench.py"
+git cat-file blob e44c9f2772047ab0b26041b431c770289fbb1cfa > "$work/tridiagonal.rs"
 git archive "$base" Cargo.toml Cargo.lock crates/{morphiq-numerics,morphiq-numerics-arch,digest,digest-embedded,reference/Cargo.toml,reference/src} | gzip -n > "$work/library.tar.gz"
-git diff --abbrev=7 "$base" HEAD -- crates/morphiq-numerics/src/linalg/tridiagonal.rs > "$work/inline.patch"
-echo "fbb906a0614f64d805842a682fdd47d6aef7ab03b07684081190230b7902a323  $work/inline.patch" | sha256sum -c -
 cd "$work"
 mkdir results
 bash native.sh results
