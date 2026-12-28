@@ -10,6 +10,13 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.4...v0.1.5) - 2026-12-28
+
+### Performance
+
+- *(normal)* streamline strong log-CDF and elementary kernels ([#485](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/485))
+- *(asin)* skip unused square roots in direct SIMD groups ([#483](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/483))
+
 ## [0.1.4](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.3...v0.1.4) - 2026-12-27
 
 ### Fixed
