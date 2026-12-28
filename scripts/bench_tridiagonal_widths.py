@@ -20,11 +20,12 @@ from pathlib import Path
 import subprocess
 import sys
 
+from bench_tridiagonal_pairs import measure_pair
+
 
 def pair(writer, kind, n, rhs, left, right):
     """Each side specifies a binary, its --one method and a CSV label."""
     sides = (left, right)
-    label = f"{left[2]}:{right[2]}"
 
     def sample(index, calls):
         binary, method, _ = sides[index]
@@ -32,16 +33,7 @@ def pair(writer, kind, n, rhs, left, right):
             binary, "--one", str(n), "ordinary", method, str(calls), str(rhs)
         ]))
 
-    # Calibrate 16 calls to approximately 10 ms per side, as in --batches.
-    counts = [max(1, 160_000_000 // max(1, sample(i, 16))) for i in (0, 1)]
-    order = (0, 1, 1, 0)
-    for i in order:
-        sample(i, counts[i])
-    for r in range(21):
-        for position, i in enumerate(order):
-            elapsed = sample(i, counts[i])
-            writer.writerow((kind, n, rhs, label, sides[i][2], r, position, counts[i], elapsed))
-    sys.stdout.flush()
+    measure_pair(writer, kind, n, rhs, (left[2], right[2]), sample)
 
 
 def main():

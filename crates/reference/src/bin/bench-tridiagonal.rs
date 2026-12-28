@@ -1,7 +1,7 @@
 //! Native paired tridiagonal timings. Protocol and native qualification are in #152 under epic #149.
 //! Exact synthetic inputs; preallocated buffers; no oracle in timed loops.
 use morphiq_numerics::linalg::tridiagonal::{
-    DominantTridiagonal, SignTridiagonal, UnpivotedTridiagonal,
+    DominantTridiagonal, Error, SignTridiagonal, UnpivotedTridiagonal,
 };
 use std::{hint::black_box, time::Instant};
 
@@ -104,10 +104,11 @@ impl Work {
                 old_scratch: vec![0.0; n],
             };
         }
-        let scale = if kind == "subnormal" || kind == "sign-subnormal" {
-            f64::MIN_POSITIVE / 16.0
-        } else {
-            1.0
+        let scale = match kind {
+            "subnormal" | "sign-subnormal" => f64::MIN_POSITIVE / 16.0,
+            // 2^1010 leaves room for the RHS multiplier and residual bounds.
+            "sign-large" => f64::from_bits((1023 + 1010) << 52),
+            _ => 1.0,
         };
         let mut lower = vec![-scale; n.saturating_sub(1)];
         let mut upper: Vec<_> = (0..n.saturating_sub(1))
@@ -129,6 +130,17 @@ impl Work {
             }) * scale;
             n
         ];
+        if kind == "sign-alternating" {
+            for i in (1..lower.len()).step_by(2) {
+                lower[i] = scale;
+                upper[i] = -scale;
+            }
+        }
+        if kind == "sign-triangular" {
+            // Keep the triangular recurrence bounded at long orders.
+            diagonal.fill(2.0);
+            upper.fill(-0.0);
+        }
         if kind == "unpivoted" {
             for i in 0..n.saturating_sub(1) {
                 lower[i] = if i % 3 == 0 { -2.0 } else { 2.0 };
@@ -416,6 +428,16 @@ impl Work {
                 .zip(&self.out)
                 .all(|(x, y)| x.to_bits() == y.to_bits())
         );
+        if method == "factor_only" {
+            let start = Instant::now();
+            for _ in 0..count {
+                black_box(
+                    a.factor_into(black_box(&mut self.pivots), black_box(&mut self.normalized))
+                        .unwrap(),
+                );
+            }
+            return start.elapsed().as_nanos();
+        }
         if method == "total" || method == "factor" {
             let start = Instant::now();
             for _ in 0..count {
@@ -432,6 +454,7 @@ impl Work {
                     assert!(f.min_abs_pivot().is_none_or(|p| p >= 1e-300));
                     f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
                         .unwrap();
+                    black_box(&self.out);
                 }
                 black_box(f);
             }
@@ -441,9 +464,9 @@ impl Work {
             .factor_into(&mut self.pivots, &mut self.normalized)
             .unwrap();
         let start = Instant::now();
-        for _ in 0..count {
-            match method {
-                "admit" => {
+        match method {
+            "admit" => {
+                for _ in 0..count {
                     black_box(
                         UnpivotedTridiagonal::new(
                             black_box(&self.lower),
@@ -453,29 +476,100 @@ impl Work {
                         .unwrap(),
                     );
                 }
-                "minimum" => {
-                    black_box(f.min_abs_pivot());
+            }
+            "minimum" => {
+                for _ in 0..count {
+                    black_box(black_box(&f).min_abs_pivot());
                 }
-                "solve" => {
+            }
+            "solve" => {
+                for _ in 0..count {
                     f.solve_into(black_box(&self.rhs), black_box(&mut self.out))
                         .unwrap();
+                    black_box(&self.out);
                 }
-                "residual" => {
+            }
+            "residual" => {
+                for _ in 0..count {
                     black_box(
                         f.certify_residual(black_box(&self.rhs), black_box(&self.out))
                             .unwrap(),
                     );
                 }
-                "legacy" => legacy(
+            }
+            "copy_control" => {
+                for _ in 0..count {
+                    black_box(&mut self.out).copy_from_slice(black_box(&self.rhs));
+                    black_box(&self.out);
+                }
+            }
+            "legacy" => {
+                for _ in 0..count {
+                    legacy(
+                        black_box(&self.lower),
+                        black_box(&self.diagonal),
+                        black_box(&self.upper),
+                        black_box(&self.rhs),
+                        black_box(&mut self.out),
+                        black_box(&mut self.old_scratch),
+                    );
+                    black_box(&self.out);
+                }
+            }
+            _ => panic!("unknown unpivoted method"),
+        }
+        start.elapsed().as_nanos()
+    }
+
+    // Each refusal has a fixed witness and expected error. A refusal is
+    // timed separately from successful work, never counted as a solve.
+    fn measure_refusal(&mut self, method: &str, count: usize, rhs_count: usize) -> u128 {
+        let n = self.rhs.len();
+        assert!(n > 0 && rhs_count > 0);
+        if method == "same_sign" {
+            assert!(n >= 2);
+            self.upper[n - 2] = self.lower[n - 2];
+            let refuse = || {
+                SignTridiagonal::new(
                     black_box(&self.lower),
                     black_box(&self.diagonal),
                     black_box(&self.upper),
-                    black_box(&self.rhs),
-                    black_box(&mut self.out),
-                    black_box(&mut self.old_scratch),
-                ),
-                _ => panic!("unknown unpivoted method"),
+                )
+            };
+            assert_eq!(refuse().unwrap_err(), Error::SameSignLink(n - 2));
+            let start = Instant::now();
+            for _ in 0..count {
+                black_box(refuse().unwrap_err());
             }
+            return start.elapsed().as_nanos();
+        }
+        let a = SignTridiagonal::new(&self.lower, &self.diagonal, &self.upper).unwrap();
+        let f = a
+            .factor_into(&mut self.pivots, &mut self.normalized)
+            .unwrap();
+        let mut rhs = vec![0.0; n * rhs_count];
+        let mut out = vec![0.0; rhs.len()];
+        let expected = match method {
+            "range" => {
+                // A single column overflows at the first division by 1/2.
+                rhs[rhs_count - 1] = f64::MAX;
+                Error::Range
+            }
+            "nonfinite" => {
+                *rhs.last_mut().unwrap() = f64::NAN;
+                Error::NonFinite
+            }
+            "shape" => {
+                rhs.pop();
+                Error::Shape
+            }
+            _ => panic!("unknown refusal method"),
+        };
+        let mut refuse = || f.solve_many_into(rhs_count, black_box(&rhs), black_box(&mut out));
+        assert_eq!(refuse(), Err(expected));
+        let start = Instant::now();
+        for _ in 0..count {
+            black_box(refuse().unwrap_err());
         }
         start.elapsed().as_nanos()
     }
@@ -692,6 +786,10 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|s| s == "--unpivoted-one") {
+        assert!(matches!(
+            args[3].as_str(),
+            "unpivoted" | "ordinary" | "near" | "mixed" | "sign-intersection" | "sign"
+        ));
         let mut work = Work::new(args[2].parse().unwrap(), &args[3]);
         println!(
             "{}",
@@ -704,7 +802,15 @@ fn main() {
         let mut work = Work::new(n, &args[3]);
         let calls = args[5].parse().unwrap();
         let rhs = args[6].parse().unwrap();
-        println!("{}", work.measure_sign(&args[4], calls, rhs));
+        let elapsed = match args[3].as_str() {
+            "sign-refusal" if args[4] != "copy_control" => {
+                work.measure_refusal(&args[4], calls, rhs)
+            }
+            "sign" | "sign-refusal" | "sign-intersection" | "sign-subnormal" | "sign-large"
+            | "sign-alternating" | "sign-triangular" => work.measure_sign(&args[4], calls, rhs),
+            _ => panic!("unknown sign workload"),
+        };
+        println!("{elapsed}");
         return;
     }
     if args.get(1).is_some_and(|s| s == "--one") {
