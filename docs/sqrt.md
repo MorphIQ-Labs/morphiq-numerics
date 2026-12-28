@@ -78,10 +78,11 @@ the hardware path on aarch64 and x86-64
 
 ### Native caller measurements
 
-On an Intel Core i9-10920X the hardware route reduced the median time of
-every measured caller that used it. The interval took about 10 ns for both
-endpoints, down from 311–312 ns. The strong normal pair gained less than
-the fast pair because the rest of the strong computation costs more.
+On an Intel Core i9-10920X and an Apple M1 Pro the hardware route reduced
+the median time of every measured caller that used it. One M1 Pro control
+got slower, as explained below. On the Intel host the interval took
+about 10 ns for both endpoints, down from 311–312 ns. The strong normal
+pair gained less than the fast pair because the rest of the strong computation costs more.
 `Moments2::standard_error` uses the hardware route for its interval and
 still calls public `sqrt` for the central estimate.
 
@@ -167,12 +168,66 @@ inputs, so their differences cannot establish a hardware-root benefit.
 | `standard_error` | 714.36 | 386.07 | 1.851 [1.849, 1.855] |
 | `public_sqrt` | 152.89 | 153.80 | 0.994 [0.990, 0.997] |
 
+#### AArch64 (Apple M1 Pro)
+
+The same paired experiment ran natively on an Apple M1 Pro (macOS 27.3.1,
+Darwin 27.3.0, Rust 1.101.0 release, `simd,std`, no added target flags).
+Performance cores have 128 KiB L1D and a 12 MiB L2 per cluster. The host was
+on AC power with low-power mode off. macOS offers no core pinning, so
+placement was left to the scheduler. One-minute load was 6.45 before and
+6.10 after the run. No thermal or performance warning was recorded.
+Frequency and temperature were not sampled. No cell triggered the spread or
+drift checks, so the matrix ran once.
+
+| Caller and pool | Integer | Hardware | Paired ratio [Q1, Q3] |
+|---|---:|---:|---:|
+| `asin_domain_scalar` | 58.41 | 24.48 | 2.391 [2.382, 2.412] |
+| `asin_domain_slice` | 55.35 | 21.22 | 2.615 [2.603, 2.621] |
+| `asin_complement_scalar` | 173.31 | 42.69 | 4.036 [4.022, 4.085] |
+| `asin_complement_slice` | 156.90 | 31.72 | 4.974 [4.900, 4.996] |
+| `asin_series_scalar` | 11.03 | 11.01 | 1.003 [0.991, 1.019] |
+| `asin_series_slice` | 10.20 | 11.24 | 0.911 [0.898, 0.919] |
+| `asinh_series_scalar` | 10.81 | 10.76 | 0.999 [0.994, 1.012] |
+| `asinh_series_slice` | 10.37 | 10.27 | 1.011 [0.999, 1.016] |
+| `asinh_middle_scalar` | 185.98 | 56.37 | 3.311 [3.272, 3.327] |
+| `asinh_middle_slice` | 153.33 | 32.56 | 4.704 [4.688, 4.746] |
+| `asinh_large_scalar` | 42.52 | 42.69 | 0.997 [0.994, 1.003] |
+| `asinh_large_slice` | 26.49 | 26.39 | 1.001 [0.993, 1.006] |
+| `asinh_signed_scalar` | 183.25 | 53.59 | 3.416 [3.405, 3.423] |
+| `asinh_signed_slice` | 152.21 | 30.33 | 4.981 [4.930, 5.039] |
+| `atan2_unit_scalar` | 34.24 | 34.25 | 1.000 [0.989, 1.007] |
+| `atan2_unit_slice` | 25.11 | 25.10 | 1.001 [0.992, 1.007] |
+| `atan2_far_scalar` | 19.99 | 19.92 | 1.002 [0.993, 1.010] |
+| `atan2_far_slice` | 20.99 | 21.08 | 0.993 [0.991, 1.005] |
+| `normal_pair` | 268.94 | 139.59 | 1.929 [1.915, 1.936] |
+| `fast_pair` | 138.39 | 5.38 | 25.683 [25.499, 25.795] |
+| `fast_pair_slice` | 137.82 | 5.39 | 25.604 [25.409, 25.680] |
+| `interval` | 240.43 | 2.57 | 93.405 [92.627, 94.028] |
+| `standard_error` | 502.99 | 254.62 | 1.973 [1.954, 1.980] |
+| `public_sqrt` | 118.63 | 118.65 | 1.001 [0.996, 1.007] |
+
+`asin_series_slice` is slower with the hardware root (11.24 against
+10.20 ns), although no element of that pool needs a root. In the hardware
+build LLVM removes the branch that skips the root when no lane takes the
+complement, so `fsqrt.2d` runs for every pair. The integer build keeps the
+branch. A diagnostic build that differed from the hardware build only by an
+optimization barrier inside the root branch kept the branch and returned the
+same bits. It took 10.08 ns against 11.26 ns for the hardware build, a paired
+ratio of 1.123 [1.093, 1.137]. The same barrier made `asin_complement_slice`
+about 2.4% slower, so it is a diagnosis and not a proposed change.
+
+Disassembly showed `fsqrt` in the scalar and slice `asin` and `asinh`, both
+normal-pair families, both interval endpoints and the interval part of
+`Moments2::standard_error`, whose central estimate still calls the integer
+root. The integer build and the `simd` build without `std` contained no
+`fsqrt`.
+
 All 24 output sets and the committed determinism digest matched across
-the four timed builds and three `simd` builds without `std` (x86-64, v3,
-v4). Hardware builds emitted square-root instructions at the internal
+the four timed x86 builds and three `simd` builds without `std` (x86-64, v3,
+v4), and across the two timed AArch64 builds and their `simd` build without
+`std`. The x86 hardware builds emitted square-root instructions at the internal
 callers. The integer variants and the three builds without `std` emitted
-none. AArch64 library assembly contained `fsqrt` with `simd,std` and none
-with `simd` alone. These timings cover only the Intel host. The
+none. These timings cover only the two hosts named above. The
 [older M1 Pro results](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
 predate the internal hardware route.
 
