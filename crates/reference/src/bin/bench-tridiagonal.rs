@@ -786,10 +786,6 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|s| s == "--unpivoted-one") {
-        assert!(matches!(
-            args[3].as_str(),
-            "unpivoted" | "ordinary" | "near" | "mixed" | "sign-intersection" | "sign"
-        ));
         let mut work = Work::new(args[2].parse().unwrap(), &args[3]);
         println!(
             "{}",
@@ -905,6 +901,74 @@ fn main() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use morphiq_numerics_reference::Exact;
+
+    // Derive the row residuals directly from the original inputs with
+    // integer arithmetic, independently of the floating interval operations.
+    fn check_residual(w: &Work, bound: f64) {
+        let bound = Exact::of(bound);
+        for (i, &b) in w.rhs.iter().enumerate() {
+            let mut row = &Exact::of(w.diagonal[i]) * &Exact::of(w.out[i]);
+            if i > 0 {
+                row = &row + &(&Exact::of(w.lower[i - 1]) * &Exact::of(w.out[i - 1]));
+            }
+            if i + 1 < w.out.len() {
+                row = &row + &(&Exact::of(w.upper[i]) * &Exact::of(w.out[i + 1]));
+            }
+            assert!((&row - &Exact::of(b)).abs() <= bound, "row {i}");
+        }
+    }
+
+    #[test]
+    fn certificates_cover_exact_residuals_on_benchmark_inputs() {
+        for n in [0, 1, 3, 17, 401, 4096] {
+            for kind in [
+                "sign",
+                "sign-intersection",
+                "sign-alternating",
+                "sign-triangular",
+                "sign-large",
+                "sign-subnormal",
+                "unpivoted",
+                "ordinary",
+                "mixed",
+                "near",
+            ] {
+                let mut w = Work::new(n, kind);
+                let bound = if kind == "unpivoted" {
+                    let a = UnpivotedTridiagonal::new(&w.lower, &w.diagonal, &w.upper).unwrap();
+                    let f = a.factor_into(&mut w.pivots, &mut w.normalized).unwrap();
+                    f.solve_into(&w.rhs, &mut w.out).unwrap();
+                    f.certify_residual(&w.rhs, &w.out).unwrap().max_residual()
+                } else if kind.starts_with("sign") {
+                    let a = SignTridiagonal::new(&w.lower, &w.diagonal, &w.upper).unwrap();
+                    let f = a.factor_into(&mut w.pivots, &mut w.normalized).unwrap();
+                    f.solve_into(&w.rhs, &mut w.out).unwrap();
+                    f.certify_residual(&w.rhs, &w.out).unwrap().max_residual()
+                } else {
+                    let a = DominantTridiagonal::new(&w.lower, &w.diagonal, &w.upper).unwrap();
+                    let f = a.factor_into(&mut w.pivots, &mut w.normalized).unwrap();
+                    f.solve_into(&w.rhs, &mut w.out).unwrap();
+                    f.certify(&w.rhs, &w.out).unwrap().max_residual()
+                };
+                check_residual(&w, bound);
+            }
+        }
+    }
+
+    #[test]
+    fn refusal_workloads_reach_the_expected_errors() {
+        for method in ["same_sign", "shape", "nonfinite", "range"] {
+            for width in [1, 2, 3, 4, 7, 8, 9, 17, 64] {
+                Work::new(3, "sign-refusal").measure_refusal(method, 1, width);
             }
         }
     }
