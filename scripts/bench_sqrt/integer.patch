@@ -1,0 +1,5 @@
+--- a/crates/morphiq-numerics/src/exact.rs
++++ b/crates/morphiq-numerics/src/exact.rs
+@@ -33 +33 @@
+-        x.sqrt()
++        crate::sqrt::sqrt(x)

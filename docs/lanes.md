@@ -515,6 +515,8 @@ selected by whether the index is zero), `Reduced::fast` (`2·series` as
 `mul_f64` rounds it, then `π/2 − δ`) and the rounding test at
 `EPS = 2^-62(1 + 2^-50)`. Table rows are read a lane at a time, as `ln`'s
 are. `√u` is the scalar `sqrt`, per lane, exactly as `Reduced::of` calls it.
+When no lane takes the complement, the reduction returns `(x, 0)` before the root
+and the division. The selects would discard both, so the bits are the same.
 A lane the screen or the test doesn't settle calls `asin` itself, from the
 start. Every operation is the scalar operation in the scalar order, with
 `two_prod` as §2 states, on its domain: the arguments are `s` (at least
@@ -677,14 +679,18 @@ than it did over the double-word path. On log-uniform arguments, the lanes
 stage H screens out (`|x|` below `2^−46` or from `2^53`) take stage B or the
 fallback, so they gain least.
 
-`asin`, `asinh` and `atan2` on the same Apple M1 Pro, with their findings (a lane
-kernel first slower than the scalar loop, the software square root's cost) and what
-was not measured, are in
-[measurements](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md).
+For `asin`, `asinh` and `atan2`, the [original M1 Pro run](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
+predates hardware square-root routing. The [paired native measurements](sqrt.md#native-caller-measurements)
+cover both the routing change and the later `asin` early return on the M1 Pro
+and the i9-10920X. In v0.1.4 on an [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md)
+the dispatched v3 build with `simd,std` reached 1.68–6.20× scalar throughput
+over the nine 4,096-element workloads. One-element calls cost more than
+their scalar loops. The SSE2, AVX2+FMA and AVX-512F builds with `simd`
+alone use the integer square root, so each has its own scalar control.
 
-SSE2, AVX2 and AVX-512F were timed natively on one Intel i9-10920X (Cascade
-Lake), each backend alone and through the cascade, for every lane kernel and
-workload ([measurements](../crates/reference/measurements/lanes-x86-i9-10920x-cold-paths/README.md)).
+The earlier native x86 run on one Intel i9-10920X (Cascade Lake) measured
+SSE2, AVX2 and AVX-512F alone and through the cascade on its own workloads
+([measurements](../crates/reference/measurements/lanes-x86-i9-10920x-cold-paths/README.md)).
 For the arguments above, the dispatched batch there takes 3.3 ns (`exp`
 `[−30, 0)`), 3.1 ns (`ln` `[0.5, 2)`) and 3.2 ns (`ln_1p` `e^d`), against
 6.0, 9.1 and 8.3 ns for the scalar loop

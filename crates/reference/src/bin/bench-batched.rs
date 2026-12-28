@@ -9,6 +9,11 @@
 //! arguments, the loop repeated to about 10 ms per round. Timing is a local
 //! measurement, never a CI result.
 
+#[path = "bench-batched/inverse.rs"]
+mod inverse;
+#[path = "bench-batched/roots.rs"]
+mod roots;
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -111,10 +116,13 @@ fn row2(name: &str, range: &str, ys: &[f64], xs: &[f64]) {
 }
 
 fn main() {
-    if let Some(arg) = std::env::args().nth(1) {
+    let command = std::env::args().nth(1);
+    if let Some(arg) = command.as_deref() {
         if arg == "--help" || arg == "-h" {
             println!(
-                "bench-batched: median ns per element, scalar loop against the batched function"
+                "bench-batched: median ns per element, scalar loop against the batched function\n\
+                 --inverse: paired samples by length\n--inverse-bits: inverse inputs and outputs\n\
+                 --roots N: time N passes per caller (0 dumps bits and checks the digest)"
             );
             return;
         }
@@ -170,6 +178,47 @@ fn main() {
     let atan_far_y: Vec<f64> = (0..N)
         .map(|_| morphiq_numerics::elementary::exp2(-60.0 + 120.0 * unit(&mut words)))
         .collect();
+    if let Some(action @ ("--inverse" | "--inverse-bits" | "--roots")) = command.as_deref() {
+        let roots = (action == "--roots").then(roots::Probe::from_args);
+        let bits = action == "--inverse-bits";
+        for (name, x) in [
+            ("asin_domain", asin_domain),
+            ("asin_complement", asin_complement),
+            ("asin_series", asin_series),
+        ] {
+            if let Some(probe) = &roots {
+                probe.unary(name, &x, asin, asin_slice);
+            } else {
+                inverse::unary(name, &x, asin, asin_slice, bits);
+            }
+        }
+        for (name, x) in [
+            ("asinh_series", asinh_series),
+            ("asinh_middle", asinh_middle),
+            ("asinh_large", asinh_large),
+            ("asinh_signed", asinh_signed),
+        ] {
+            if let Some(probe) = &roots {
+                probe.unary(name, &x, asinh, asinh_slice);
+            } else {
+                inverse::unary(name, &x, asinh, asinh_slice, bits);
+            }
+        }
+        for (name, y, x) in [
+            ("atan2_unit", atan_y, atan_x),
+            ("atan2_far", atan_far_y, atan_far_x),
+        ] {
+            if let Some(probe) = &roots {
+                probe.paired(name, &y, &x);
+            } else {
+                inverse::paired(name, &y, &x, bits);
+            }
+        }
+        if let Some(probe) = roots {
+            probe.remaining();
+        }
+        return;
+    }
     println!("| Function | Arguments | Scalar loop (ns) | Batched (ns) | Speed-up |");
     println!("|---|---|---|---|---|");
     row("exp", "`[−30, 0]`", &d, exp, exp_slice);
