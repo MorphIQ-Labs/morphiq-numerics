@@ -90,3 +90,56 @@ Report unequal results and maximum distance in representable steps separately
 for each API. Only consider selective packing for further testing if the mixed
 median improves by over 15% with relative interquartile range at most 5%.
 Use the three homogeneous banks to assess unconditional packing overhead.
+
+## Paired public erfcx slices
+
+Use two clean checkouts and link the public functions into one process.
+Set `base` to the absolute path of the baseline checkout and run from the
+candidate root. The pre-grouping baseline is `8a74912`. Use a fresh output
+directory. Record both revisions, flags, binary hashes and host conditions.
+This comparison uses the library's release profile and needs no Risk checkout.
+
+```sh
+set -euo pipefail
+cpu=2
+out=$(mktemp -d "$PWD/target/paired.XXXXXXXX")
+for product in avx2 v3 v4; do
+  isa=$product
+  features=simd,std
+  if [[ $product == avx2 ]]; then isa=v3; features=simd; fi
+  args=()
+  for mode in base final; do
+    root=$PWD
+    if [[ $mode == base ]]; then root=$base; fi
+    dir="$out/$mode-$product"
+    RUSTFLAGS="-C target-cpu=x86-64-$isa -C metadata=$mode" \
+      cargo build --locked --release -p morphiq-numerics --features "$features" \
+        --manifest-path "$root/Cargo.toml" --target-dir "$dir" \
+        --message-format=json > "$dir.jsonl"
+    arch=$(jq -r 'select(.target.name=="morphiq_numerics_arch")|.filenames[0]' "$dir.jsonl")
+    args+=(-L "$(dirname "$arch")")
+  done
+  rustc --edition 2024 -O -C target-cpu=x86-64-$isa \
+    --extern before="$out/base-$product/release/libmorphiq_numerics.rlib" \
+    --extern after="$out/final-$product/release/libmorphiq_numerics.rlib" \
+    "${args[@]}" scripts/bench_strong/paired_erfcx.rs -o "$out/$product.bin"
+  sha256sum "$out/$product.bin"
+  taskset -c "$cpu" "$out/$product.bin" > "$out/$product.csv"
+done
+```
+
+The v3 build without std restricts the widest backend to AVX2. Runtime
+detection in the two std builds can select AVX-512. Each bank uses the seed
+and generator from the native harness. The driver checks all outputs against
+the original scalar bits before timing. CSV fields are bank, length, round,
+mode (0 baseline, 1 candidate), nanoseconds, passes and inputs per pass.
+Discard warm-up round zero, pair each of the remaining 11 rounds, and report
+median candidate/baseline and relative interquartile range of those ratios.
+Spread above 5% is inconclusive.
+
+Require a reduction above 15% on each 4,096-element pricing and four-region
+interleaved bank. Allow up to 5% or 0.5 ns/value on the four uniform regions,
+128-word clusters and one outlier per 64 words. At lengths 1, 8, 13 and 64,
+allow up to 5% or 2 ns/call. Use the remaining lengths, special values,
+subnormal outputs and random bit patterns as diagnostics. The separate
+`native_performance` fallback bank exercises inputs requiring refinement.

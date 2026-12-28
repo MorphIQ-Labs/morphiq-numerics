@@ -2225,6 +2225,7 @@ Print Assumptions LaneTrig.cos_slice_ok.
 Print Assumptions LaneTrig.sincos_slice_ok.
 Print Assumptions LaneTrig.tan_slice_ok.
 Print Assumptions LaneErfcx.erfcx_slice_ok.
+Print Assumptions LaneErfcx.erfcx_packed_ok.
 Print Assumptions LaneNormalCdfKernel.norm_cdf_slice_ok.
 Print Assumptions LaneNormalCdfKernel.norm_ccdf_slice_ok.
 Print Assumptions LaneNormalCdfTop.norm_cdf_centered_slice_ok.

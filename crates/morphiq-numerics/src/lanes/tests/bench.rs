@@ -44,7 +44,6 @@ use std::vec::Vec;
 use std::{println, vec};
 
 use super::{Backend, backends};
-use crate::erfcx::lanes::Erfcx;
 use crate::exp::lanes::Exp;
 use crate::lanes::{Kernel, map};
 use crate::ln::lanes::Ln;
@@ -441,7 +440,7 @@ fn native_performance_cache() {
     let kernels: [(&str, Batched); 3] = [
         ("exp", map::<Exp>),
         ("ln", map::<Ln>),
-        ("erfcx", map::<Erfcx>),
+        ("erfcx", crate::normal::erfcx_slice),
     ];
     let inputs = [&exp_xs, &ln_xs, &erfcx_xs];
     for working_set in [0_usize, 16 << 10, 64 << 10, 512 << 10, 4 << 20, 32 << 20] {
