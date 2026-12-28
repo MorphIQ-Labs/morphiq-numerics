@@ -24,22 +24,24 @@ pub(crate) struct Asin;
 /// finite argument.
 #[inline(always)]
 fn reduce<K: Simd>(k: K, a: K::F, comp: K::M) -> Dw<K> {
-    let u = k.mul(k.sub(k.splat(1.0), a), k.splat(0.5));
     let comp_bits = k.mask_bits(comp);
-    let s = if comp_bits == 0 {
-        k.splat(1.0)
-    } else {
-        // The root only on the complement's lanes; the others carry 1.
-        let mut roots = k.store(u);
-        for (lane, r) in roots.as_mut().iter_mut().enumerate() {
-            *r = if comp_bits >> lane & 1 == 1 {
-                sqrt(*r)
-            } else {
-                1.0
-            };
-        }
-        k.load(roots)
-    };
+    if comp_bits == 0 {
+        // Every lane is direct. Returning before the root and the division,
+        // which the selects below would discard, also keeps the compiler from
+        // running a hardware root on every group.
+        return (a, k.splat(0.0));
+    }
+    let u = k.mul(k.sub(k.splat(1.0), a), k.splat(0.5));
+    // The root only on the complement's lanes; the others carry 1.
+    let mut roots = k.store(u);
+    for (lane, r) in roots.as_mut().iter_mut().enumerate() {
+        *r = if comp_bits >> lane & 1 == 1 {
+            sqrt(*r)
+        } else {
+            1.0
+        };
+    }
+    let s = k.load(roots);
     let (square, square_error) = two_prod(k, s, s);
     let residual = k.sub(k.sub(u, square), square_error);
     let (hi, lo) = two_sum(k, s, k.div(residual, k.mul(k.splat(2.0), s)));

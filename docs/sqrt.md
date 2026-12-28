@@ -80,7 +80,7 @@ the hardware path on aarch64 and x86-64
 
 On an Intel Core i9-10920X and an Apple M1 Pro the hardware route reduced
 the median time of every measured caller that used it. One M1 Pro control
-got slower, as explained below. On the Intel host the interval took
+got slower in v0.1.4, as explained below. On the Intel host the interval took
 about 10 ns for both endpoints, down from 311–312 ns. The strong normal
 pair gained less than the fast pair because the rest of the strong computation costs more.
 `Moments2::standard_error` uses the hardware route for its interval and
@@ -206,15 +206,24 @@ drift checks, so the matrix ran once.
 | `standard_error` | 502.99 | 254.62 | 1.973 [1.954, 1.980] |
 | `public_sqrt` | 118.63 | 118.65 | 1.001 [0.996, 1.007] |
 
-`asin_series_slice` is slower with the hardware root (11.24 against
-10.20 ns), although no element of that pool needs a root. In the hardware
-build LLVM removes the branch that skips the root when no lane takes the
-complement, so `fsqrt.2d` runs for every pair. The integer build keeps the
-branch. A diagnostic build that differed from the hardware build only by an
-optimization barrier inside the root branch kept the branch and returned the
-same bits. It took 10.08 ns against 11.26 ns for the hardware build, a paired
-ratio of 1.123 [1.093, 1.137]. The same barrier made `asin_complement_slice`
-about 2.4% slower, so it is a diagnosis and not a proposed change.
+In v0.1.4 `asin_series_slice` is slower with the hardware root (11.24 against
+10.20 ns), although no element of that pool needs a root. LLVM removed the
+branch that skips the root when no lane takes the complement, so `fsqrt.2d`
+ran for every pair. The lane reduction now returns before the root and the
+division when every lane is direct ([lanes.md](lanes.md)), and the branch
+survives in the generated code. On the same host, with the v0.1.4 worker and
+the same paired procedure, that change returned the same bits and gave:
+
+| Caller and pool | v0.1.4 hardware | Early return | Paired ratio [Q1, Q3] |
+|---|---:|---:|---:|
+| `asin_domain_slice` | 21.17 | 18.87 | 1.122 [1.117, 1.131] |
+| `asin_complement_slice` | 31.53 | 31.43 | 1.007 [0.998, 1.012] |
+| `asin_series_slice` | 11.24 | 8.56 | 1.311 [1.302, 1.329] |
+
+The other 21 rows had median ratios from 0.999 to 1.002. Against the integer
+build the series slice took 8.62 against 10.36 ns, a ratio of 1.187
+[1.175, 1.222]. That row alone triggered the spread or drift screen in that
+run. The change has not been timed on x86.
 
 Disassembly showed `fsqrt` in the scalar and slice `asin` and `asinh`, both
 normal-pair families, both interval endpoints and the interval part of

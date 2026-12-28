@@ -515,6 +515,8 @@ selected by whether the index is zero), `Reduced::fast` (`2·series` as
 `mul_f64` rounds it, then `π/2 − δ`) and the rounding test at
 `EPS = 2^-62(1 + 2^-50)`. Table rows are read a lane at a time, as `ln`'s
 are. `√u` is the scalar `sqrt`, per lane, exactly as `Reduced::of` calls it.
+When no lane takes the complement, the reduction returns `(x, 0)` before the root
+and the division. The selects would discard both, so the bits are the same.
 A lane the screen or the test doesn't settle calls `asin` itself, from the
 start. Every operation is the scalar operation in the scalar order, with
 `two_prod` as §2 states, on its domain: the arguments are `s` (at least
