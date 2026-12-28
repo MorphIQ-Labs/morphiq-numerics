@@ -505,8 +505,13 @@ fn decided_by(op: Operation, x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance_normal() {
+    // Keep homogeneous tiny packets separate from packets that must mix
+    // the linear and central paths. Match the local tiny benchmark's range.
+    const SMALL: f64 = f64::from_bits(0x3de0_0000_0000_0000); // 2^-33
+    const TINY: Draw = Draw::Uniform(-0.5 * SMALL, SMALL);
+    const CENTRAL: Draw = Draw::Uniform(-0.5, 1.0);
     static NORMAL_MIXED: [Draw; 5] = [
-        Draw::Uniform(-0.5, 1.0),
+        CENTRAL,
         Draw::Uniform(-3.0, 3.0),
         Draw::Uniform(0.0, 6.0),
         Draw::Uniform(-36.0, 28.0),
@@ -514,8 +519,11 @@ fn native_performance_normal() {
     ];
     static NORMAL_BROAD: Draw = Draw::Uniform(-40.0, 80.0);
     let normal_workloads = [
-        ("central", Draw::Uniform(-0.5, 1.0)),
+        ("tiny", TINY),
+        ("tiny_mixed", Draw::Mixed(&[TINY, CENTRAL])),
+        ("central", CENTRAL),
         ("ordinary", Draw::Uniform(-5.0, 10.0)),
+        ("negative_ordinary", Draw::Uniform(-8.0, 8.0)),
         ("negative_tail", Draw::Uniform(-36.0, 28.0)),
         ("positive_tail", Draw::Uniform(8.0, 28.0)),
         ("underflow", Draw::Uniform(37.0, 2.0)),
