@@ -301,10 +301,16 @@ pub(crate) fn bounded_positive<K: Simd>(k: K, x: K::F) -> K::F {
     k.add(s, lo)
 }
 
+/// Unrounded reciprocal stage for finite positive normal inputs.
+#[inline(always)]
+pub(crate) fn normal_parts<K: Simd>(k: K, x: K::F) -> StageH<K> {
+    fast_value::<K, true>(k, reduce_normal(k, x))
+}
+
 /// A packet whose caller established finite positive normal inputs.
 #[inline(always)]
 pub(crate) fn bounded_normal<K: Simd>(k: K, x: K::F) -> K::F {
-    let (s, lo, _) = fast_value::<K, true>(k, reduce_normal(k, x));
+    let (s, lo, _) = normal_parts(k, x);
     k.add(s, lo)
 }
 

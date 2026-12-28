@@ -49,7 +49,7 @@ pub fn erfcx_slice(x: &[f64], out: &mut [f64]) {
         "erfcx_slice: slices of different lengths"
     );
     #[cfg(feature = "simd")]
-    crate::lanes::map::<crate::erfcx::lanes::Erfcx>(x, out);
+    crate::erfcx::lanes::slice(x, out);
     #[cfg(not(feature = "simd"))]
     for (o, &x) in out.iter_mut().zip(x) {
         *o = erfcx(x);

@@ -36,6 +36,10 @@ Definition ll_reduce (x : vec) : vec * vec :=
   let bits := vshare (vto_bits (ll_input x)) in
   (vshare (ll_y bits), vshare (ll_e bits (ll_offset x))).
 
+(** [reduce_normal]: the same without the subnormal selects. *)
+Definition ll_reduce_normal (x : vec) : vec * vec :=
+  let bits := vto_bits x in (ll_y bits, ll_e bits (vsplat ll_off_1024)).
+
 (** The packed table: word [2i] is [TH[i] | R[i]'s ten fraction bits], word
     [2i+1] is [TL[i]]. *)
 Definition ll_packed (j : Z) : Z :=
@@ -84,6 +88,11 @@ Definition ll_stage (x : vec) : vec * vec * vec :=
   let y := fst (ll_reduce x) in
   let e := snd (ll_reduce x) in
   ll_eval (vshare (ll_z y)) (vshare (ll_ln1 y e)) (vshare (ll_ln0 y e)).
+(** [normal_parts] omits subnormal scaling, retaining the unrounded words. *)
+Definition ll_normal_parts (x : vec) : vec * vec * vec :=
+  let y := fst (ll_reduce_normal x) in
+  let e := snd (ll_reduce_normal x) in
+  ll_eval (ll_z y) (ll_ln1 y e) (ll_ln0 y e).
 End Stage.
 
 (** [finish]: the lower and upper bounds and the lanes where they are equal. *)
@@ -482,6 +491,27 @@ Proof.
   - unfold rd_z. unfold vadd, vsub, vmul, vsplat. rewrite ll_rs_ok. rewrite <- (ll_rd_rs _ E0).
     unfold ll_hh, vto_float, vand_u, vto_bits, usplat. rewrite ll_not_1023_eq.
     rewrite (land_lnot_1023 _ (bits_range _)). reflexivity.
+Qed.
+
+Lemma ll_normal_parts_eq fma x i : ll_tiny x i = false ->
+  let '(s, t, eps) := ll_normal_parts fma x in
+  let '(a, b, err) := ll_stage fma x in
+  (s i, t i, eps i) = (a i, b i, err i).
+Proof.
+  intros T.
+  assert (Y : fst (ll_reduce_normal x) i = fst (ll_reduce x) i /\
+              snd (ll_reduce_normal x) i = snd (ll_reduce x) i).
+  { unfold ll_reduce_normal, ll_reduce, ll_input, ll_offset, ll_y, ll_u, ll_e, ll_biased, vshare,
+      vselect, vto_bits, vsub_u, vand_u, vto_float, vshr_u, vadd_u, vor_u, vsub, usplat, vsplat.
+    cbn [fst snd]. unfold ll_u, vsub_u, vadd_u, usplat. rewrite T. split; reflexivity. }
+  destruct Y as [Y E].
+  unfold ll_normal_parts, ll_stage.
+  set (yn := fst (ll_reduce_normal x)) in *. set (en := snd (ll_reduce_normal x)) in *.
+  set (ys := fst (ll_reduce x)) in *. set (es := snd (ll_reduce x)) in *.
+  cbv [ll_eval vshare ll_z ll_rs ll_pair ll_index ll_cell ll_hh ll_ln1 ll_ln0 ll_th ll_tl
+    vadd vsub vmul vfma vabs vsplat vto_float vto_bits vand_u vshr_u vshl_u vsub_u vor_u usplat
+    vgather_pair_first vgather_pair_second].
+  destruct fma; rewrite Y, E; reflexivity.
 Qed.
 
 Lemma ll_stage_ok fma (x : vec) i : finite (x i) -> (0 < B (x i))%R ->

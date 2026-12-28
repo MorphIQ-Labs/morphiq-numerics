@@ -12,11 +12,13 @@ From Binary64 Require Import Binary64Add Binary64Mul IEEE64 IEEE64Add IEEE64Mul 
   LaneModel LaneInt LaneDw LaneTwoProd.
 Require Import StageGappa ExpFast Ln1pCheck ErfcxDecision NormalComparisons NormalConstants NormalCentered NormalCenterCentral NormalCdfCentralFast NormalPublicModel
   NormalFastDispatch NormalFastDecision NormalLogDw NormalLogCentralFast NormalLogDecision
-  LnFastValue LnFastTables LaneLn LaneLnFallback LaneLnTop LaneLn1p LaneLnStageB Ln1pScreen Ln1pStageB LaneNormalPdf LaneNormalCenter LaneNormalOuterLane LaneNormalRegular LaneNormalLogTail LaneNormalFiniteTail LaneNormalTail LaneNormalPdfTop LaneNormalCdfTop NormalLogOverflowConstants NormalTailThresholdConstants NormalLogTailStages NormalLogTailHuge NormalFiniteTail NormalLogFirst NormalLogNegativeFast NormalLogTailFactor NormalLogErfcx NormalErfcxFastScaled NormalGaussianKernel NormalLogPositiveFast NormalLogTailWords NormalTailFast NormalLogComplementFast NormalLogComplementMain NormalLogComplementTiny NormalLogComplementCorrection NormalOuterFast.
+  LaneLn LaneLnTop LaneLn1p LaneLnStageB Ln1pScreen Ln1pStageB LaneNormalPdf LaneNormalCenter LaneNormalOuterLane LaneNormalRegular LaneNormalLogTail LaneNormalFiniteTail LaneNormalTail LaneNormalPdfTop LaneNormalCdfTop NormalLogOverflowConstants NormalTailThresholdConstants NormalLogTailStages NormalLogTailHuge NormalFiniteTail NormalLogFirst NormalLogNegativeFast NormalLogTailFactor NormalLogErfcx NormalErfcxFastScaled NormalGaussianKernel NormalLogPositiveFast NormalLogTailWords NormalTailFast NormalLogComplementFast NormalLogComplementMain NormalLogComplementTiny NormalLogComplementCorrection NormalOuterFast.
 Open Scope R_scope.
 
-(** The log of a double-word lane: the ln fallback's words plus [lo / hi]. *)
-Definition lr_ln (fma : bool) (y : dwv) : dwv := vadd_f64 (ll_fb_ln fma (fst y)) (fun i => fdiv (snd y i) (fst y i)).
+(** The normalized reciprocal stage, then the low-word correction. *)
+Definition lr_ln (fma : bool) (y : dwv) : dwv :=
+  let '(s, t, _) := ll_normal_parts fma (fst y) in
+  vadd_f64 (vtwo_sum s t) (fun i => fdiv (snd y i) (fst y i)).
 
 Definition lr_cdf_c (fma : bool) (x : vec) : dwv := vadd_f64 (rg_cen fma x) (vsplat c_half).
 
@@ -39,23 +41,26 @@ Proof.
   rewrite C1, C2. reflexivity.
 Qed.
 
-Lemma lr_ln_lane fma (y : dwv) i : finite (fst y i) -> 0 < B (fst y i) ->
+Lemma lr_ln_lane fma (y : dwv) i : finite (fst y i) -> /1024 <= B (fst y i) ->
   (fst (lr_ln fma y) i, snd (lr_ln fma y) i) = normal_log_dw64 (fst y i) (snd y i).
 Proof.
-  intros Fh Ph.
-  pose proof (ll_fb_ln_ok fma (fst y) i Fh Ph) as LN.
-  pose proof (vadd_f64_lane (ll_fb_ln fma (fst y)) (fun j => fdiv (snd y j) (fst y j)) i) as AF.
-  unfold lr_ln. unfold normal_log_dw64.
-  destruct (lf_ln_fast_value (fst y i)) as [lh ll] eqn:LV.
-  assert (L1 : fst (ll_fb_ln fma (fst y)) i = lh) by exact (f_equal fst LN).
-  assert (L2 : snd (ll_fb_ln fma (fst y)) i = ll) by exact (f_equal snd LN).
-  pose proof (f_equal fst AF) as A1. pose proof (f_equal snd AF) as A2.
-  assert (Q1 : fst (vadd_f64 (ll_fb_ln fma (fst y)) (fun j => fdiv (snd y j) (fst y j))) i
-    = fst (add_f64_64 lh ll (fdiv (snd y i) (fst y i)))) by (refine (eq_trans A1 _); rewrite L1, L2; reflexivity).
-  assert (Q2 : snd (vadd_f64 (ll_fb_ln fma (fst y)) (fun j => fdiv (snd y j) (fst y j))) i
-    = snd (add_f64_64 lh ll (fdiv (snd y i) (fst y i)))) by (refine (eq_trans A2 _); rewrite L1, L2; reflexivity).
-  destruct (add_f64_64 lh ll (fdiv (snd y i) (fst y i))) as [p q].
-  f_equal; [exact Q1 | exact Q2].
+  intros Fh H.
+  assert (T : ll_tiny (fst y) i = false).
+  { unfold ll_tiny, vlt, vsplat.
+    destruct LnReduction.c_min_pos_ok as [Fm M].
+    apply (proj2 (Exp2.flt_false _ _ Fh Fm)). rewrite M.
+    apply Rle_trans with (/1024); [bpow_num; lra | exact H]. }
+  pose proof (ll_normal_parts_eq fma (fst y) i T) as Eq.
+  pose proof (ll_stage_ok fma (fst y) i Fh ltac:(lra)) as S.
+  unfold lr_ln, normal_log_dw64, normal_log_high64.
+  destruct (LnReduction.reduce (fst y i)) as [[[e k] h] r].
+  destruct (ll_stage fma (fst y)) as [[a b] err], (ll_normal_parts fma (fst y)) as [[s t] eps].
+  rewrite <- Eq in S. rewrite <- S, vadd_f64_lane.
+  pose proof (vtwo_sum_lane s t i) as TS.
+  destruct (two_sum64 (s i) (t i)) as [u v].
+  assert (U : fst (vtwo_sum s t) i = u) by exact (f_equal fst TS).
+  assert (V : snd (vtwo_sum s t) i = v) by exact (f_equal snd TS).
+  rewrite U, V. reflexivity.
 Qed.
 
 Lemma central_log_lane fma x i : finite (x i) -> bpow radix2 (-450) <= Rabs (B (x i)) <= /2 ->
@@ -112,7 +117,7 @@ Proof.
   assert (E2 : snd (np_sq fma (oc_a x)) i = sl) by exact (f_equal snd HS).
   assert (N1 : fst (nt_e fma (oc_a x)) i = eh) by exact (f_equal fst NE).
   assert (N2 : snd (nt_e fma (oc_a x)) i = el) by exact (f_equal snd NE).
-  pose proof (lr_ln_lane fma (nt_e fma (oc_a x)) i ltac:(rewrite N1; exact Feh) ltac:(rewrite N1; pose proof (bpow_gt_0 radix2 (-9)); lra)) as LL.
+  pose proof (lr_ln_lane fma (nt_e fma (oc_a x)) i ltac:(rewrite N1; exact Feh) ltac:(rewrite N1; bpow_num_all; lra)) as LL.
   rewrite N1, N2, LD in LL.
   assert (G1 : fst (lr_ln fma (nt_e fma (oc_a x))) i = lh) by exact (f_equal fst LL).
   assert (G2 : snd (lr_ln fma (nt_e fma (oc_a x))) i = ll) by exact (f_equal snd LL).

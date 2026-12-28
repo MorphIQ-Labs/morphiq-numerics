@@ -20,14 +20,8 @@ Open Scope R_scope.
 Definition lfl_positive (fma : bool) (x : vec) : vec :=
   let '(s, lo, _) := ll_stage fma x in vadd s lo.
 
-(** [reduce_normal]: the same without the subnormal selects. *)
-Definition lfl_reduce_normal (x : vec) : vec * vec :=
-  let bits := vto_bits x in (ll_y bits, ll_e bits (vsplat ll_off_1024)).
-
 Definition lfl_normal (fma : bool) (x : vec) : vec :=
-  let y := fst (lfl_reduce_normal x) in
-  let e := snd (lfl_reduce_normal x) in
-  let '(s, lo, _) := ll_eval (ll_z fma y) (ll_ln1 y e) (ll_ln0 y e) in vadd s lo.
+  let '(s, lo, _) := ll_normal_parts fma x in vadd s lo.
 
 (** * A positive finite lane *)
 
@@ -46,20 +40,10 @@ Qed.
 
 Lemma lfl_normal_eq fma x i : ll_tiny x i = false -> lfl_normal fma x i = lfl_positive fma x i.
 Proof.
-  intros T.
-  assert (Y : fst (lfl_reduce_normal x) i = fst (ll_reduce x) i /\
-              snd (lfl_reduce_normal x) i = snd (ll_reduce x) i).
-  { unfold lfl_reduce_normal, ll_reduce, ll_input, ll_offset, ll_y, ll_u, ll_e, ll_biased, vshare,
-      vselect, vto_bits, vsub_u, vand_u, vto_float, vshr_u, vadd_u, vor_u, vsub, usplat, vsplat.
-    cbn [fst snd]. unfold ll_u, vsub_u, vadd_u, usplat. rewrite T. split; reflexivity. }
-  destruct Y as [Y E].
-  unfold lfl_normal, lfl_positive, ll_stage.
-  set (yn := fst (lfl_reduce_normal x)) in *. set (en := snd (lfl_reduce_normal x)) in *.
-  set (ys := fst (ll_reduce x)) in *. set (es := snd (ll_reduce x)) in *.
-  cbv [ll_eval vshare ll_z ll_rs ll_pair ll_index ll_cell ll_hh ll_ln1 ll_ln0 ll_th ll_tl
-    vadd vsub vmul vfma vabs vsplat vto_float vto_bits vand_u vshr_u vshl_u vsub_u vor_u usplat
-    vgather_pair_first vgather_pair_second].
-  destruct fma; rewrite Y, E; reflexivity.
+  intros T. pose proof (ll_normal_parts_eq fma x i T) as E.
+  unfold lfl_normal, lfl_positive, vadd.
+  destruct (ll_normal_parts fma x) as [[s t] eps], (ll_stage fma x) as [[a b] err].
+  inversion E. reflexivity.
 Qed.
 
 (** * The screens *)

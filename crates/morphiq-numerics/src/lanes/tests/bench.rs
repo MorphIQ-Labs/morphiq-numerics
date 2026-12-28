@@ -35,6 +35,8 @@
 //! `1,…,17,32,64,256,4096,65536`); `MORPHIQ_LANES_BENCH_ROUNDS` (default 11);
 //! `MORPHIQ_LANES_BENCH_MS`, each sample's minimum milliseconds (default 2).
 
+mod stages;
+
 use core::hint::black_box;
 use std::string::String;
 use std::time::Instant;
@@ -42,7 +44,6 @@ use std::vec::Vec;
 use std::{println, vec};
 
 use super::{Backend, backends};
-use crate::erfcx::lanes::Erfcx;
 use crate::exp::lanes::Exp;
 use crate::lanes::{Kernel, map};
 use crate::ln::lanes::Ln;
@@ -59,6 +60,14 @@ const SEARCH: u64 = 1 << 27;
 
 pub(crate) type Path = fn(f64) -> (&'static str, f64);
 type Batched = fn(&[f64], &mut [f64]);
+
+pub(crate) const ERFCX_TABLE: Draw = Draw::Uniform(-0.5, 16.5);
+pub(crate) const ASYMPTOTIC: Draw = Draw::Uniform(16.0, 496.0);
+pub(crate) const LN_COMMON: Draw = Draw::Uniform(0.5, 1.5);
+pub(crate) const PRICING: Draw = Draw::Uniform(-5.0, 35.0);
+pub(crate) const REFLECTION: Draw = Draw::Uniform(-5.0, 4.5);
+pub(crate) const RATIOS: Draw = Draw::Uniform(0.99, 0.02);
+pub(crate) const DISCOUNT: Draw = Draw::Uniform(-30.0, 30.0);
 
 /// How a workload's arguments are drawn.
 #[derive(Clone, Copy)]
@@ -431,7 +440,7 @@ fn native_performance_cache() {
     let kernels: [(&str, Batched); 3] = [
         ("exp", map::<Exp>),
         ("ln", map::<Ln>),
-        ("erfcx", map::<Erfcx>),
+        ("erfcx", crate::normal::erfcx_slice),
     ];
     let inputs = [&exp_xs, &ln_xs, &erfcx_xs];
     for working_set in [0_usize, 16 << 10, 64 << 10, 512 << 10, 4 << 20, 32 << 20] {
@@ -505,8 +514,13 @@ fn decided_by(op: Operation, x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance_normal() {
+    // Keep homogeneous tiny packets separate from packets that must mix
+    // the linear and central paths. Match the local tiny benchmark's range.
+    const SMALL: f64 = f64::from_bits(0x3de0_0000_0000_0000); // 2^-33
+    const TINY: Draw = Draw::Uniform(-0.5 * SMALL, SMALL);
+    const CENTRAL: Draw = Draw::Uniform(-0.5, 1.0);
     static NORMAL_MIXED: [Draw; 5] = [
-        Draw::Uniform(-0.5, 1.0),
+        CENTRAL,
         Draw::Uniform(-3.0, 3.0),
         Draw::Uniform(0.0, 6.0),
         Draw::Uniform(-36.0, 28.0),
@@ -514,8 +528,11 @@ fn native_performance_normal() {
     ];
     static NORMAL_BROAD: Draw = Draw::Uniform(-40.0, 80.0);
     let normal_workloads = [
-        ("central", Draw::Uniform(-0.5, 1.0)),
+        ("tiny", TINY),
+        ("tiny_mixed", Draw::Mixed(&[TINY, CENTRAL])),
+        ("central", CENTRAL),
         ("ordinary", Draw::Uniform(-5.0, 10.0)),
+        ("negative_ordinary", Draw::Uniform(-8.0, 8.0)),
         ("negative_tail", Draw::Uniform(-36.0, 28.0)),
         ("positive_tail", Draw::Uniform(8.0, 28.0)),
         ("underflow", Draw::Uniform(37.0, 2.0)),
