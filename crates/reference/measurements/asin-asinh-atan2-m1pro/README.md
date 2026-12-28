@@ -1,5 +1,10 @@
 # `asin`, `asinh` and `atan2`: scalar loop against the batched function
 
+> **Historical measurements.** These rows predate internal hardware
+> square-root routing and are superseded for current implementation
+> comparisons. The [paired Intel measurements](../../../../docs/sqrt.md#native-caller-measurements)
+> cover a different host. No current M1 Pro timing is inferred.
+
 Same-host timing of a loop of the scalar function against `asin_slice`,
 `asinh_slice` and `atan2_slice` (paired arguments for `atan2`), by
 `crates/reference/src/bin/bench-batched.rs` at commit `722bd96`:
