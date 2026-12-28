@@ -757,6 +757,9 @@ fn main() {
                     .into_iter()
                     .map(|rhs| ("batched", "independent", rhs))
                     .collect();
+                // Retain the scalar campaign's copy-drift control in this
+                // process too. Neither phase depends on the batch width.
+                pairs.push(("admit", "copy_control", 1));
             }
             // Fresh matrices against the fused factor-and-forward recurrence:
             // the decision cells for a combined operation (#377).
