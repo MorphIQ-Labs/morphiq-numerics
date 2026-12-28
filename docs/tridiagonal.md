@@ -719,7 +719,10 @@ qualification of matrix coverage and composed numerical error.
 The existing `bench-tridiagonal` tool accepts
 `--sign-one ORDER KIND METHOD CALLS RHS_COUNT`. Kinds `sign`,
 `sign-intersection` and `sign-subnormal` cover non-dominance, the common domain
-and subnormal scaling. Methods separate admission, factorization, single solves,
+and subnormal scaling. `sign-alternating` reverses every second link pair,
+`sign-triangular` uses a zero upper diagonal and a diagonal of two, and
+`sign-large` scales the original sign workload by $2^{1010}$. Methods
+separate admission, factorization, single solves,
 batched solves, residual certification, certified solves, factor-plus-RHS groups,
 copy control and the historical recurrence (`legacy`, excluding tiny pivots).
 Input/layout construction and correctness checks precede timing; the tool's
@@ -727,6 +730,16 @@ single-cell output alone is not qualification. On `sign-intersection`, its
 existing `--one` mode uses the same coefficients with dominant admission;
 certificate comparisons must distinguish residual-only work from the dominant
 solution-error bound. Packing and consumer cache costs remain separately owned.
+
+`scripts/bench_tridiagonal_domains.py BINARY sign` compares prepacked copies
+of a single RHS against repeated scalar solves with the same factor. The
+`refusal` campaign uses `sign-refusal` to measure a same-sign final link,
+a short RHS buffer, a nonfinite last entry and overflow in the last column
+on the first division. Each expected error is checked before timing.
+These compare rejection costs only. The `unpivoted` campaign uses the
+general entry below. All three campaigns retain an order-specific copy
+control and use a fresh process per sample. Pass their CSV output to
+`scripts/summarize_tridiagonal_bench.py`.
 
 `bench-tridiagonal --splines` times dominant systems whose matrix changes on
 every call: the interior system of a natural cubic spline in the textbook
@@ -798,16 +811,24 @@ accuracy tolerance. The determinism corpus includes general factors, batched
 results, residuals and pivot minima. Compile-fail tests prevent mutable factor
 reuse and claiming the dominance-only certificate.
 
-`bench-tridiagonal --unpivoted-one ORDER KIND METHOD CALLS` measures the general
+`bench-tridiagonal --unpivoted-one ORDER KIND METHOD CALLS [RHS_COUNT]` measures the general
 API on public synthetic workload definitions. Kind `unpivoted` uses mixed
 links and alternating negative/positive exact pivots outside the strong domains.
 Methods `admit`,
-`factor` (including admission), `minimum`, `solve`, `residual`, `total` (including
+`factor` (including admission), `factor_only` (already admitted), `minimum`,
+`solve`, `residual`, `copy_control`, `total` (including
 admission, factorization, a benchmark caller's pivot floor and solve), and
 `legacy` expose the extra validation/storage passes. Result-bit checks precede
 timing. These successful finite-domain modes exclude the legacy baseline's
 subnormal-pivot refusals and do not qualify performance by themselves.
 
+The `reuse` campaign of `scripts/bench_tridiagonal_domains.py` uses the
+optional positive RHS count (default one) for `total` and `legacy`.
+For each group, `total` admits and factors the matrix and checks the
+pivot floor once, then performs that many sequential scalar solves.
+`legacy` repeats elimination with every solve. Both replay the same
+input vector. This measures reuse of fixed factors and excludes matrix
+comparison, cache lookup and any dependency between successive RHSs.
 
 The shared scalar recurrence traverses the validated coefficient and factor
 slices with safe iterators. Forward substitution carries the preceding forward
