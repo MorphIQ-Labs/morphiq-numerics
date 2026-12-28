@@ -1,4 +1,4 @@
-# Strong scalar stages, logarithms and mixed erfcx slices
+# Strong scalar stages, elementary functions and mixed erfcx slices
 
 Run locally on an isolated core with its SMT sibling offline. Record CPU,
 frequency policy, temperature, throttling, host load, OS, compiler, flags,
@@ -144,20 +144,23 @@ allow up to 5% or 2 ns/call. Use the remaining lengths, special values,
 subnormal outputs and random bit patterns as diagnostics. The separate
 `native_performance` fallback bank exercises inputs requiring refinement.
 
-## Paired strong ln
+## Paired strong ln and expm1
 
-Use the paired build above with `paired_ln.rs` in place of `paired_erfcx.rs`.
+Use the paired build above with `paired_elementary.rs` in place of
+`paired_erfcx.rs`. Set `primitive=ln` or `primitive=expm1` and pass
+`"$primitive"` to each binary as its only argument.
 Keep the two metadata strings distinct, including when reusing a baseline
-build. Compare to the parent of the scalar entry change. The output columns
-are bank, interface, round, build, nanoseconds, passes and inputs per pass.
+build. Compare to the parent of the relevant scalar entry change. The output
+columns are bank, interface, round, build, nanoseconds, passes and inputs per pass.
 Each bank has 4,096 words. The driver checks every scalar and slice output
 and the final dependent result against the baseline before timing. The chain
 XORs the preceding output's low bit into the next input. The close-to-one
 bank spans 1 ± 2^-48 and intentionally stresses refinement.
 
-Use the same paired ratios, rounds and 5% spread rule as for erfcx. Require
-at least 10% less median scalar time on **each** of common and ratios on both
-std builds. Allow 5% for chain latency. Flag costs above both 5% and
+Use the same paired ratios, rounds and 5% spread rule as for erfcx.
+
+For ln, require at least 10% less median scalar time on **each** of common
+and ratios on both std builds. Allow 5% for chain latency. Flag costs above both 5% and
 0.5 ns/value on broad ln, common slices and the ln_1p and broad exp controls.
 Inspect the other consumers and the AVX2-only build separately. Check both
 `ln` and `ln_slice` with `nm -S -C` and `objdump -C -d` for duplicated
@@ -166,20 +169,42 @@ Use the public harness above with functions `ln` and workloads
 `common,ratios,close_to_one,subnormal,fallback` for short lengths and
 stage frequencies.
 
+For expm1, require at least 10% less median scalar time on the discount
+bank [−30, 0) on both std builds. Allow 5% extra chain time. Flag costs
+above both 5% and 0.5 ns/value on the small, domain and mixed banks,
+common slices, exp and ln_1p controls. Inspect `expm1` and `expm1_slice`
+for spills, stage calls, repeated scalar retries and subnormal power
+construction. Use the native harness with function `expm1` and workloads
+`common,small,domain,mixed,screened,fallback,fallback_small`.
+
 ### Comparable scalar reference
 
 On Linux x86-64, set `core` to the clean CORE-MATH checkout pinned in
 [the reference procedure](../bench_fast/README.md). Keep the same build
 directory and CPU as the paired run. Use the existing C ABI wrapper and
 timer so both scalar implementations are called through function pointers.
+Also run this section with `primitive=exp` for the discount and broad
+controls. Only the reference comparison accepts this setting.
 
 ```sh
 test "$(git -C "$core" rev-parse HEAD)" = c7100a07428584639defdd64409e3621884c362b
 test -z "$(git -C "$core" status --porcelain)"
-ref="$out/ref"
+ref="$out/ref-$primitive"
 mkdir "$ref"
+wrapper=scripts/bench_fast/x86/ln-wrapper/src/lib.rs
+case "$primitive" in
+  ln) name=log ;;
+  exp) name=exp; wrapper=scripts/bench_fast/x86/matrix-wrapper/src/lib.rs ;;
+  expm1)
+    name=expm1
+    # Reuse just the strong scalar and slice C ABI adapters for this function.
+    sed -n '/fn control_ln(/p; /fn control_ln_slice(/p' "$wrapper" | \
+      sed 's/ln/expm1/g' > "$ref/wrapper.rs"
+    wrapper="$ref/wrapper.rs" ;;
+  *) exit 1 ;;
+esac
 cc -O3 -march=native -fPIC -shared -frounding-math -ffp-contract=off \
-  "$core/src/binary64/log/log.c" -lm -o "$ref/libcorelog.so"
+  "$core/src/binary64/$name/$name.c" -lm -o "$ref/libcore$name.so"
 cc -O3 -march=native -fPIC -shared -DNO_SLEEF \
   scripts/bench_fast/x86/native-matrix.c -o "$ref/timer.so"
 for isa in v3 v4; do
@@ -188,21 +213,23 @@ for isa in v3 v4; do
   rustc --edition 2024 -O -C target-cpu=x86-64-$isa \
     --extern morphiq_numerics="$b/libmorphiq_numerics.rlib" \
     -L "$(dirname "$(find "$b" -name 'libmorphiq_numerics_arch*.rlib')")" \
-    --crate-type=cdylib scripts/bench_fast/x86/ln-wrapper/src/lib.rs -o "$ref/$isa.so"
+    --crate-type=cdylib "$wrapper" -o "$ref/$isa.so"
   rustc --edition 2024 -O -C target-cpu=x86-64-$isa \
     --extern before="$a/libmorphiq_numerics.rlib" \
     -L "$(dirname "$(find "$a" -name 'libmorphiq_numerics_arch*.rlib')")" \
-    -A dead_code --cfg emit_inputs scripts/bench_strong/paired_ln.rs -o "$ref/$isa-bank"
-  "$ref/$isa-bank" > "$ref/$isa.words"
-  taskset -c "$cpu" python3 scripts/bench_strong/compare_ln.py "$ref" "$isa" > "$ref/$isa.csv"
+    -A dead_code --cfg emit_inputs scripts/bench_strong/paired_elementary.rs -o "$ref/$isa-bank"
+  "$ref/$isa-bank" "$primitive" > "$ref/$isa.words"
+  taskset -c "$cpu" python3 scripts/bench_strong/compare_elementary.py "$ref" "$isa" "$primitive" > "$ref/$isa.csv"
 done
 cmp "$ref/v3.words" "$ref/v4.words"
 sha256sum "$ref"/*.so "$ref"/*.words
 ```
 
-Here build 0 is correctly rounded scalar `cr_log` and build 1 is strong
-`control_ln` or `control_ln_slice`. Both must match every positive finite
-input word's reference result before timing. Special-value behavior and
+Here build 0 is correctly rounded scalar `cr_log`, `cr_expm1` or `cr_exp`. Build 1
+uses the corresponding strong scalar or slice API. Both interfaces must
+match the sampled reference outputs before timing. This is a benchmark
+precondition. The whole-domain expm1 contract remains the bound in
+[expm1.md](../../docs/expm1.md). Special-value behavior and
 floating-point flags are outside this comparison. The timer's dependency
 adds `previous - previous` to each input. Its 100 warm-up passes precede
 each 64-pass sample. Use the same paired analysis within this interface.

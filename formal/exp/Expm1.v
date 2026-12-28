@@ -77,3 +77,28 @@ Theorem expm1_entry_signed_zeros :
  expm1_entry (b64_of_bits 0) = b64_of_bits 0 /\
  expm1_entry (b64_of_bits 9223372036854775808) = b64_of_bits 9223372036854775808.
 Proof. split; reflexivity. Qed.
+
+(** An accepted stage can return before the public entry screens. If both
+    stages decline, the entry uses the original screens and fallback. *)
+Theorem expm1_stages_first x y :
+  expm1_stages x = Some y -> expm1_entry x = y.
+Proof.
+  intros St.
+  assert (Screen : em_screen x = true).
+  { unfold expm1_stages in St. destruct (em_screen x); [reflexivity | discriminate]. }
+  destruct (em_screen_ok x Screen) as [Fx [Ax [Lx Sx]]].
+  assert (Fa : finite (b64_abs x)) by (unfold b64_abs; rewrite is_finite_Babs; exact Fx).
+  assert (Nan : is_nan 53 1024 x = false) by (destruct x; try reflexivity; discriminate).
+  unfold expm1_entry. rewrite Nan, St.
+  destruct (fle em_overflow x) eqn:O.
+  { apply (fle_true _ _ em_overflow_finite Fx) in O.
+    rewrite em_overflow_val in O. apply Rabs_lt_inv in Ax. lra. }
+  destruct (fle x em_minus_one_screen) eqn:M.
+  { apply (fle_true _ _ Fx em_minus_one_screen_finite) in M.
+    rewrite em_minus_one_screen_val in M. lra. }
+  destruct em_screens_values as [Tiny [Small _]].
+  destruct (flt (b64_abs x) em_tiny) eqn:T.
+  { apply (flt_true _ _ Fa em_tiny_finite) in T. rewrite B_abs, Tiny in T. lra. }
+  destruct (flt (b64_abs x) em_small) eqn:S; [ | reflexivity].
+  apply (flt_true _ _ Fa em_small_finite) in S. rewrite B_abs, Small in S. lra.
+Qed.

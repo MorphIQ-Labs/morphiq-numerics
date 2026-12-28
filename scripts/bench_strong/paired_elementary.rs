@@ -20,11 +20,25 @@ fn bank(name: &str) -> Vec<f64> {
         f64::MAX,
         f64::MIN_POSITIVE,
     ];
+    let screened = [f64::NAN, f64::INFINITY, -40.0, 710.0, 1e-300, 0.0];
     (0..N)
         .map(|i| {
+            if name == "expm1/mixed" && i % 4 == 2 {
+                return screened[(i / 4) % screened.len()];
+            }
             let bits = rng.next_u64();
             let u = unit_closed_open(bits);
             match name {
+                "expm1/common" | "exp/common" => -30.0 + 30.0 * u,
+                "expm1/domain" => -37.4 + 746.4 * u,
+                "expm1/small" => -1.0 / 32.0 + u / 16.0,
+                "expm1/mixed" => match i % 4 {
+                    0 => -30.0 + 30.0 * u,
+                    1 => -1.0 / 32.0 + u / 16.0,
+                    3 => -37.4 + 746.4 * u,
+                    _ => unreachable!(),
+                },
+                "expm1/screened" => screened[i % screened.len()],
                 "ln/ratios" => 0.99 + 0.02 * u,
                 "ln/broad" => before::elementary::exp2(
                     -700. * std::f64::consts::LOG2_E + 1400. * std::f64::consts::LOG2_E * u,
@@ -92,55 +106,63 @@ fn compare(name: &str, mode: &str, xs: &[f64], ops: [Apply; 2], passes: u32) {
     }
 }
 
-// Emit the same input words for the independent C ABI timer.
-#[cfg(emit_inputs)]
+const LN: &[&str] = &[
+    "ln/common",
+    "ln/ratios",
+    "ln/broad",
+    "ln/subnormal",
+    "ln/close_to_one",
+];
+const EXPM1: &[&str] = &["expm1/common", "expm1/small", "expm1/domain"];
+
 fn main() {
-    for bank_name in [
-        "ln/common",
-        "ln/ratios",
-        "ln/broad",
-        "ln/subnormal",
-        "ln/close_to_one",
-    ] {
-        for x in bank(bank_name) {
-            println!("{bank_name} {:016x}", x.to_bits());
+    let primitive = std::env::args().nth(1).expect("expected ln or expm1");
+    let banks = match primitive.as_str() {
+        #[cfg(emit_inputs)]
+        "exp" => &["exp/common", "exp/broad"][..],
+        "ln" => LN,
+        "expm1" => EXPM1,
+        _ => panic!("expected ln or expm1"),
+    };
+    #[cfg(emit_inputs)]
+    for name in banks {
+        for x in bank(name) {
+            println!("{name} {:016x}", x.to_bits());
         }
     }
+    #[cfg(not(emit_inputs))]
+    run(&primitive, banks);
 }
 
 #[cfg(not(emit_inputs))]
-fn main() {
+fn run(primitive: &str, banks: &[&str]) {
     use after::elementary as new;
     use before::elementary as old;
-    for name in [
-        "ln/common",
-        "ln/ratios",
-        "ln/broad",
-        "ln/special",
-        "ln/subnormal",
-        "ln/close_to_one",
-    ] {
-        let xs = bank(name);
-        let passes = if name.ends_with("close_to_one") {
-            1
-        } else {
-            64
-        };
-        compare(
-            name,
-            "scalar",
-            &xs,
-            [|x, y| scalar(x, y, old::ln), |x, y| scalar(x, y, new::ln)],
-            passes,
-        );
-        compare(
-            name,
-            "chain",
-            &xs,
-            [|x, y| chain(x, y, old::ln), |x, y| chain(x, y, new::ln)],
-            passes,
-        );
-        compare(name, "slice", &xs, [old::ln_slice, new::ln_slice], passes);
+    macro_rules! measure {
+        ($name:expr,$f:ident,$slice:ident) => {{
+            let name = $name;
+            let xs = bank(name);
+            let passes = if name.ends_with("close_to_one") {
+                1
+            } else {
+                64
+            };
+            compare(
+                name,
+                "scalar",
+                &xs,
+                [|x, y| scalar(x, y, old::$f), |x, y| scalar(x, y, new::$f)],
+                passes,
+            );
+            compare(
+                name,
+                "chain",
+                &xs,
+                [|x, y| chain(x, y, old::$f), |x, y| chain(x, y, new::$f)],
+                passes,
+            );
+            compare(name, "slice", &xs, [old::$slice, new::$slice], passes);
+        }};
     }
     macro_rules! control {
         ($name:literal,$before:path,$after:path,$passes:literal) => {
@@ -155,6 +177,17 @@ fn main() {
     }
     control!("ln_1p/control", old::ln_1p, new::ln_1p, 64);
     control!("exp/broad", old::exp, new::exp, 64);
+    if primitive == "expm1" {
+        for &name in banks.iter().chain(&["expm1/mixed", "expm1/screened"]) {
+            measure!(name, expm1, expm1_slice);
+        }
+        control!("exp/common", old::exp, new::exp, 64);
+        control!("ln/common", old::ln, new::ln, 64);
+        return;
+    }
+    for &name in banks.iter().chain(&["ln/special"]) {
+        measure!(name, ln, ln_slice);
+    }
     control!("log2/common", old::log2, new::log2, 32);
     control!("log10/common", old::log10, new::log10, 32);
     control!(

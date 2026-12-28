@@ -187,6 +187,7 @@ Print Assumptions Expm1Thresholds.em_tiny_round.
 Print Assumptions Expm1Thresholds.em_overflow_screen.
 Print Assumptions Expm1Thresholds.em_minus_one_round.
 Print Assumptions Expm1.expm1_entry_finite.
+Print Assumptions Expm1.expm1_stages_first.
 Print Assumptions Expm1.expm1_entry_nan.
 Print Assumptions Expm1.expm1_entry_infinities.
 Print Assumptions Expm1.expm1_entry_signed_zeros.
