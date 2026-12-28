@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Summarize retained ABBA samples under issue #219's declared protocol.
+"""Summarize retained ABBA samples under issue #152's tridiagonal protocol.
 
 Usage: summarize_tridiagonal_bench.py raw.csv > summary.json
-No samples are silently discarded. Intervals are the order-statistic interval
+Each supplied cell must contain 21 complete ABBA rounds in measurement
+order. Check the set of cells against the chosen campaign separately.
+Intervals are the order-statistic interval
 for the median of 21 independent paired ratios (coverage 97.34%); host drift
 or serial dependence can invalidate that independence assumption.
 """
@@ -12,29 +14,56 @@ from math import comb
 import statistics as stats
 import sys
 
-groups = {}
-with open(sys.argv[1]) as source:
-    for row in csv.DictReader(source):
-        key = tuple(row[x] for x in ('kind', 'n', 'rhs', 'pair'))
-        groups.setdefault(key, []).append(row)
+
+def read_samples(source):
+    """Validate before reporting. Control drift depends on chronological order."""
+    groups = {}
+    reader = csv.DictReader(source)
+    fields = {'kind', 'n', 'rhs', 'pair', 'method', 'round', 'position', 'calls', 'elapsed_ns'}
+    header = reader.fieldnames or []
+    if not fields.issubset(header) or len(set(header)) != len(header):
+        raise SystemExit('missing or duplicate tridiagonal CSV columns')
+    for row in reader:
+        try:
+            if None in row or None in row.values():
+                raise ValueError('wrong number of fields')
+            kind, n, rhs, pair = row['kind'], int(row['n']), int(row['rhs']), row['pair']
+            a, b = pair.split(':')
+            if not kind or n < 0 or rhs < 0 or not a or not b or a == b:
+                raise ValueError('invalid cell')
+            values = groups.setdefault((kind, n, rhs, pair), [])
+            r, p = divmod(len(values), 4)
+            method = (a, b, b, a)[p]
+            if (int(row['round']), int(row['position']), row['method']) != (r, p, method):
+                raise ValueError(f'expected round {r} position {p} method {method}')
+            calls, elapsed = int(row['calls']), int(row['elapsed_ns'])
+            if calls <= 0 or elapsed <= 0:
+                raise ValueError('calls and elapsed_ns must be positive')
+            values.append(elapsed / calls)
+        except ValueError as error:
+            raise SystemExit(f'invalid sample on line {reader.line_num}: {error}') from error
+    if not groups:
+        raise SystemExit('no tridiagonal samples')
+    for key, values in groups.items():
+        if len(values) != 21 * 4:
+            raise SystemExit(f'{key} expected 21 ABBA rounds, got {len(values)} samples')
+    return groups
+
+
+with open(sys.argv[1], newline='') as source:
+    groups = read_samples(source)
 
 result = []
 for (kind, n, rhs, pair), rows in groups.items():
     methods = pair.split(':')
     samples = {method: [] for method in methods}
     ratios = []
-    rounds = {}
-    for row in rows:
-        rounds.setdefault(int(row['round']), {}).setdefault(row['method'], []).append(
-            int(row['elapsed_ns']) / int(row['calls']))
-    assert len(rounds) == 21
-    for round_samples in rounds.values():
-        assert all(len(round_samples[method]) == 2 for method in methods)
-        means = [stats.mean(round_samples[method]) for method in methods]
-        ratios.append(means[0] / means[1])
-        for method in methods:
-            samples[method].extend(round_samples[method])
-    record = dict(kind=kind, n=int(n), rhs=int(rhs), pair=pair, methods={})
+    for start in range(0, len(rows), 4):
+        a1, b1, b2, a2 = rows[start:start + 4]
+        samples[methods[0]].extend((a1, a2))
+        samples[methods[1]].extend((b1, b2))
+        ratios.append(stats.mean((a1, a2)) / stats.mean((b1, b2)))
+    record = dict(kind=kind, n=n, rhs=rhs, pair=pair, methods={})
     unstable = False
     for method, values in samples.items():
         q1, _, q3 = stats.quantiles(values, n=4, method='inclusive')

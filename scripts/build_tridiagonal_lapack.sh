@@ -23,3 +23,16 @@ gfortran -o "$prefix/bench-lapack" "$prefix/src/bench.o" "$prefix/src/dgttrf.o" 
   "$prefix/src/lsame.o" "$prefix/src/ilaenv.o" "$prefix/src/iparmq.o" \
   "$prefix/src/ieeeck.o" "$prefix/src/iparam2stage.o"
 { gcc --version; gfortran --version; sha256sum "$prefix/bench-lapack"; } > "$prefix/build.txt"
+
+# Keep the interface-only routines out of the real LAPACK link. In particular,
+# a control executable must never supply the solution used by the residual check.
+gfortran -O3 -ffp-contract=off -c scripts/bench_tridiagonal_controls.f90 -o "$prefix/src/controls.o"
+for mode in abi copy; do
+  case "$mode" in
+    abi) flag=-DABI_CONTROL ;;
+    copy) flag=-DCOPY_CONTROL ;;
+  esac
+  gcc -O3 -ffp-contract=off "$flag" -c scripts/bench_tridiagonal_lapack.c -o "$prefix/src/$mode.o"
+  gfortran -o "$prefix/bench-lapack-$mode" "$prefix/src/$mode.o" "$prefix/src/controls.o"
+  sha256sum "$prefix/bench-lapack-$mode" >> "$prefix/build.txt"
+done
