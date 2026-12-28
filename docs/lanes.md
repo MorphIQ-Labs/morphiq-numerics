@@ -677,14 +677,16 @@ than it did over the double-word path. On log-uniform arguments, the lanes
 stage H screens out (`|x|` below `2^−46` or from `2^53`) take stage B or the
 fallback, so they gain least.
 
-`asin`, `asinh` and `atan2` on the same Apple M1 Pro, with their findings (a lane
-kernel first slower than the scalar loop, the software square root's cost) and what
-was not measured, are in
-[measurements](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md).
+For `asin`, `asinh` and `atan2`, the [Apple M1 Pro run](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
+predates hardware square-root routing. On an [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md)
+the dispatched v3 build with `simd,std` reached 1.68–6.20× scalar throughput
+over the nine 4,096-element workloads. One-element calls cost more than
+their scalar loops. The SSE2, AVX2+FMA and AVX-512F builds with `simd`
+alone use the integer square root, so each has its own scalar control.
 
-SSE2, AVX2 and AVX-512F were timed natively on one Intel i9-10920X (Cascade
-Lake), each backend alone and through the cascade, for every lane kernel and
-workload ([measurements](../crates/reference/measurements/lanes-x86-i9-10920x-cold-paths/README.md)).
+The earlier native x86 run on one Intel i9-10920X (Cascade Lake) measured
+SSE2, AVX2 and AVX-512F alone and through the cascade on its own workloads
+([measurements](../crates/reference/measurements/lanes-x86-i9-10920x-cold-paths/README.md)).
 For the arguments above, the dispatched batch there takes 3.3 ns (`exp`
 `[−30, 0)`), 3.1 ns (`ln` `[0.5, 2)`) and 3.2 ns (`ln_1p` `e^d`), against
 6.0, 9.1 and 8.3 ns for the scalar loop
