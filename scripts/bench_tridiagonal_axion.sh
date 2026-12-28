@@ -105,14 +105,16 @@ import re
 import subprocess
 
 asm = Path("native.asm").read_text()
-start = int(re.search(r"^([a-f0-9]+) <_start>:", asm, re.M)[1], 16)
+# With a dynamic executable, starti can stop at the loader’s _start.
+# Anchor both the file offsets and live addresses to the executable’s main.
+start = int(re.search(r"^([a-f0-9]+) <main>:", asm, re.M)[1], 16)
 pcs = re.findall(r"^\s*([a-f0-9]+):\s+fdiv\s+v\d+\.2d,", asm, re.M)
 if not pcs:
     raise SystemExit("No NEON divides in disassembly")
 for width in (1, 2, 3, 4, 7, 8, 9, 17, 64):
     commands = ["set pagination off", "set confirm off", "set debuginfod enabled off",
-                "set disable-randomization off", f"starti --sign-one 3 sign batch 1 {width}",
-                "set $start = (unsigned long)&_start", "set $hits = 0"]
+                "set disable-randomization off", f"start --sign-one 3 sign batch 1 {width}",
+                "set $start = (unsigned long)&main", "set $hits = 0"]
     for pc in pcs:
         commands.extend([f"break *($start+{int(pc,16)-start})", "commands", "silent",
                          "set $hits = $hits + 1", "continue", "end"])
@@ -123,6 +125,8 @@ for width in (1, 2, 3, 4, 7, 8, 9, 17, 64):
                             capture_output=True, text=True)
     script.with_suffix(".log").write_text(result.stdout + result.stderr)
     result.check_returncode()
+    if "exited normally" not in result.stdout:
+        raise SystemExit(f"probe did not exit normally at width {width}")
     hits = int(re.search(r"^packed (\d+)$", result.stdout, re.M)[1])
     print(width, hits, flush=True)
     if hits != 6 * (width // 2):
