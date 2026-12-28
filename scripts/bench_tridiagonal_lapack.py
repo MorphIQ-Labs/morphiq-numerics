@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Paired native LAPACK diagnostic timings; build instructions in issue #219.
 
-Usage: bench_tridiagonal_lapack.py RUST_BINARY LAPACK_BINARY CPU > raw.csv
+Usage: bench_tridiagonal_lapack.py RUST_BINARY LAPACK_BINARY [CPU] > raw.csv
+Specify CPU to pin both processes with taskset on Linux. Omit it on macOS.
+Run bench_tridiagonal_interfaces.py separately for ABI and copy controls.
 Reference LAPACK 3.12.1 is a different-contract comparator. Factor timings
 include copying immutable input coefficients; solve timings include RHS copy.
 No process-launch or fixture setup time is inside a returned elapsed interval.
 Before timing, report the maximum observed componentwise relative residual
 of each LAPACK solution to stderr. This diagnostic is not a forward error bound.
 """
+import argparse
 import csv
 from fractions import Fraction
 import os
@@ -15,7 +18,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-rust, lapack, cpu = sys.argv[1:]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("rust")
+parser.add_argument("lapack")
+parser.add_argument("cpu", nargs="?", type=int)
+args = parser.parse_args()
+rust, lapack = args.rust, args.lapack
+affinity = [] if args.cpu is None else ["taskset", "-c", str(args.cpu)]
 env = dict(os.environ)
 env.pop('TRIDIAGONAL_DUMP', None)
 env['LD_LIBRARY_PATH'] = str(Path(lapack).resolve().parent / 'native-libs')
@@ -28,7 +37,7 @@ def run(method, n, kind, rhs, calls):
         args = [lapack, str(n), kind, method.removeprefix('lapack_'), 'fortran', str(calls), str(rhs)]
     else:
         args = [rust, '--one', str(n), kind, method, str(calls), str(rhs)]
-    return int(subprocess.check_output(['taskset', '-c', cpu, *args], env=env))
+    return int(subprocess.check_output([*affinity, *args], env=env))
 
 
 def check_residual(n, kind):

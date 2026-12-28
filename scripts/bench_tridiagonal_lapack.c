@@ -2,7 +2,8 @@
  * Compile against the pinned reference Fortran routines, not an unrecorded
  * vendor BLAS. No implementation source is copied here. DGTTRF overwrites its
  * factors; DGTTRS overwrites its RHS, so the measured copies are intentional.
- * Usage: bench-lapack n ordinary|mixed|near factor|solve|group calls rhs_count
+ * Usage: bench-lapack n ordinary|mixed|near factor|solve|group fortran calls rhs_count
+ * Control builds require the matching "abi" or "copy" tag and never solve.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -48,23 +49,48 @@ int main(int argc, char **argv) {
     int factor_only = strcmp(argv[3], "factor") == 0;
     int solve_only = strcmp(argv[3], "solve") == 0;
     assert(factor_only || solve_only || strcmp(argv[3], "group") == 0);
-    /* argv[4] reserves an explicit calling-interface tag in raw records. */
+#if defined(ABI_CONTROL)
+    const int copy = 0, invoke = 1;
+    assert(strcmp(argv[4], "abi") == 0 && !getenv("TRIDIAGONAL_DUMP"));
+#elif defined(COPY_CONTROL)
+    const int copy = 1, invoke = 0;
+    assert(strcmp(argv[4], "copy") == 0 && !getenv("TRIDIAGONAL_DUMP"));
+#else
+    const int copy = 1, invoke = 1;
     assert(strcmp(argv[4], "fortran") == 0);
+#endif
     uint64_t start = now();
     for (size_t j = 0; j < calls; j++) {
         if (!solve_only) {
-            memcpy(l, l0, bytes); memcpy(d, d0, bytes); memcpy(u, u0, bytes);
-            dgttrf_(&n, l, d, u, du2, ipiv, &info); assert(info == 0);
+            if (copy) {
+                memcpy(l, l0, bytes); memcpy(d, d0, bytes); memcpy(u, u0, bytes);
+            }
+            if (invoke) {
+                dgttrf_(&n, l, d, u, du2, ipiv, &info); assert(info == 0);
+            } else {
+                /* Make every copy observable without reading back the data. */
+                __asm__ volatile ("" : : "r"(l), "r"(d), "r"(u) : "memory");
+            }
         }
         if (!factor_only) {
             for (int k = 0; k < rhs_count; k++) {
-                memcpy(b, rhs, bytes);
-                dgttrs_("N", &n, &one, l, d, u, du2, ipiv, b, &n, &info, 1);
-                assert(info == 0);
+                if (copy) memcpy(b, rhs, bytes);
+                if (invoke) {
+                    dgttrs_("N", &n, &one, l, d, u, du2, ipiv, b, &n, &info, 1);
+                    assert(info == 0);
+                } else {
+                    __asm__ volatile ("" : : "r"(b) : "memory");
+                }
             }
         }
     }
     uint64_t elapsed = now() - start;
+    if (!invoke) {
+        if (!solve_only) {
+            assert(!memcmp(l, l0, bytes) && !memcmp(d, d0, bytes) && !memcmp(u, u0, bytes));
+        }
+        if (!factor_only) assert(!memcmp(b, rhs, bytes));
+    }
     printf("%llu\n", (unsigned long long)elapsed);
     /* Optional result dump for independent residual validation, outside timing. */
     if (getenv("TRIDIAGONAL_DUMP")) {
