@@ -551,6 +551,32 @@ use scalar evaluation, avoiding two partially occupied vector evaluations.
 Rejected lanes use Q256. A final partial chunk follows the existing backend
 cascade down to the scalar function.
 
+On x86-64 with AVX2 and FMA available, long slices can group inputs
+before this cascade. In each window of up to 512 elements, a window with
+at least 256 elements qualifies if two or more of its first four groups
+of four span multiple regions. One outlier or one transition cannot trigger
+packing. This local sample can mispredict the remainder of a window.
+Consecutive unselected windows share one ordinary call.
+
+A selected window distributes the original words and their indices among
+four 32-element stack buffers by comparisons with −0.5, 16 and 512. Each
+full buffer and each nonempty remainder runs through the ordinary cascade.
+The grouping hint has no numerical authority. Special values, including
+NaN payloads, still pass through the same screens. The four input arrays,
+four index arrays, four counts and one output array use 2,336 bytes on
+64-bit targets, independent of slice length.
+
+Each input appends exactly once at the current count in its buffer.
+A flush writes each occupied slot to its saved position before resetting
+that count. The final flush consumes every remaining slot. Thus windows
+and buffer flushes partition the original indices. For any index list,
+`LaneErfcx.erfcx_packed_ok` proves that the cascade on the gathered words
+returns the corresponding scalar word at each occupied slot. Preserving
+the pairing and covering the indices in Rust are tested obligations.
+The internal cross-check compares a 257-word interleaved public call
+to the extracted ungrouped driver. Offset and boundary tests exercise
+window transitions, exceptional encodings and partial buffers.
+
 Only error terms in `two_prod` use hardware FMA, in the lanes and, through
 `eft::two_prod_d` in a build that targets FMA, in the scalar kernels
 ([lanes.md](lanes.md) §2). In the table region all
@@ -654,4 +680,4 @@ Labels and the assumptions every proof makes: [assurance.md](assurance.md).
 | for `x ≥ 16` the target is `e^(x²) erfc(x)` | proved | `NormalErfcxIdentity.positive_erfcx_gaussian` | — |
 | positive; overflow to `+∞`; NaN, `±∞`, `±0` | proved | `erfcx_entry_positive`, `erfcx_entry_overflow`, `erfcx_entry_nan`, `erfcx_entry_infinities`, `erfcx_entry_zeros` | — |
 | that the boundary encodings are the extreme ones | tested | the theorems give the one side each boundary needs | — |
-| slices return the scalar bits | proved (driver segmentation tested) | `LaneErfcx.erfcx_slice_ok` | — |
+| slices return the scalar bits | proved (driver indexing tested) | `LaneErfcx.erfcx_slice_ok`, `LaneErfcx.erfcx_packed_ok` | — |

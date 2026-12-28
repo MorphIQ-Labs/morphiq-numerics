@@ -330,7 +330,7 @@ fn decided_by(x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance() {
-    use crate::lanes::tests::bench::{Draw, function, tables};
+    use crate::lanes::tests::bench::{DISCOUNT, Draw, function, tables};
     use core::mem::size_of_val;
     tables(&[
         ("exp::POLY", size_of_val(&super::tables::POLY)),
@@ -361,7 +361,8 @@ fn native_performance() {
         "exp",
         decided_by,
         &[
-            ("common", Draw::Uniform(-30.0, 30.0)),
+            ("common", DISCOUNT),
+            ("broad", Draw::Uniform(-700.0, 1400.0)),
             ("unit", Draw::Uniform(-1.0, 2.0)),
             ("domain", EXP_DOMAIN),
             ("subnormal", Draw::Uniform(-745.0, 36.6)),

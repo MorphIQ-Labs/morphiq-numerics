@@ -8,6 +8,112 @@ use morphiq_numerics_arch::{Simd, read_lane};
 
 pub(crate) struct Erfcx;
 
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+pub(crate) fn slice(xs: &[f64], out: &mut [f64]) {
+    crate::lanes::map::<Erfcx>(xs, out);
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+pub(crate) use routing::slice;
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+mod routing {
+    use super::{Erfcx, erfcx};
+
+    const MIN_PACK: usize = 256;
+    const WINDOW: usize = 512;
+
+    /// Short slices keep the ordinary cascade. The scalar remainder of a
+    /// one-element call needs no backend or packing state.
+    pub(crate) fn slice(xs: &[f64], out: &mut [f64]) {
+        if let [x] = xs {
+            out[0] = erfcx(*x);
+        } else if xs.len() >= MIN_PACK && morphiq_numerics_arch::Avx2::try_new().is_some() {
+            route(xs, out);
+        } else {
+            direct(xs, out);
+        }
+    }
+
+    /// Keep selection local. Dispatch consecutive ordinary windows together.
+    #[inline(never)]
+    fn route(xs: &[f64], out: &mut [f64]) {
+        // Everything before start has been written exactly once.
+        let mut start = 0;
+        for (i, x) in xs.chunks(WINDOW).enumerate() {
+            if x.len() >= MIN_PACK && mixed(x) {
+                let offset = i * WINDOW;
+                if start < offset {
+                    direct(&xs[start..offset], &mut out[start..offset]);
+                }
+                start = offset + x.len();
+                packed(x, &mut out[offset..start]);
+            }
+        }
+        if start < xs.len() {
+            direct(&xs[start..], &mut out[start..]);
+        }
+    }
+
+    // Share a single copy of the vector cascade across all flushes.
+    #[inline(never)]
+    fn direct(xs: &[f64], out: &mut [f64]) {
+        assert_eq!(xs.len(), out.len());
+        crate::lanes::map::<Erfcx>(xs, out);
+    }
+
+    // Count the region boundaries crossed without branching on the input.
+    // This is only a grouping hint, never a kernel selection or input screen.
+    fn bucket(x: f64) -> usize {
+        usize::from(x >= -0.5) + usize::from(x >= 16.) + usize::from(x >= 512.)
+    }
+
+    fn mixed(xs: &[f64]) -> bool {
+        // Sample adjacent packets so a single outlier or one region transition
+        // cannot select packing on its own.
+        let mut count = 0;
+        for &[a, b, c, d] in xs[..16].as_chunks::<4>().0 {
+            let r = bucket(a);
+            count += usize::from((bucket(b) != r) | (bucket(c) != r) | (bucket(d) != r));
+        }
+        count >= 2
+    }
+
+    // Keep the buffers off the ordinary call's stack.
+    #[inline(never)]
+    fn packed(xs: &[f64], out: &mut [f64]) {
+        const BLOCK: usize = 32;
+        let mut inputs = [[0.; BLOCK]; 4];
+        let mut indices = [[0; BLOCK]; 4];
+        let mut used = [0; 4];
+        let mut values = [0.; BLOCK];
+        let mut flush = |xs: &[f64], positions: &[usize]| {
+            direct(xs, &mut values[..xs.len()]);
+            for (&pos, &y) in positions.iter().zip(&values) {
+                out[pos] = y;
+            }
+        };
+        for (i, &x) in xs.iter().enumerate() {
+            // Special words can share any bucket. The ordinary map screens
+            // each original word, including NaNs, before evaluating a kernel.
+            let r = bucket(x);
+            let n = &mut used[r];
+            inputs[r][*n] = x;
+            indices[r][*n] = i;
+            *n += 1;
+            if *n == BLOCK {
+                flush(&inputs[r], &indices[r]);
+                *n = 0;
+            }
+        }
+        for (j, n) in used.into_iter().enumerate() {
+            if n != 0 {
+                flush(&inputs[j][..n], &indices[j][..n]);
+            }
+        }
+    }
+}
+
 #[inline(always)]
 fn mul<K: Simd>(k: K, a: Dw<K>, b: Dw<K>) -> Dw<K> {
     crate::lanes::mul_dw(k, a, b)

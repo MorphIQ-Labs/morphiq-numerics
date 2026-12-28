@@ -131,6 +131,18 @@ computation returns `RN(exp(x) − 1)` whenever it accepts. Its dependencies
 arithmetic and scaling. A declined test proceeds to stage B, then to §5.2.
 This adds no whole-domain correct-rounding claim to the accurate fallback.
 
+The scalar entry tries these stages first. Their screen excludes NaNs,
+infinities, the saturation intervals and the entire small-argument region.
+`Expm1.expm1_stages_first` proves that returning an accepted word here
+agrees with the §1 entry. A rejection runs the §1 screens and then the
+applicable small or general fallback. Keeping that work separate lets a
+SIMD lane retry the scalar entry without inlining both stages into its loop.
+
+Throughout the stage domain, both `k` and `−k` are in [−1022, 1023].
+The scalar stages form both powers directly from the biased exponent
+(`Expm1Scale.em_pow2_ok`). The §5.2 reduction can reach `k = 1024` and
+retains the subnormal encoding for the inverse power.
+
 ### 5.2. Fallback
 
 **Fast:** [exp]'s reduction and fast path give `Y ≈ 2^(j/128)·e^R`, within

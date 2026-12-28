@@ -8,7 +8,7 @@ use morphiq_numerics_arch::{Simd, read_lane};
 
 use super::tables::{INV_N, POLY_S, S_L1, S_L2, S_L2D, S_L3, S_T, SHIFTER};
 use super::{E_A, E_B, HIGH_21, SPLIT, exp};
-use crate::lanes::{Dw, Kernel, fast_two_sum, lanes_mask, mask_from};
+use crate::lanes::{Cold, Dw, Kernel, cold, fast_two_sum, lanes_mask, mask_from};
 
 /// `exp` as a lane kernel.
 pub(crate) struct Exp;
@@ -33,9 +33,25 @@ impl Kernel for Exp {
         }
         // The scaling: an exact product by 2^k, the value the scalar code
         // forms by adding k to the exponent field (§4; docs/exp.md §7).
-        let mut out = k.store(k.mul(low, reduced.table.scale));
+        let value = k.mul(low, reduced.table.scale);
+        if decided == lanes_mask::<K>() {
+            return k.store(value);
+        }
+        k.store(cold(k, FinishExp { decided }, k.load(x), value))
+    }
+}
+
+// Keep scalar access to the input and result arrays off the vector path.
+// Otherwise a 512-bit load can depend on two narrower stack stores.
+struct FinishExp {
+    decided: u64,
+}
+
+impl Cold for FinishExp {
+    #[inline(always)]
+    fn run<K: Simd>(self, _: K, x: K::Array, mut out: K::Array) -> K::Array {
         for (i, o) in out.as_mut().iter_mut().enumerate() {
-            if decided >> i & 1 == 0 {
+            if self.decided >> i & 1 == 0 {
                 *o = exp(x.as_ref()[i]);
             }
         }

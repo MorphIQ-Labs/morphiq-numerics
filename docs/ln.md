@@ -221,6 +221,16 @@ nine-bit reciprocal-stage cell before normalization; `normalized_cell_index`
 proves that exponent removal cannot change this cell. Subnormal scaling runs
 in a separate cold function so normal inputs do not pay a speculative multiply.
 
+Scalar `ln` selects positive finite normals by the unsigned bit interval
+`[2^52, 2047·2^52)`, proved by `LnEntry.ln_normal_screen`. Outside it, the
+§1 special cases leave only positive subnormals, which retain their scaled
+reduction through refinement. Inside it, the first stage uses the unscaled
+normalizer or the unit shortcut below. Exact one returns positive zero.
+On rejection the scalar entry recomputes the integer reduction for the
+double-word path. This keeps fallback state out of the first stage. The
+scalar call stays out of line so a single undecided SIMD lane can retry
+without duplicating the scalar stage inside the vector loop.
+
 For `1-2^-9 <= x < 1+2^-9`, generated cells 298–300 have reciprocal one and
 both log words zero. The scalar stage uses the exact Sterbenz difference
 `z=x-1`, then the unchanged polynomial and error estimate. Its low word is
