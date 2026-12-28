@@ -29,7 +29,7 @@ below claims more than the named artifact does.
 | Coq re-proof of every certificate, each rewriting hint proved, axioms audited (§7) | **done** (`scripts/write_gappa_proofs.sh`, `check_formal.sh` step 5) |
 | Mutation witnesses | **done** (§7, decision on cargo-mutants): 135 mutants of `asin/mod.rs` and `asin/lanes.rs`, 117 caught, 16 unviable, 1 timed out (counted as detected), 1 equivalent |
 | ARM NEON, SSE2, AVX2+FMA, AVX-512F lanes; `asin_slice` | **done** (`asin/lanes.rs`, [lanes.md](lanes.md)): bit-identical to `asin` on every cascade over the fixture, thresholds, `k/64` shifter edges, the complement, and random encodings; run on NEON, and on x86-64 SSE2 under Rosetta; AVX-512F is CI's SDE job |
-| Same-host performance | At 4,096 elements the dispatched slice on the [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md) achieved 1.68–2.26× the throughput of its scalar loop. The [M1 Pro measurements](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md) predate hardware square-root routing. No external comparison in these runs. |
+| Same-host performance | At 4,096 elements the v0.1.4 dispatched slice on the [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md) achieved 1.68–2.26× the throughput of its scalar loop. See the [paired M1 Pro and Intel measurements](sqrt.md#native-caller-measurements) for the internal square-root comparison and the later all-direct lane change. No external comparison in these runs. |
 
 ## Sources
 

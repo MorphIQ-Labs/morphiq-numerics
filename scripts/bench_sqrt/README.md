@@ -17,7 +17,7 @@ OS, compiler, load, core and sibling placement, frequency limits and samples,
 power state, temperatures and throttle counters. Keep output, including
 unsuccessful attempts, under ignored `target/` through review.
 
-~~~sh
+~~~bash
 set -eu
 mkdir -p target
 out=target/sqrt-v3
@@ -35,6 +35,34 @@ the release from Git, overlays this checkout's `bench-batched` sources
 and builds in a disposable directory. `--roots 0` checks the committed
 digest and dumps all outputs, including the second word of each pair
 and both interval endpoints. All three dumps must match before timing.
+
+## Early-return comparison
+
+The default procedure above compares root implementations in the pinned
+release. To measure the `asin` lane change, keep the hardware root enabled
+on both sides. The optional mode builds v0.1.4 and then overlays only
+`crates/morphiq-numerics/src/asin/lanes.rs` from the current checkout. The
+[recorded results](../../docs/sqrt.md#early-return-for-direct-asin-lanes)
+used Git blob `93ab562644ee6e1bad76529083c8de148223f4ec`. Record the blob
+when repeating on another revision. Use the same native host requirements,
+output checks and sampling procedure as above.
+
+~~~bash
+set -eu
+mkdir -p target
+out=target/asin-v3
+git hash-object crates/morphiq-numerics/src/asin/lanes.rs
+sh scripts/bench_sqrt/build.sh v3 "$out" --early-return
+taskset -c 2 python3 scripts/bench_sqrt/compare.py --early-return \
+    "$out/hardware" "$out/early-return" > "$out/raw.csv" 2> "$out/summary.csv"
+~~~
+
+Substitute `v4` or `arm` and a fresh directory for each additional product.
+Omit `taskset` on macOS. The order is release, early return, early return,
+release. The ratio is release time divided by early-return time. Inspect
+the all-direct branch around the root and division in both binaries.
+The three `asin` slice rows exercise a mixed domain, the complement and
+the series. The other 21 rows control for unrelated changes in the build.
 
 ## Work and scoring
 
@@ -74,7 +102,7 @@ The fast scalar pair inlines into the benchmark. The public integer root
 remains linked even in the hardware binary. A separate GDB run shows the
 first call to its out-of-line symbol on x86. Inlining can hide other calls.
 
-~~~sh
+~~~bash
 for bin in "$out"/{hardware,integer,nostd}; do
     objdump -Cd "$bin" > "$bin.asm"
     symbol=$(nm "$bin" | awk '$3 ~ /morphiq_numerics4sqrt4sqrt$/ {print $3}')
@@ -87,3 +115,55 @@ For a separate cross-target code-generation check, use
 `cargo rustc --release --locked -p morphiq-numerics --lib --target aarch64-unknown-linux-gnu --features simd,std -- --emit=asm`
 and repeat with `--features simd`. Inspect the resulting library assembly
 under each target directory. Native timing requires a native host.
+
+## Link layout diagnostic
+
+The i9 v3 review separately tested whether the `fast_pair_slice` control
+was sensitive to placement. Use the exact candidate checkout and GNU
+assembler on x86-64 Linux. The commands below insert an unused section
+ahead of the code for this experiment only. Inspect the addresses before
+timing. The zero-byte control must reproduce the ordinary candidate text.
+In the recorded build the original `bulk_pairs` offset was 16 modulo 64
+and the candidate offset was 0. The 16-byte shift restored that offset.
+The shift can affect other code as well.
+
+~~~bash
+set -eu
+out=target/asin-v3
+diag="$PWD/$out/layout"
+mkdir "$diag"
+unset CARGO_ENCODED_RUSTFLAGS
+export RUSTFLAGS='-C target-cpu=x86-64-v3'
+for pad in 0 16 32 48; do
+    printf '.section .text.layout_pad,"axR",@progbits\n.space %s, 0\n.section .note.GNU-stack,"",@progbits\n' "$pad" |
+        as -o "$diag/pad-$pad.o" -
+    printf '#!/bin/sh\nexec cc "%s/pad-%s.o" "$@"\n' "$diag" "$pad" > "$diag/link-$pad"
+    chmod +x "$diag/link-$pad"
+    cargo +1.101.0 rustc --locked --release --target-dir "$diag/build" \
+        -p morphiq-numerics-reference --features simd,std --bin bench-batched -- \
+        -C linker-flavor=gcc -C "linker=$diag/link-$pad"
+    cp "$diag/build/release/bench-batched" "$diag/pad-$pad"
+    "$diag/pad-$pad" --roots 0 > "$diag/pad-$pad.bits"
+    cmp "$diag/pad-$pad.bits" "$out/hardware.bits"
+done
+objcopy -O binary --only-section=.text "$out/early-return" "$diag/candidate.text"
+objcopy -O binary --only-section=.text "$diag/pad-0" "$diag/control.text"
+cmp "$diag/candidate.text" "$diag/control.text"
+for bin in "$out/hardware" "$out/early-return" "$diag"/pad-? "$diag"/pad-??; do
+    echo "$bin"
+    nm -SC "$bin" | grep '::fast::random::bulk_pairs$'
+    objdump -Cd "$bin" > "$bin.asm"
+done
+~~~
+
+Check the disassembly, ignoring absolute addresses and relocation offsets.
+If the offsets match the recorded setup, run the separate diagnostic. Keep
+the primary measurements and all controls.
+
+~~~bash
+taskset -c 2 python3 scripts/bench_sqrt/compare.py --early-return \
+    "$out/early-return" "$diag/pad-16" > "$diag/raw.csv" 2> "$diag/summary.csv"
+~~~
+
+For this diagnostic only, `release` labels the unpadded candidate and
+`early_return` labels the relinked candidate. Both use the early return.

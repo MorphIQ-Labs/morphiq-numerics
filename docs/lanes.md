@@ -679,8 +679,10 @@ than it did over the double-word path. On log-uniform arguments, the lanes
 stage H screens out (`|x|` below `2^−46` or from `2^53`) take stage B or the
 fallback, so they gain least.
 
-For `asin`, `asinh` and `atan2`, the [Apple M1 Pro run](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
-predates hardware square-root routing. On an [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md)
+For `asin`, `asinh` and `atan2`, the [original M1 Pro run](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
+predates hardware square-root routing. The [paired native measurements](sqrt.md#native-caller-measurements)
+cover both the routing change and the later `asin` early return on the M1 Pro
+and the i9-10920X. In v0.1.4 on an [Intel i9-10920X](../crates/reference/measurements/asin-asinh-atan2-x86/README.md)
 the dispatched v3 build with `simd,std` reached 1.68–6.20× scalar throughput
 over the nine 4,096-element workloads. One-element calls cost more than
 their scalar loops. The SSE2, AVX2+FMA and AVX-512F builds with `simd`

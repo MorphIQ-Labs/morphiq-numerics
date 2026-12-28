@@ -31,6 +31,22 @@ class RootComparison(TestCase):
             self.assertEqual(float(row["ratio_median"]), 1)
             self.assertEqual(row["inspect"], "1")
 
+    def test_early_return_compares_two_hardware_builds(self):
+        def sample(worker):
+            cost = {"hardware": 3, "early-return": 2}[worker]
+            return [compare.CALLS * cost] * len(compare.BANKS)
+
+        summary = StringIO()
+        with patch.object(compare, "sample", sample):
+            compare.compare("hardware", "early-return", csv.writer(StringIO()),
+                            csv.writer(summary), early_return=True)
+        rows = list(csv.DictReader(StringIO(summary.getvalue())))
+        self.assertEqual([row["bank"] for row in rows], compare.BANKS)
+        for row in rows:
+            self.assertEqual(float(row["release_median"]), 3)
+            self.assertEqual(float(row["early_return_median"]), 2)
+            self.assertEqual(float(row["ratio_median"]), 1.5)
+
     def test_reject_incomplete_or_invalid_worker_output(self):
         rows = [f"{name},1" for name in compare.BANKS]
         for sample in (rows[:-1], rows[::-1], [*rows[:-1], "public_sqrt,0"]):

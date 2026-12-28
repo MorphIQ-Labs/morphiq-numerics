@@ -79,23 +79,24 @@ the hardware path on aarch64 and x86-64
 ### Native caller measurements
 
 On an Intel Core i9-10920X and an Apple M1 Pro the hardware route reduced
-the median time of every measured caller that used it. One M1 Pro control
-got slower in v0.1.4, as explained below. On the Intel host the interval took
-about 10 ns for both endpoints, down from 311–312 ns. The strong normal
-pair gained less than the fast pair because the rest of the strong computation costs more.
+the median time of every workload that needed a root from `exact::sqrt`.
+The M1 Pro series control exposed redundant work in `asin_slice`.
+On the Intel host the interval took about 10 ns for both endpoints,
+down from 311–312 ns. The strong normal pair gained less than the fast
+pair because the rest of the strong computation costs more.
 `Moments2::standard_error` uses the hardware route for its interval and
 still calls public `sqrt` for the central estimate.
 
 The [paired experiment](../scripts/bench_sqrt/README.md) compared v0.1.4
 (`05487767081e03c13908ee90ce21b390409085eb`) against an integer-only
 substitution in the internal helper. Each pair used Rust 1.101.0 release,
-one codegen unit, `simd,std`, and the same target CPU (x86-64-v3 or
-x86-64-v4). Both allow AVX-512F runtime dispatch on this host. Each row
-uses 4,096 elements, including one output pair per normal draw. The signed
+one codegen unit, `simd,std`, and matching target flags. On the Intel
+host, both x86-64-v3 and x86-64-v4 allow AVX-512F runtime dispatch.
+Each row uses 4,096 elements, including one output pair per normal draw. The signed
 `asinh` pool draws from [−8, 8). The other inverse pools match the
 [native inverse-function comparison](../crates/reference/measurements/asin-asinh-atan2-x86/README.md).
 
-Fedora 45, Linux 7.3.9, microcode 0x5003901, 32 KiB L1D and 1 MiB L2 per
+The i9 ran Fedora 45, Linux 7.3.9, microcode 0x5003901, with 32 KiB L1D and 1 MiB L2 per
 core, 19.25 MiB shared L3. CPU 2 was isolated with sibling 14 offline,
 performance governor, min/max 3 GHz and turbo permitted. One-second samples
 showed 3 GHz, package 77–83 °C, one-minute load 47.51–48.90 and no new
@@ -104,7 +105,7 @@ procedure's spread or drift checks.
 
 Each time is a median in ns/result over 21 paired rounds. The last column
 gives the median integer/hardware ratio and its inclusive quartiles.
-Ratios below one favor the integer build. Controls include both series,
+Ratios below one favor the integer build. On x86, controls include both series,
 large `asinh`, `atan2` and the public root. Their variation includes a
 0.6% higher public-root time on v4 and about 5% lower scalar `asin` series
 time on both products. Those paths do not call the internal root on these
@@ -206,25 +207,6 @@ drift checks, so the matrix ran once.
 | `standard_error` | 502.99 | 254.62 | 1.973 [1.954, 1.980] |
 | `public_sqrt` | 118.63 | 118.65 | 1.001 [0.996, 1.007] |
 
-In v0.1.4 `asin_series_slice` is slower with the hardware root (11.24 against
-10.20 ns), although no element of that pool needs a root. LLVM removed the
-branch that skips the root when no lane takes the complement, so `fsqrt.2d`
-ran for every pair. The lane reduction now returns before the root and the
-division when every lane is direct ([lanes.md](lanes.md)), and the branch
-survives in the generated code. On the same host, with the v0.1.4 worker and
-the same paired procedure, that change returned the same bits and gave:
-
-| Caller and pool | v0.1.4 hardware | Early return | Paired ratio [Q1, Q3] |
-|---|---:|---:|---:|
-| `asin_domain_slice` | 21.17 | 18.87 | 1.122 [1.117, 1.131] |
-| `asin_complement_slice` | 31.53 | 31.43 | 1.007 [0.998, 1.012] |
-| `asin_series_slice` | 11.24 | 8.56 | 1.311 [1.302, 1.329] |
-
-The other 21 rows had median ratios from 0.999 to 1.002. Against the integer
-build the series slice took 8.62 against 10.36 ns, a ratio of 1.187
-[1.175, 1.222]. That row alone triggered the spread or drift screen in that
-run. The change has not been timed on x86.
-
 Disassembly showed `fsqrt` in the scalar and slice `asin` and `asinh`, both
 normal-pair families, both interval endpoints and the interval part of
 `Moments2::standard_error`, whose central estimate still calls the integer
@@ -239,6 +221,70 @@ callers. The integer variants and the three builds without `std` emitted
 none. These timings cover only the two hosts named above. The
 [older M1 Pro results](../crates/reference/measurements/asin-asinh-atan2-m1pro/README.md)
 predate the internal hardware route.
+
+### Early return for direct asin lanes
+
+#### M1 Pro
+
+In v0.1.4 `asin_series_slice` is slower with the hardware root (11.24 against
+10.20 ns), although no element of that pool needs a root. LLVM removed the
+branch that skips the root when no lane takes the complement, so `fsqrt.2d`
+ran for every pair. The lane reduction now returns before the root and the
+division when every lane is direct ([lanes.md](lanes.md)), and the branch
+survives in the generated code. The following M1 Pro comparison used
+hardware roots on both sides, the same worker and the same paired procedure. The output bits matched.
+
+| Caller and pool | v0.1.4 hardware | Early return | Paired ratio [Q1, Q3] |
+|---|---:|---:|---:|
+| `asin_domain_slice` | 21.17 | 18.87 | 1.122 [1.117, 1.131] |
+| `asin_complement_slice` | 31.53 | 31.43 | 1.007 [0.998, 1.012] |
+| `asin_series_slice` | 11.24 | 8.56 | 1.311 [1.302, 1.329] |
+
+The other 21 rows had median ratios from 0.999 to 1.002. Against the integer
+build the series slice took 8.62 against 10.36 ns, a ratio of 1.187
+[1.175, 1.222]. That row alone triggered the spread or drift screen in that
+run.
+
+#### Core i9-10920X
+
+The [early-return comparison](../scripts/bench_sqrt/README.md#early-return-comparison)
+held hardware routing fixed and changed only the `asin` lane reduction from
+v0.1.4 to the version in `34a9237`. Both x86 builds retained a branch around
+the packed square root and division in their AVX-512 code. All 24 output
+sets and the committed digest matched the release for each product.
+
+The same i9, compiler, flags, CPU placement and 21-round protocol as above
+gave the following median ns/result and paired release/early-return ratios.
+One-minute load ranged from 32.56 to 33.40, package temperature from
+78 to 89 °C and frequency held at 3 GHz. Neither throttle counter advanced.
+None of the 48 cells triggered the drift or spread checks.
+
+| Target | Caller and pool | Release | Early return | Paired ratio [Q1, Q3] |
+|---|---|---:|---:|---:|
+| v3 | `asin_domain_slice` | 28.71 | 28.64 | 1.002 [1.001, 1.004] |
+| v3 | `asin_complement_slice` | 46.49 | 46.61 | 0.99784 [0.99611, 1.00041] |
+| v3 | `asin_series_slice` | 15.29 | 14.03 | 1.090 [1.088, 1.092] |
+| v3 | `fast_pair_slice` | 19.27 | 20.57 | 0.937 [0.932, 0.941] |
+| v4 | `asin_domain_slice` | 26.54 | 25.96 | 1.022 [1.017, 1.024] |
+| v4 | `asin_complement_slice` | 40.56 | 40.29 | 1.006 [1.003, 1.007] |
+| v4 | `asin_series_slice` | 12.61 | 11.35 | 1.111 [1.109, 1.112] |
+| v4 | `fast_pair_slice` | 11.12 | 11.12 | 1.000 [0.997, 1.005] |
+
+The series improved on both products. The v3 complement interval spans
+one. Among the 20 other controls, median ratios ranged from 0.988 to 1.005
+on v3 and 0.998 to 1.001 on v4.
+
+The v3 fast normal-pair slice took 6.7% longer in this executable. The
+`bulk_pairs` loop moved by 48 bytes and its instructions matched after
+normalizing addresses and relocations. In a separate [link layout
+diagnostic](../scripts/bench_sqrt/README.md#link-layout-diagnostic), shifting
+the candidate's code by 16 bytes restored the loop's original offset modulo
+64. The slice went from 20.56 to 19.32 ns/pair (1.065 [1.061, 1.069]),
+while the `asin` series went from 14.02 to 14.06 ns/value. The diagnostic
+used the same host and protocol at 3 GHz, load 33.18–33.80 and 76–81 °C
+with unchanged throttle counts. It demonstrates sensitivity to code placement
+in this build. The primary comparison retains the slower result. Production
+builds include no padding for this experiment.
 
 ## Proof
 

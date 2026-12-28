@@ -2,8 +2,8 @@
 
 > **Historical measurements.** These rows predate internal hardware
 > square-root routing and are superseded for current implementation
-> comparisons. The [paired Intel measurements](../../../../docs/sqrt.md#native-caller-measurements)
-> cover a different host. No current M1 Pro timing is inferred.
+> comparisons. See the [paired M1 Pro and Intel measurements](../../../../docs/sqrt.md#native-caller-measurements)
+> and the [direct-lane comparison](../../../../docs/sqrt.md#early-return-for-direct-asin-lanes).
 
 Same-host timing of a loop of the scalar function against `asin_slice`,
 `asinh_slice` and `atan2_slice` (paired arguments for `atan2`), by

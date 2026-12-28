@@ -43,10 +43,10 @@ def score(rounds):
         yield [name, *[f"{v:.5f}" for v in values], int(inspect)]
 
 
-def compare(integer, hardware, raw, summary):
-    if integer == hardware:
+def compare(baseline, candidate, raw, summary, *, early_return=False):
+    if baseline == candidate:
         raise ValueError("supply two distinct workers")
-    order = integer, hardware, hardware, integer
+    order = baseline, candidate, candidate, baseline
     for worker in order:
         sample(worker)
     rounds = []
@@ -60,14 +60,18 @@ def compare(integer, hardware, raw, summary):
         sys.stdout.flush()
         rounds.append([((a + d) / (2 * CALLS), (b + c) / (2 * CALLS), (a + d) / (b + c))
                        for a, b, c, d in zip(*samples, strict=True)])
-    summary.writerow(["bank", *[f"{arm}_{q}" for arm in ("integer", "hardware", "ratio")
+    arms = ("release", "early_return") if early_return else ("integer", "hardware")
+    summary.writerow(["bank", *[f"{arm}_{q}" for arm in (*arms, "ratio")
                                for q in ("q1", "median", "q3")], "inspect"])
     summary.writerows(score(rounds))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("integer")
-    parser.add_argument("hardware")
+    parser.add_argument("--early-return", action="store_true",
+                        help="label the two hardware workers release and early_return")
+    parser.add_argument("baseline", help="integer worker, or release hardware with --early-return")
+    parser.add_argument("candidate", help="hardware worker, or updated asin with --early-return")
     args = parser.parse_args()
-    compare(args.integer, args.hardware, csv.writer(sys.stdout), csv.writer(sys.stderr))
+    compare(args.baseline, args.candidate, csv.writer(sys.stdout), csv.writer(sys.stderr),
+            early_return=args.early_return)
