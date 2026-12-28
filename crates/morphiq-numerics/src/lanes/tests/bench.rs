@@ -35,6 +35,8 @@
 //! `1,…,17,32,64,256,4096,65536`); `MORPHIQ_LANES_BENCH_ROUNDS` (default 11);
 //! `MORPHIQ_LANES_BENCH_MS`, each sample's minimum milliseconds (default 2).
 
+mod stages;
+
 use core::hint::black_box;
 use std::string::String;
 use std::time::Instant;
@@ -59,6 +61,14 @@ const SEARCH: u64 = 1 << 27;
 
 pub(crate) type Path = fn(f64) -> (&'static str, f64);
 type Batched = fn(&[f64], &mut [f64]);
+
+pub(crate) const ERFCX_TABLE: Draw = Draw::Uniform(-0.5, 16.5);
+pub(crate) const ASYMPTOTIC: Draw = Draw::Uniform(16.0, 496.0);
+pub(crate) const LN_COMMON: Draw = Draw::Uniform(0.5, 1.5);
+pub(crate) const PRICING: Draw = Draw::Uniform(-5.0, 35.0);
+pub(crate) const REFLECTION: Draw = Draw::Uniform(-5.0, 4.5);
+pub(crate) const RATIOS: Draw = Draw::Uniform(0.99, 0.02);
+pub(crate) const DISCOUNT: Draw = Draw::Uniform(-30.0, 30.0);
 
 /// How a workload's arguments are drawn.
 #[derive(Clone, Copy)]

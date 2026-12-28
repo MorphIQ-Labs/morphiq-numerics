@@ -173,7 +173,9 @@ fn decided_by(x: f64) -> (&'static str, f64) {
 #[test]
 #[ignore = "same-host release-mode measurement; no timing assertions"]
 fn native_performance() {
-    use crate::lanes::tests::bench::{Draw, function, tables};
+    use crate::lanes::tests::bench::{
+        ASYMPTOTIC, Draw, ERFCX_TABLE, PRICING, REFLECTION, function, tables,
+    };
     use core::mem::size_of_val;
     tables(&[
         ("erfcx::tables::T", size_of_val(&super::tables::T)),
@@ -208,14 +210,15 @@ fn native_performance() {
         Draw::Bits(0x7fc2_0dd7_5042_9b6e, 0x002d_f228_afbd_6491),
         Draw::Values(&ERFCX_SCREENED),
     ];
-    static ERFCX_TABLE: Draw = Draw::Uniform(-0.5, 16.5);
     function::<super::lanes::Erfcx>(
         "erfcx",
         decided_by,
         &[
             ("table", ERFCX_TABLE),
+            ("pricing", PRICING),
+            ("reflection", REFLECTION),
             ("positive_common", Draw::Uniform(0.0, 6.0)),
-            ("asymptotic", Draw::Uniform(16.0, 496.0)),
+            ("asymptotic", ASYMPTOTIC),
             ("reciprocal", Draw::Uniform(512.0, 4096.0)),
             ("negative", Draw::Uniform(-26.6, 26.1)),
             (
