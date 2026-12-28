@@ -1,10 +1,154 @@
 # Strong scalar stages, elementary functions and mixed erfcx slices
 
-Run locally on an isolated core with its SMT sibling offline. Record CPU,
+On Linux use an isolated core with its SMT sibling offline. Record CPU,
 frequency policy, temperature, throttling, host load, OS, compiler, flags,
 source revisions and binary hashes alongside every attempt under `target/`.
 These diagnostics rank experiments. They establish neither a speed target nor
 an accuracy bound.
+
+## Native Apple Silicon integration comparison
+
+Run from a clean checkout in one native Bash session with Git, Xcode
+Command Line Tools, the repository Rust toolchain and Python 3.10 or later.
+Set `base` to the full baseline commit named in the handoff. Both that commit
+and HEAD must be available locally. Use AC power with Low Power Mode off.
+Stop other builds and benchmarks. macOS chooses core placement.
+
+### Build and compare bits
+
+The two release builds use `simd,std`, default native target flags and
+distinct Rust metadata to link them into the same process. The drivers
+use Rust 2024 and `-O`. The build script archives committed Cargo inputs
+and crates, keeping the same driver for both revisions. Run the public
+digest and require NEON and scalar in the candidate's lane tests.
+
+~~~bash
+set -euo pipefail
+test "$(uname -s)/$(uname -m)" = Darwin/arm64
+test "$(sysctl -in sysctl.proc_translated || true)" != 1
+rustc -vV | grep '^host: aarch64-apple-darwin$'
+python3 -c 'import sys; assert sys.version_info >= (3, 10)'
+test -z "$(git status --porcelain)"
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+mkdir -p target
+run=$(mktemp -d "$PWD/target/strong-arm.XXXXXXXX")
+echo "Retain $run"
+out="$run/workers"
+python3 -B -m unittest discover -s scripts/bench_strong
+bash scripts/bench_strong/build_pair.sh "$base" "$out" > "$run/build.log" 2>&1
+cat "$out/revisions.txt" "$out/compiler.txt"
+export MORPHIQ_REQUIRE_BACKENDS=neon,scalar
+cargo test --locked --release -p morphiq-numerics --all-features --lib \
+    > "$run/tests.log" 2>&1
+cargo test --locked -p morphiq-numerics-reference --test determinism --features simd,std \
+    > "$run/digest.log" 2>&1
+for suite in log_norm_cdf ln expm1 exp; do
+    "$out/elementary" "$suite" --check > "$out/$suite.bits"
+done
+"$out/erfcx" --check > "$out/erfcx.bits"
+(cd "$out" && shasum -a 256 elementary erfcx *.bits) | tee "$run/hashes.txt"
+~~~
+
+Each preflight compares the two revisions bit for bit. It dumps the
+deterministic inputs, scalar and slice outputs and final chain results
+in hexadecimal. Match all five `.bits` hashes against the handoff before
+timing. Executable hashes identify the local binaries and vary by host.
+Preserve the logs and stop on any mismatch.
+
+### Collect stage counts and inspect code
+
+Run this separately from the paired timings. The candidate's native
+tests check scalar, public dispatch and forced NEON bits. Keep the
+`path` rows, including accurate-path counts, and report the selected
+workloads. These tests also exercise independent lane controls. Their
+one-round times do not enter the paired comparison. Inspect the actual
+callers for the reduction, spills, retries and short-slice remainders.
+
+~~~bash
+export MORPHIQ_LANES_BENCH_ROUNDS=1 MORPHIQ_LANES_BENCH_MS=1
+export MORPHIQ_LANES_BENCH_LENGTHS=1,8,13,4096
+export MORPHIQ_LANES_BENCH_FUNCTIONS=log_norm_cdf,erfcx,ln,exp,expm1
+export MORPHIQ_LANES_BENCH_WORKLOADS=tiny,tiny_mixed,central,ordinary,negative_ordinary,negative_tail,positive_tail,mixed,pricing,table,common,ratios,broad,small,domain
+cargo test --locked --release -p morphiq-numerics --all-features --lib -- \
+    --exact --ignored --nocapture --test-threads=1 \
+    lanes::tests::bench::native_performance_normal \
+    {erfcx,ln,exp,expm1}::tests::native_performance > "$run/stages.log" 2>&1
+for suite in log_norm_cdf erfcx ln exp expm1; do
+    grep "^path,$suite," "$run/stages.log" > "$run/$suite.paths"
+done
+for worker in elementary erfcx; do
+    xcrun otool -tvV "$out/$worker" > "$run/$worker.asm"
+done
+~~~
+
+### Time the paired builds
+
+Record the host, cache sizes, power state and load. Let the host cool.
+Record frequency, temperature, thermal warnings and contention before
+and after, explicitly identifying unavailable telemetry.
+
+~~~bash
+{
+    sw_vers
+    uname -srm
+    sysctl -n machdep.cpu.brand_string
+    sysctl -a | grep -E '^hw\.(perflevel[0-9]+\.)?l[123].*cachesize' || echo 'Cache sizes unavailable'
+} > "$run/host.txt"
+record_conditions() {
+    date -u
+    uptime
+    pmset -g batt
+    pmset -g therm || echo 'Thermal status unavailable'
+}
+measure_strong_pair() {
+    local attempt="$run/$1" suite
+    mkdir "$attempt"
+    record_conditions > "$attempt/before.txt"
+    for suite in log_norm_cdf ln expm1 exp; do
+        "$out/elementary" "$suite" > "$attempt/$suite.csv"
+    done
+    "$out/erfcx" > "$attempt/erfcx.csv"
+    record_conditions > "$attempt/after.txt"
+    python3 scripts/bench_strong/summarize_pair.py "$attempt" > "$attempt/summary.csv"
+    cat "$attempt/summary.csv"
+}
+measure_strong_pair first
+~~~
+
+The drivers check bits again before each cell. Round zero warms up.
+Eleven measured rounds alternate baseline and candidate order. The report
+gives median ns/value for each build, then the quartiles of paired
+candidate/baseline ratios and their relative IQR in percent. A ratio below
+one favors the candidate. Use Python's exclusive quartiles. For short
+slices, multiply the difference in ns/value by the length to get ns/call.
+For erfcx the interface column gives the slice length and the values
+column gives the number processed per pass. Log-CDF uses the eight named
+native pools, four passes of 4,096 for scalar, chain and full slices, and
+floor(16,384 / length) passes over each short prefix. The chain feeds
+the previous result's low bit into the next argument.
+
+For the ARM integration screen, use these primary comparisons.
+
+- For central and ordinary negative log-CDF, seek a reduction of at
+  least 5% on each full scalar, slice and chain workload.
+- For scalar ln on common and ratio inputs and scalar expm1 on common
+  inputs, seek a reduction of at least 10% on each. Flag any increase
+  above 5% on the corresponding chains.
+- For exp, review full common and broad slices and their short prefixes
+  for extra cost on two-lane NEON. The v4 speed target applies only to
+  x86. The erfcx grouping path is x86-only, so treat its ARM rows as
+  unchanged controls.
+
+Investigate any other increase above both 5% and 0.5 ns/value, using
+2 ns/call in place of 0.5 ns/value for lengths 1, 8 and 13. Review each
+primary independently. A missed target stays open for attribution before
+integration. Report every cell. Flag relative IQR above 5% as inconclusive. If a
+primary cell is inconclusive or the host throttles, inspect conditions,
+then use `measure_strong_pair repeat` once for the complete matrix.
+Retain both attempts separately, including slower controls. Keep all
+raw outputs under the ignored run directory through review. The paired
+results describe the combined change on the measured host. They cannot
+attribute a cost to an individual commit or establish consumer parity.
 
 ## Public calls and scalar stages
 

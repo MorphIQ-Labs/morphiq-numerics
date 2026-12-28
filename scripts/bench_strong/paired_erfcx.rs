@@ -52,6 +52,7 @@ fn bank(name: &str) -> Vec<f64> {
 }
 
 fn main() {
+    let check = std::env::args().nth(1).as_deref() == Some("--check");
     let modes = [before::normal::erfcx_slice, after::normal::erfcx_slice];
     for name in [
         "pricing",
@@ -89,6 +90,13 @@ fn main() {
                         .eq(scalar[..len].iter().copied()),
                     "{name} {n}"
                 );
+            }
+            if check {
+                println!("{name},{n},{len}");
+                for (x, y) in xs.iter().zip(&out) {
+                    println!("{:016x} {:016x}", x.to_bits(), y.to_bits());
+                }
+                continue;
             }
             for round in 0..=11 {
                 for j in 0..2 {

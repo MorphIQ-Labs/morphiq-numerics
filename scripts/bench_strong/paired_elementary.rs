@@ -41,6 +41,8 @@ fn bank(name: &str) -> Vec<f64> {
             }
             let bits = rng.next_u64();
             let u = unit_closed_open(bits);
+            // The same eight pools as native_performance_normal.
+            const TINY: f64 = f64::from_bits(0x3de0_0000_0000_0000);
             match name {
                 "expm1/common" | "exp/common" => -30.0 + 30.0 * u,
                 "expm1/domain" => -37.4 + 746.4 * u,
@@ -77,7 +79,20 @@ fn bank(name: &str) -> Vec<f64> {
                     _ => unreachable!(),
                 },
                 "exp/broad" => -700. + 1400. * u,
+                "log_norm_cdf/tiny" => -0.5 * TINY + TINY * u,
+                "log_norm_cdf/tiny_mixed" if i % 2 == 0 => -0.5 * TINY + TINY * u,
+                "log_norm_cdf/tiny_mixed" | "log_norm_cdf/central" => -0.5 + u,
                 "log_norm_cdf/ordinary" => -5. + 10. * u,
+                "log_norm_cdf/negative_ordinary" => -8. + 8. * u,
+                "log_norm_cdf/negative_tail" => -36. + 28. * u,
+                "log_norm_cdf/positive_tail" => 8. + 28. * u,
+                "log_norm_cdf/mixed" => match i % 5 {
+                    0 => -0.5 + u,
+                    1 => -3. + 3. * u,
+                    2 => 6. * u,
+                    3 => -36. + 28. * u,
+                    _ => 20. * u,
+                },
                 "norm_inv/tail" => 0.01 * u,
                 "asinh/large" => 1e25 + 1e50 * u,
                 "ln/common" | "log2/common" | "log10/common" | "fast_ln/common" => 0.5 + 1.5 * u,
@@ -113,6 +128,17 @@ fn compare(name: &str, mode: &str, xs: &[f64], ops: [Apply; 2], passes: u32) {
         a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()),
         "{name} {mode}"
     );
+    if std::env::args().nth(2).as_deref() == Some("--check") {
+        println!("{name},{mode},{}", xs.len());
+        for x in xs {
+            println!("{:016x}", x.to_bits());
+        }
+        // The dependency chain only stores its final result.
+        for y in &a[..if mode == "chain" { 1 } else { a.len() }] {
+            println!("{:016x}", y.to_bits());
+        }
+        return;
+    }
     let mut ys = a;
     for round in 0..=11 {
         for j in 0..2 {
@@ -139,12 +165,24 @@ const LN: &[&str] = &[
 const EXPM1: &[&str] = &["expm1/common", "expm1/small", "expm1/domain"];
 
 fn main() {
-    let primitive = std::env::args().nth(1).expect("expected ln, exp or expm1");
+    let primitive = std::env::args()
+        .nth(1)
+        .expect("expected ln, exp, expm1 or log_norm_cdf");
     let banks = match primitive.as_str() {
+        "log_norm_cdf" => &[
+            "log_norm_cdf/tiny",
+            "log_norm_cdf/tiny_mixed",
+            "log_norm_cdf/central",
+            "log_norm_cdf/ordinary",
+            "log_norm_cdf/negative_ordinary",
+            "log_norm_cdf/negative_tail",
+            "log_norm_cdf/positive_tail",
+            "log_norm_cdf/mixed",
+        ][..],
         "exp" => &["exp/common", "exp/broad"][..],
         "ln" => LN,
         "expm1" => EXPM1,
-        _ => panic!("expected ln, exp or expm1"),
+        _ => panic!("unknown primitive {primitive}"),
     };
     #[cfg(emit_inputs)]
     for name in banks {
@@ -161,11 +199,16 @@ fn run(primitive: &str, banks: &[&str]) {
     use after::elementary as new;
     use before::elementary as old;
     macro_rules! measure {
-        ($name:expr,$f:ident,$slice:ident) => {{
+        ($name:expr,$f:ident,$slice:ident) => {
+            measure!($name, elementary, $f, $slice)
+        };
+        ($name:expr,$module:ident,$f:ident,$slice:ident) => {{
             let name = $name;
             let xs = bank(name);
             let passes = if name.ends_with("close_to_one") {
                 1
+            } else if name.starts_with("log_norm_cdf/") {
+                4
             } else {
                 64
             };
@@ -173,17 +216,29 @@ fn run(primitive: &str, banks: &[&str]) {
                 name,
                 "scalar",
                 &xs,
-                [|x, y| scalar(x, y, old::$f), |x, y| scalar(x, y, new::$f)],
+                [
+                    |x, y| scalar(x, y, before::$module::$f),
+                    |x, y| scalar(x, y, after::$module::$f),
+                ],
                 passes,
             );
             compare(
                 name,
                 "chain",
                 &xs,
-                [|x, y| chain(x, y, old::$f), |x, y| chain(x, y, new::$f)],
+                [
+                    |x, y| chain(x, y, before::$module::$f),
+                    |x, y| chain(x, y, after::$module::$f),
+                ],
                 passes,
             );
-            compare(name, "slice", &xs, [old::$slice, new::$slice], passes);
+            compare(
+                name,
+                "slice",
+                &xs,
+                [before::$module::$slice, after::$module::$slice],
+                passes,
+            );
         }};
     }
     macro_rules! control {
@@ -196,6 +251,25 @@ fn run(primitive: &str, banks: &[&str]) {
                 $passes,
             )
         };
+    }
+    if primitive == "log_norm_cdf" {
+        for &name in banks {
+            measure!(name, normal, log_norm_cdf, log_norm_cdf_slice);
+            let xs = bank(name);
+            for n in [1, 8, 13] {
+                compare(
+                    name,
+                    &format!("slice{n}"),
+                    &xs[..n],
+                    [
+                        before::normal::log_norm_cdf_slice,
+                        after::normal::log_norm_cdf_slice,
+                    ],
+                    (4 * N / n) as u32,
+                );
+            }
+        }
+        return;
     }
     control!("ln_1p/control", old::ln_1p, new::ln_1p, 64);
     if primitive == "exp" {
