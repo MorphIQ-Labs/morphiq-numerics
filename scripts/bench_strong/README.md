@@ -144,13 +144,13 @@ allow up to 5% or 2 ns/call. Use the remaining lengths, special values,
 subnormal outputs and random bit patterns as diagnostics. The separate
 `native_performance` fallback bank exercises inputs requiring refinement.
 
-## Paired strong ln and expm1
+## Paired strong ln, expm1 and exp
 
 Use the paired build above with `paired_elementary.rs` in place of
-`paired_erfcx.rs`. Set `primitive=ln` or `primitive=expm1` and pass
+`paired_erfcx.rs`. Set `primitive` to `ln`, `expm1` or `exp` and pass
 `"$primitive"` to each binary as its only argument.
 Keep the two metadata strings distinct, including when reusing a baseline
-build. Compare to the parent of the relevant scalar entry change. The output
+build. Compare to the parent of the relevant kernel change. The output
 columns are bank, interface, round, build, nanoseconds, passes and inputs per pass.
 Each bank has 4,096 words. The driver checks every scalar and slice output
 and the final dependent result against the baseline before timing. The chain
@@ -177,6 +177,25 @@ for spills, stage calls, repeated scalar retries and subnormal power
 construction. Use the native harness with function `expm1` and workloads
 `common,small,domain,mixed,screened,fallback,fallback_small`.
 
+For exp, compare 4,096-element discount and broad slices on the same
+AVX-512 host. Require at least 15% less median paired time on each v4
+bank and a v4 cost no more than 5% or 0.25 ns/value above v3. Flag costs
+above both 5% and 0.5 ns/value for v3 and AVX2 discount and broad slices,
+all unit, domain and mixed slices, and scalar controls. The short slice
+modes use prefixes of each bank. At lengths 1, 8 and 13 allow 5% or
+2 ns **per call**, computing time as nanoseconds divided by passes.
+Inspect length 64, screened and subnormal banks separately. The native
+harness adds a forced fallback bank. Run it with function `exp` and workloads
+`common,broad,unit,domain,mixed,subnormal,screened,fallback`. Check exp2
+and expm1 slices on the same discount inputs for changes to shared code.
+
+If forcing a narrow backend across the entire slice shows a cost, measure
+the public cascade separately. For a second paired run, replace the
+`[1, 8, 13, 64]` length list with `1..=17` in a copy of the driver. Apply
+the short-slice rule above to each prefix. On an AVX-512 host with runtime
+detection, a slice uses at most one four-lane and one two-lane chunk.
+On an AVX2-only build, four-lane throughput matters across the whole slice.
+
 ### Comparable scalar reference
 
 On Linux x86-64, set `core` to the clean CORE-MATH checkout pinned in
@@ -184,7 +203,7 @@ On Linux x86-64, set `core` to the clean CORE-MATH checkout pinned in
 directory and CPU as the paired run. Use the existing C ABI wrapper and
 timer so both scalar implementations are called through function pointers.
 Also run this section with `primitive=exp` for the discount and broad
-controls. Only the reference comparison accepts this setting.
+controls.
 
 ```sh
 test "$(git -C "$core" rev-parse HEAD)" = c7100a07428584639defdd64409e3621884c362b
@@ -235,3 +254,43 @@ adds `previous - previous` to each input. Its 100 warm-up passes precede
 each 64-pass sample. Use the same paired analysis within this interface.
 The slice comparison uses a scalar reference loop and cannot establish
 vector competitor parity.
+
+### Fixed-work exp slice counters
+
+Use the exp reference section's `v3.words` input and strong wrappers.
+For each revision, compile one counter executable per ISA from the
+repository root. Use a fresh output directory per revision. The driver
+calls the benchmark's C ABI wrapper once per 4,096-element slice. The
+wrapper is in a separate shared library. Use the same build flags and
+host settings as in the reference experiment above.
+
+```sh
+for isa in v3 v4; do
+  cc -std=c11 -O3 -Wall -Wextra scripts/bench_strong/profile_exp.c \
+    "$ref/$isa.so" -o "$ref/$isa.prof"
+done
+for round in {1..5}; do
+  order="v3 v4"
+  if ((round % 2 == 0)); then order="v4 v3"; fi
+  for bank in common broad; do
+    for isa in $order; do
+      path="$ref/$isa-$bank-$round"
+      awk -v n="exp/$bank" '$1==n {print $2}' "$ref/v3.words" | \
+        taskset -c "$cpu" perf stat --no-big-num -x ';' \
+        -e cycles:u,instructions:u,branches:u,branch-misses:u,ld_blocks.store_forward:u \
+        -- "$ref/$isa.prof" > "$path.bits" 2> "$path.stat"
+      cmp "$path.bits" "$ref/v3-$bank-1.bits"
+    done
+  done
+done
+```
+
+Compare the output words to the same bank on the baseline as well.
+Normalize user-mode counts by 8,192 × 4,096. They include process startup
+and input conversion. Reject multiplexed counts. Report median and
+interquartile range and treat spread over 5% as inconclusive. Use the
+paired harness for timing decisions. Inspect `exp_slice` and any separate
+`avx512_run` chunk loop in both shared libraries with `nm -SC` and
+`objdump -C -d`. Look for a wide vector load immediately following narrower
+stores to the same stack region. The blocked-load event is specific to
+the i9-10920X measurement setup.

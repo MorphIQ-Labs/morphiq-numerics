@@ -176,6 +176,12 @@ Per lane, as `exp` and `Stages::of` write them ([exp.md](exp.md) §3–§7):
    `T_j`'s low 32 bits included, and its test, when a lane in the chunk is
    undecided by stage A; a select takes stage B's result on those lanes.
 5. **The scaling** by `2^k` in lanes.
+6. **Scalar completion.** A full decision mask returns the scaled vector
+   directly. Every in-range bit is then set (`LaneStaged.lanes_mask_bit`).
+   Otherwise the kernel passes the input and result vectors to the cold
+   path (§7), which replaces only lanes with a clear decision bit. This
+   keeps per-lane array access out of the common loop. The selection is
+   the one proved by `LaneExp.exp_lanes_ok`.
 
 **The test and the scaling, written differently, return the same bits.**
 `exp`'s test compares `low = RN(y + RN(l − E))` with `high = RN(y + RN(l + E))`

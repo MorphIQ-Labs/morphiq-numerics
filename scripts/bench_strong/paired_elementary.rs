@@ -21,10 +21,23 @@ fn bank(name: &str) -> Vec<f64> {
         f64::MIN_POSITIVE,
     ];
     let screened = [f64::NAN, f64::INFINITY, -40.0, 710.0, 1e-300, 0.0];
+    let exp_screened = [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        709.79,
+        710.,
+        1000.,
+        -746.,
+        -1000.,
+    ];
     (0..N)
         .map(|i| {
             if name == "expm1/mixed" && i % 4 == 2 {
                 return screened[(i / 4) % screened.len()];
+            }
+            if name == "exp/mixed" && i % 4 == 2 {
+                return exp_screened[(i / 4) % exp_screened.len()];
             }
             let bits = rng.next_u64();
             let u = unit_closed_open(bits);
@@ -53,6 +66,16 @@ fn bank(name: &str) -> Vec<f64> {
                     }
                 }
                 "ln_1p/control" => -0.9 + 10.9 * u,
+                "exp/screened" => exp_screened[i % exp_screened.len()],
+                "exp/domain" => -745. + 1454. * u,
+                "exp/unit" => -1. + 2. * u,
+                "exp/subnormal" => -745. + 36.6 * u,
+                "exp/mixed" => match i % 4 {
+                    0 => -30. + 30. * u,
+                    1 => -745. + 1454. * u,
+                    3 => -745. + 36.6 * u,
+                    _ => unreachable!(),
+                },
                 "exp/broad" => -700. + 1400. * u,
                 "log_norm_cdf/ordinary" => -5. + 10. * u,
                 "norm_inv/tail" => 0.01 * u,
@@ -82,7 +105,7 @@ fn chain(xs: &[f64], ys: &mut [f64], f: impl Fn(f64) -> f64) {
 
 fn compare(name: &str, mode: &str, xs: &[f64], ops: [Apply; 2], passes: u32) {
     let [a, b] = ops.map(|op| {
-        let mut ys = vec![0.; N];
+        let mut ys = vec![0.; xs.len()];
         op(xs, &mut ys);
         ys
     });
@@ -101,7 +124,7 @@ fn compare(name: &str, mode: &str, xs: &[f64], ops: [Apply; 2], passes: u32) {
                 black_box(&ys);
             }
             let ns = start.elapsed().as_nanos();
-            println!("{name},{mode},{round},{m},{ns},{passes},{N}");
+            println!("{name},{mode},{round},{m},{ns},{passes},{}", xs.len());
         }
     }
 }
@@ -116,13 +139,12 @@ const LN: &[&str] = &[
 const EXPM1: &[&str] = &["expm1/common", "expm1/small", "expm1/domain"];
 
 fn main() {
-    let primitive = std::env::args().nth(1).expect("expected ln or expm1");
+    let primitive = std::env::args().nth(1).expect("expected ln, exp or expm1");
     let banks = match primitive.as_str() {
-        #[cfg(emit_inputs)]
         "exp" => &["exp/common", "exp/broad"][..],
         "ln" => LN,
         "expm1" => EXPM1,
-        _ => panic!("expected ln or expm1"),
+        _ => panic!("expected ln, exp or expm1"),
     };
     #[cfg(emit_inputs)]
     for name in banks {
@@ -176,6 +198,57 @@ fn run(primitive: &str, banks: &[&str]) {
         };
     }
     control!("ln_1p/control", old::ln_1p, new::ln_1p, 64);
+    if primitive == "exp" {
+        for &name in banks {
+            measure!(name, exp, exp_slice);
+            let xs = bank(name);
+            for n in [1, 8, 13, 64] {
+                compare(
+                    name,
+                    &format!("slice{n}"),
+                    &xs[..n],
+                    [old::exp_slice, new::exp_slice],
+                    (65536 / n) as u32,
+                );
+            }
+        }
+        for name in [
+            "exp/unit",
+            "exp/domain",
+            "exp/mixed",
+            "exp/subnormal",
+            "exp/screened",
+        ] {
+            let passes = match name {
+                "exp/subnormal" => 2,
+                "exp/mixed" => 8,
+                _ => 32,
+            };
+            compare(
+                name,
+                "slice",
+                &bank(name),
+                [old::exp_slice, new::exp_slice],
+                passes,
+            );
+        }
+        let common = bank("exp/common");
+        compare(
+            "exp2/control",
+            "slice",
+            &common,
+            [old::exp2_slice, new::exp2_slice],
+            64,
+        );
+        compare(
+            "expm1/control",
+            "slice",
+            &common,
+            [old::expm1_slice, new::expm1_slice],
+            64,
+        );
+        return;
+    }
     control!("exp/broad", old::exp, new::exp, 64);
     if primitive == "expm1" {
         for &name in banks.iter().chain(&["expm1/mixed", "expm1/screened"]) {
