@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 out=$(realpath "${1:?empty evidence directory}")
+candidate=${2:-inline}
+features=()
+case $candidate in
+    inline) ;;
+    interior) features=(--features simd,std) ;;
+    *) echo "expected inline or interior" >&2; exit 1 ;;
+esac
 cpu=2
 taskset -c "$cpu" true
 mkdir lib
@@ -25,12 +32,15 @@ case $(uname -m) in
 esac
 export PYTHONDONTWRITEBYTECODE=1
 source_file=lib/crates/morphiq-numerics/src/linalg/tridiagonal.rs
-for side in original inline; do
-    if [[ $side == inline ]]; then
+for side in original "$candidate"; do
+    if [[ $side == "$candidate" ]]; then
         cp tridiagonal.rs "$source_file"
+        if [[ $side == interior ]]; then
+            cp lanes.rs "${source_file%.rs}/lanes.rs"
+        fi
     fi
-    (cd lib && cargo +1.101.0 build --locked --release --lib -p morphiq-numerics -j 3)
-    sha256sum "$source_file" >> "$out/sources.txt"
+    (cd lib && cargo +1.101.0 build --locked --release --lib -p morphiq-numerics -j 3 "${features[@]}")
+    sha256sum "$source_file" "${source_file%.rs}/lanes.rs" >> "$out/sources.txt"
     arch=$(find lib/target/release/build/morphiq-numerics-arch -name out -type d -print -quit)
     for file in obstacle check; do
         bin="$out/$side"
@@ -41,14 +51,25 @@ for side in original inline; do
     done
     "$out/check-$side" > "$out/$side.bits"
     objdump -Cd --no-show-raw-insn "$out/$side" |
-        awk '/^[0-9a-f]+ </{found=($0 ~ /::(outside_bound|check_complementarity)>:/)} found{print}' \
+        awk '/^[0-9a-f]+ </{found=($0 ~ /tridiagonal.*(Interior|check_long_sweep|outside_bound|check_row|check_complementarity|solve_obstacle_into)/)} found{print}' \
         > "$out/$side.asm"
     nm -CS "$out/$side" |
-        grep -E '::(check_complementarity|outside_bound|solve_obstacle_policy_into|solve_obstacle_into)$' \
+        grep -E 'tridiagonal.*(Interior|check_long_sweep|check_row|check_complementarity|outside_bound|solve_obstacle_policy_into|solve_obstacle_into)' \
         > "$out/$side.symbols"
 done
-cmp "$out/inline.bits" "$out/original.bits"
-test "$(wc -l < "$out/inline.bits")" -eq 3072
+if [[ $candidate == interior ]]; then
+    case $(uname -m) in
+        x86_64) packed='vmulpd.*%(ymm|zmm)'; fused='vf(n?m)(add|sub)' ;;
+        aarch64) packed='fmul[[:space:]]+v[0-9]+[.]2d'; fused='f(mla|mls|n?madd|n?msub)' ;;
+    esac
+    grep -Eq "$packed" "$out/$candidate.asm" || { echo 'missing packed row multiply' >&2; exit 1; }
+    if grep -Eq "$fused" "$out/$candidate.asm"; then
+        echo 'unexpected fused operation' >&2
+        exit 1
+    fi
+fi
+cmp "$out/$candidate.bits" "$out/original.bits"
+test "$(wc -l < "$out/$candidate.bits")" -eq 3072
 
 snapshot() {
     date -u
@@ -61,7 +82,7 @@ snapshot() {
     done
 }
 snapshot > "$out/before"
-taskset -c "$cpu" python3 compare.py "$out" > "$out/raw.csv"
+taskset -c "$cpu" python3 compare.py "$out" "$candidate" > "$out/raw.csv"
 snapshot > "$out/after"
 python3 summarize_tridiagonal_bench.py "$out/raw.csv" > "$out/result.json"
-(cd "$out" && sha256sum -- inline original *.bits sources.txt raw.csv result.json > manifest.sha256)
+(cd "$out" && sha256sum -- "$candidate" original *.bits sources.txt raw.csv result.json > manifest.sha256)

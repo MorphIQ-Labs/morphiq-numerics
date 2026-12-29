@@ -66,3 +66,37 @@ sweep of at least 126 rows. Review any cell whose median increase exceeds
 both 3% and 2 ns with a lower limit above one. Include tiny, refusal, policy
 and control cells. No repeats to obtain a pass. A control within the screen
 does not establish equivalence.
+
+## SIMD interior rows
+
+Use the same host requirements, exact checks and decision rule above. Compare
+the published 0.1.6 implementation to the interior row check, with `simd,std`
+enabled on **both** sides. A is `interior` and B is `original`. The benchmark
+records the two library source hashes for each build and checks for packed
+multiplication without fused operations before starting the timings.
+
+The six workloads also run at orders 9, 10, 17, 18, 19 and 26. Orders
+18 and 19 straddle dispatch and 26 leaves seven interior rows after two
+eight-lane groups. The early refusal at row 1 precedes dispatch. Include
+all 60 cells per host in the stability and increase review. The gain
+criterion applies to the nine free, mixed and contact sweeps at 126,
+401 and 1557 rows. Cross-check all 60 outputs and the 3,072 probes
+between hosts.
+
+```bash
+set -euo pipefail
+base=d71ae74c1c06d97f042eff245b41893ff82dcf3c
+mkdir -p target
+work=$(mktemp -d "$PWD/target/interior.XXXXXXXX")
+cp scripts/bench_obstacle_rows/{*.rs,*.py,native.sh} "$work/"
+git cat-file blob 3182e67e185beba2a86deb0598752f2653c1b6cb > "$work/bench_tridiagonal_pairs.py"
+git cat-file blob 6710bdac18dee3f9ea7a42257caf10fbd5d8354c > "$work/summarize_tridiagonal_bench.py"
+git cat-file blob 9df43178265cf42c47f953e9c80481d3ff3e39ca > "$work/tridiagonal.rs"
+git cat-file blob ed5273957e2f1d8b836c413b4313dda36199e81a > "$work/lanes.rs"
+git archive "$base" Cargo.toml Cargo.lock crates/{morphiq-numerics,morphiq-numerics-arch,digest,digest-embedded,reference/Cargo.toml,reference/src} | gzip -n > "$work/library.tar.gz"
+cd "$work"
+mkdir results
+bash native.sh results interior
+python3 -B residuals.py results interior > results/residuals.txt
+(cd results && sha256sum -c manifest.sha256)
+```
