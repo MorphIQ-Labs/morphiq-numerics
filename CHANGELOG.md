@@ -10,6 +10,12 @@ is reserved for the first crates.io release
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.5...v0.1.6) - 2026-12-29
+
+### Performance
+
+- *(linalg)* inline the obstacle residual check in row loops ([#488](https://github.com/MorphIQ-Labs/morphiq-numerics/pull/488))
+
 ## [0.1.5](https://github.com/MorphIQ-Labs/morphiq-numerics/compare/v0.1.4...v0.1.5) - 2026-12-28
 
 ### Performance
