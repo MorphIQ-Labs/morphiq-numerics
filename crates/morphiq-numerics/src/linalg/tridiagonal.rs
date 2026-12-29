@@ -972,12 +972,27 @@ impl Factors<'_, '_> {
     // only a row after a clamped one, and an accepted result's exact residual
     // is within twice the bound (`formal/ln/TridiagonalObstacle.v`).
     fn check_complementarity(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Result<(), Error> {
-        for i in 0..self.matrix.len() {
-            let contact = x[i] == obstacle[i];
-            let (below, above) = self.outside_bound(rhs, x, i, contact)?;
-            if below || above {
-                return Err(Error::NotComplementary(i));
-            }
+        let n = self.matrix.len();
+        #[cfg(not(feature = "simd"))]
+        let start = 0;
+        #[cfg(feature = "simd")]
+        let start = if n >= 10 {
+            self.check_row(rhs, obstacle, x, 0)?;
+            lanes::check_interior(self, rhs, obstacle, x)?
+        } else {
+            0
+        };
+        for i in start..n {
+            self.check_row(rhs, obstacle, x, i)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn check_row(&self, rhs: &[f64], obstacle: &[f64], x: &[f64], i: usize) -> Result<(), Error> {
+        let (below, above) = self.outside_bound(rhs, x, i, x[i] == obstacle[i])?;
+        if below || above {
+            return Err(Error::NotComplementary(i));
         }
         Ok(())
     }

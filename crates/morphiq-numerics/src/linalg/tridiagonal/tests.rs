@@ -1292,6 +1292,35 @@ fn obstacle_checks_preserve_range_refusal_when_scale_sums_overflow() {
     );
 }
 
+#[test]
+fn obstacle_interior_scale_overflow_refuses_an_exact_zero_residual() {
+    const N: usize = 12;
+    let mut pivots = [0.0; N];
+    let mut upper = [0.0; N - 1];
+    let mut lower = [0.0; N - 1];
+    lower[4] = f64::MAX;
+    let f = UnpivotedTridiagonal::new(&lower, &[f64::MAX; N], &[0.0; N - 1])
+        .unwrap()
+        .factor_into(&mut pivots, &mut upper)
+        .unwrap();
+    assert_eq!(
+        f.factors
+            .check_complementarity(&[0.0; N], &[0.0; N], &[0.0; N]),
+        Err(Error::Range)
+    );
+    let f = UnpivotedTridiagonal::new(&[0.0; N - 1], &[f64::MIN_POSITIVE; N], &[0.0; N - 1])
+        .unwrap()
+        .factor_into(&mut pivots, &mut upper)
+        .unwrap();
+    let mut x = [0.0; N];
+    x[5..7].fill(f64::MAX);
+    let rhs = x.map(|v| f64::MIN_POSITIVE * v);
+    assert_eq!(
+        f.factors.check_complementarity(&rhs, &[0.0; N], &x),
+        Err(Error::Range)
+    );
+}
+
 // The separate sequence that `factor_solve_into` must reproduce: factors,
 // margin (through its certificate), solution bits, or the same error.
 type Route = Result<
@@ -1877,4 +1906,50 @@ fn release_limit_measurement() {
     std::println!(
         "reached policy iteration {ran}, refused {refused}, reached a release limit {limited}"
     );
+}
+
+#[test]
+fn obstacle_rows_keep_contact_and_underflow_decisions_across_block_boundaries() {
+    // With the identity matrix and x = 0, the allowance is exactly 16 eta.
+    // Move an exceptional row through both endpoints, full groups and the tail.
+    const N: usize = 21;
+    let mut pivots = [0.0; N];
+    let mut upper = [0.0; N - 1];
+    let matrix = UnpivotedTridiagonal::new(&[0.0; N - 1], &[1.0; N], &[0.0; N - 1]).unwrap();
+    let factors = matrix.factor_into(&mut pivots, &mut upper).unwrap();
+    let x = [-0.0; N];
+    for i in 0..N {
+        let mut rhs = [f64::from_bits(16); N];
+        let mut floor = [0.0; N];
+        rhs[i] = f64::from_bits(17);
+        let check =
+            |b: &[f64], obstacle: &[f64]| factors.factors.check_complementarity(b, obstacle, &x);
+        assert_eq!(check(&rhs, &floor), Err(Error::NotComplementary(i)));
+        rhs[i] = -1.0;
+        assert_eq!(check(&rhs, &floor), Ok(()));
+        for level in [-1.0, 1.0] {
+            floor[i] = level;
+            assert_eq!(check(&rhs, &floor), Err(Error::NotComplementary(i)));
+        }
+    }
+}
+
+#[test]
+fn obstacle_rows_report_the_first_refusal_even_when_a_later_scale_overflows() {
+    const N: usize = 19;
+    let mut pivots = [0.0; N];
+    let mut upper = [0.0; N - 1];
+    let matrix = UnpivotedTridiagonal::new(&[0.0; N - 1], &[1.0; N], &[0.0; N - 1]).unwrap();
+    let factors = matrix.factor_into(&mut pivots, &mut upper).unwrap();
+    for i in 0..N - 1 {
+        let mut x = [0.0; N];
+        let mut rhs = [0.0; N];
+        // The later contact has zero residual but |x| + |rhs| overflows.
+        x[i + 1] = f64::MAX;
+        rhs[i + 1] = f64::MAX;
+        let check = |b: &[f64]| factors.factors.check_complementarity(b, &x, &x);
+        assert_eq!(check(&rhs), Err(Error::Range));
+        rhs[i] = 1.0;
+        assert_eq!(check(&rhs), Err(Error::NotComplementary(i)));
+    }
 }

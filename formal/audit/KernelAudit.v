@@ -2081,6 +2081,7 @@ Print Assumptions TridiagonalObstacle.sweep_above.
 Print Assumptions TridiagonalObstacle.sweep_free.
 Print Assumptions TridiagonalObstacle.dominant_pivots.
 Print Assumptions TridiagonalObstacle.sign_positive.
+Print Assumptions TridiagonalObstacle.obstacle_replay.
 Print Assumptions TridiagonalObstacle.obstacle_sound.
 Print Assumptions TridiagonalObstacle.obstacle_refusal.
 Print Assumptions TridiagonalObstacle.obstacle_admitted.

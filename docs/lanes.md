@@ -224,7 +224,7 @@ stage A leaves an eligible lane undecided. All remaining lanes call scalar
 
 These are operation-for-operation SIMD transcriptions of the scalar
 kernels. The scalar Coq theorems and certificates retain their stated
-coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2`, `erfcx`, `sin`, `cos`, `sincos`, `tan` and the standard normal density the lane equivalence is proved, as it is for the tridiagonal solver's lane kernel:** `formal/exp/LaneExp.v`,
+coverage. **For `exp`, `exp2`, `expm1`, `ln`, `ln_1p`, `log2`, `log10`, `asinh`, `asin`, `atan2`, `erfcx`, `sin`, `cos`, `sincos`, `tan` and the standard normal density the lane equivalence is proved, as it is for the tridiagonal solver's batched column kernel:** `formal/exp/LaneExp.v`,
 `LaneExp2.v` and `LaneExpm1.v` transcribe the lane kernels over the lane model of
 `formal/binary64/LaneModel.v` and prove that, on every lane of every chunk
 width, they return `exp_entry` and `exp2_entry` of that lane's argument
@@ -392,7 +392,7 @@ evaluation (`llc_table_lane`). `fast::erfcx_slice` and `normal_pair_slice` run t
 per element. The proofs model one chunk; which chunk width and backend take which elements is
 tested, as for the strong slices.
 
-`formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's lane kernel, which is
+`formal/ln/LaneTridiagonal.v` does the same for the tridiagonal solver's batched column kernel, which is
 a batch operation rather than a function of one word: a chunk of `w` right-hand-side columns
 runs the scalar forward and backward recurrence in lockstep, one column per lane. The chunk
 returns its columns exactly when every column's scalar solve succeeds, and then each lane's
@@ -405,6 +405,11 @@ The model's operations are the vendors' instructions, assumed
 ([arch.md](arch.md), "What the proofs assume"); the formal gate compares the
 extracted model with the Rust kernel on every backend of the corpus host,
 chunk by chunk.
+
+The obstacle solver also checks independent interior rows in lanes.
+The [row check](tridiagonal.md#independent-interior-rows) uses a scalar replay
+for uncertain lanes. `TridiagonalObstacle.obstacle_replay` covers the ordered
+filter in the scalar model. Backend tests cover its implementation.
 
 The slice forms are proved above the chunk theorems: under every segmentation
 of a slice into chunks, padded tails and scalar elements, each output is the
