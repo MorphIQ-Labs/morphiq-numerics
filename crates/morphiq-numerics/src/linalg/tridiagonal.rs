@@ -984,6 +984,8 @@ impl Factors<'_, '_> {
 
     // Row `i` of the check: is its residual below `-bound`, and, off the
     // obstacle, above `bound`? A row at its obstacle is never above.
+    // Keep the matrix and slice bounds in the caller's row loop.
+    #[inline(always)]
     fn outside_bound(
         &self,
         rhs: &[f64],
