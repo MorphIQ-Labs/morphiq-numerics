@@ -972,12 +972,41 @@ impl Factors<'_, '_> {
     // only a row after a clamped one, and an accepted result's exact residual
     // is within twice the bound (`formal/ln/TridiagonalObstacle.v`).
     fn check_complementarity(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Result<(), Error> {
+        // Leave room for two full groups at the widest backend, two leading
+        // rows and the final endpoint. Keep short solves in the scalar loop.
+        #[cfg(feature = "simd")]
+        if self.matrix.len() >= 19 {
+            return self.check_long_sweep(rhs, obstacle, x);
+        }
         for i in 0..self.matrix.len() {
             let contact = x[i] == obstacle[i];
             let (below, above) = self.outside_bound(rhs, x, i, contact)?;
             if below || above {
                 return Err(Error::NotComplementary(i));
             }
+        }
+        Ok(())
+    }
+
+    // Separate the dispatch frame from short solves. A row following a
+    // clamp can refuse, so check the first such pair before starting SIMD.
+    #[cfg(feature = "simd")]
+    #[inline(never)]
+    fn check_long_sweep(&self, rhs: &[f64], obstacle: &[f64], x: &[f64]) -> Result<(), Error> {
+        self.check_row(rhs, obstacle, x, 0)?;
+        self.check_row(rhs, obstacle, x, 1)?;
+        let end = lanes::check_interior(self, rhs, obstacle, x)?;
+        for i in end..self.matrix.len() {
+            self.check_row(rhs, obstacle, x, i)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "simd")]
+    fn check_row(&self, rhs: &[f64], obstacle: &[f64], x: &[f64], i: usize) -> Result<(), Error> {
+        let (below, above) = self.outside_bound(rhs, x, i, x[i] == obstacle[i])?;
+        if below || above {
+            return Err(Error::NotComplementary(i));
         }
         Ok(())
     }

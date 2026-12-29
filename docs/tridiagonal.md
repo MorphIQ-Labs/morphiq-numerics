@@ -338,6 +338,44 @@ Ordinary accepted rows consequently avoid constructing subnormal allowances.
 The unit witnesses cover ordinary continuation/contact rows, both sides of
 the exact `16η` subnormal residual boundary, and overflowing scale sums.
 
+### Independent interior rows
+
+After back substitution the check reads a fixed solution. With `simd`
+and at least 19 rows, the scalar check visits rows 0 and 1 before dispatch.
+Row 1 is the first row whose predecessor could have been clamped, so the
+earliest such refusal incurs no vector setup. At order 19 there is space
+for two complete groups at the widest supported width after these rows
+and before the last endpoint. For width `w` the groups cover
+`[2, 2 + w * floor((n - 3) / w))`. The scalar check handles all remaining
+rows, including the last one. Short systems and builds without `simd`
+retain the original scalar loop with an inlined predicate. The forward and
+backward dependencies and the policy update are unchanged.
+
+Lane `j` of a group starting at `i` checks row `r = i + j`. Its neighbours
+are `x[r-1]` and `x[r+1]`, the two normalized coefficients are at `r-1`
+and `r`, and the lower and upper entries are at `r-1` and `r` respectively.
+Since `2 <= r <= n-2`, every load lies in a real row. The residual,
+factored magnitude, relative bound and two scales follow the scalar operation
+order without contraction. Each lane uses eight multiplies, eleven additions
+and one subtraction before testing the bound. No extra workspace is needed.
+
+Accept a lane directly only when the residual, relative bound and both
+scales are finite and the residual passes the relative test above.
+Comparing the absolute residual and the three nonnegative quantities with
+`f64::MAX` excludes infinities and NaNs. Contact requires both ordered
+comparisons between the value and its obstacle. This treats opposite zeros
+as equal and preserves the two-sided check for a policy iterate below its
+obstacle. Visit the remaining lanes in increasing bit order with the scalar
+predicate, which alone applies the absolute allowance or reports an error.
+Even a whole group requiring replay costs at most one extra check per row.
+
+`TridiagonalObstacle.obstacle_replay` proves that filtering any ordered
+list of rows by the model's range and relative tests preserves the scalar
+result, including the first refusal and its index. The Rust loads, mask
+construction and bit traversal are covered by tests. These include mixed
+contacts, the exact subnormal allowance, and a refusal followed by a range
+error in the same group.
+
 Tests compare the sweep against enumeration of every contact set, solved
 densely, on 4,000 random M-matrix systems of orders 1–9: each orientation whose
 contact set is one-sided is admitted and matches, and every two-sided case is
@@ -668,7 +706,7 @@ not model caller buffers or their partial contents on failure, and promise no
 success. Cited, not machine-checked: that the exact sweep solves an M-matrix
 problem whose contact set is a final interval (Brennan and Schwartz; Jaillet,
 Lamberton and Lapeyre). Tested only: admission of one-sided problems. The
-vector lanes' recurrence is proved (`formal/ln/LaneTridiagonal.v`); the Rust
+batched right-hand-side recurrence is proved (`formal/ln/LaneTridiagonal.v`); the Rust
 chunk cascade and addressing are compared and tested, not proved.
 
 ## Independent evidence and alternatives

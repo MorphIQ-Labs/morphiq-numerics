@@ -15,9 +15,9 @@
 # prefix `ln::lanes::finish_ln_1p`, to enter and leave the vector wrapper.
 # Fast CDF's AVX-512 completion is a frequent far-tail path: its boundary must
 # not call those helpers, including in runtime-dispatched baseline-ISA builds.
-# The batched tridiagonal solve must also contain packed division in both
-# vector widths, with no fused operations: scalar-only dispatch would satisfy
-# numerical tests while failing to provide the promised SIMD implementation.
+# Require packed division for tridiagonal batches and packed multiplication
+# for obstacle rows at both widths, without fused operations. Scalar-only
+# dispatch would satisfy the numerical tests.
 # Bounded exp's AVX-512 kernels must contain a hardware gather, which the
 # backend selects on Intel processors without the GDS microcode mitigation:
 # assembling scalar loads occupied the 512-bit arithmetic ports and made them
@@ -90,7 +90,11 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
         if (fn ~ /avx2_run/ && /%ymm/) tri_avx2++
         if (fn ~ /avx512_run/ && /%zmm/) tri_avx512++
     }
-    /vf(m|nm)(add|sub)/ && fn ~ /tridiagonal::lanes::Batch/ {
+    /vmulpd/ && fn ~ /tridiagonal::lanes::Interior/ {
+        if (fn ~ /avx2_run/ && /%ymm/) rows_avx2++
+        if (fn ~ /avx512_run/ && /%zmm/) rows_avx512++
+    }
+    /vf(m|nm)(add|sub)/ && fn ~ /tridiagonal::lanes::(Batch|Interior)/ {
         printf "fused operation in %s\n", fn > "/dev/stderr"
         fused++
     }
@@ -109,6 +113,10 @@ objdump -d --no-show-raw-insn --demangle=rust "$binary" | awk '
         if (!avx2 || !avx512) { print "no AVX2 or AVX-512F kernels in the binary" > "/dev/stderr"; exit 2 }
         if (!exp_avx2 || !exp_avx512 || !exp_avx512_gather) {
             print "bounded exp requires an AVX-512 hardware gather" > "/dev/stderr"
+            exit 1
+        }
+        if (!rows_avx2 || !rows_avx512) {
+            print "obstacle rows require AVX2/AVX-512 packed multiplication" > "/dev/stderr"
             exit 1
         }
         if (!tri_avx2 || !tri_avx512 || fused) {

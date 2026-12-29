@@ -1362,6 +1362,32 @@ Proof.
   destruct i as [| k]; destruct (Nat.ltb _ (order a)); reflexivity.
 Qed.
 
+(** A lane needs scalar replay if a range check or the relative test fails.
+    Filtering an arbitrary ordered block preserves the entire verdict, including
+    the first refusal's kind and index. The underflow allowance is evaluated
+    only by [check_row], including for policy iterates below the obstacle. *)
+Definition obstacle_pending a ps cs rhs obstacle x i : bool :=
+  let r := residual_f a rhs x i in
+  let b := roundoff_f a ps cs rhs x i in
+  let contact := lf_eq (at_ x i) (at_ obstacle i) in
+  negb (finb r && finb b && finb (matrix_f a ps i) && finb (solution_f a x i)) ||
+  (flt r (b64_opp b) || (negb contact && flt b r)).
+
+Theorem obstacle_replay a ps cs rhs obstacle x rows :
+  check_rows (check_row a ps cs rhs obstacle x)
+    (filter (obstacle_pending a ps cs rhs obstacle x) rows) =
+  check_rows (check_row a ps cs rhs obstacle x) rows.
+Proof.
+  induction rows as [| i rows IH]; [reflexivity |].
+  cbn [filter].
+  destruct (obstacle_pending a ps cs rhs obstacle x i) eqn:E.
+  - cbn [check_rows]. rewrite IH. reflexivity.
+  - unfold obstacle_pending in E. cbv zeta in E.
+    apply Bool.orb_false_iff in E as [F R].
+    cbn [check_rows]. rewrite check_row_named. cbv zeta.
+    rewrite F, R. exact IH.
+Qed.
+
 Opaque kfive keps keight keta kone fadd fsub fmul fdiv.
 
 (** Row [i]'s verdict in terms of the rounded residual [rr], relative bound [ro]

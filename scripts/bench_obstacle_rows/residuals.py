@@ -34,6 +34,8 @@ def inspect(root, n, mode):
 
 
 if __name__ == '__main__':
-    for n in (3, 126, 401, 1557):
+    from compare import campaign
+    _, orders = campaign(sys.argv[2:])
+    for n in orders:
         for mode in ('free', 'mixed', 'contact', 'refusal', 'policy', 'solve'):
             inspect(Path(sys.argv[1]), n, mode)
