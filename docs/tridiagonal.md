@@ -340,19 +340,21 @@ the exact `16η` subnormal residual boundary, and overflowing scale sums.
 
 ### Independent interior rows
 
-After back substitution, the check reads a fixed solution. With `simd` and
-at least ten rows, check row zero scalarly, then check complete groups of
-interior rows in parallel. Ten leaves room for both endpoints and one
-group at the widest supported width. For width `w`, the groups cover
-`[1, 1 + w * floor((n - 2) / w))`. The remaining rows, including the last
-one, run scalarly. Shorter systems and builds without `simd` keep the
-scalar loop. The forward and backward dependencies and the policy update
-are unchanged.
+After back substitution the check reads a fixed solution. With `simd`
+and at least 19 rows, the scalar check visits rows 0 and 1 before dispatch.
+Row 1 is the first row whose predecessor could have been clamped, so the
+earliest such refusal incurs no vector setup. At order 19 there is space
+for two complete groups at the widest supported width after these rows
+and before the last endpoint. For width `w` the groups cover
+`[2, 2 + w * floor((n - 3) / w))`. The scalar check handles all remaining
+rows, including the last one. Short systems and builds without `simd`
+retain the original scalar loop with an inlined predicate. The forward and
+backward dependencies and the policy update are unchanged.
 
 Lane `j` of a group starting at `i` checks row `r = i + j`. Its neighbours
 are `x[r-1]` and `x[r+1]`, the two normalized coefficients are at `r-1`
 and `r`, and the lower and upper entries are at `r-1` and `r` respectively.
-Since `1 <= r <= n-2`, every load lies in a real row. The residual,
+Since `2 <= r <= n-2`, every load lies in a real row. The residual,
 factored magnitude, relative bound and two scales follow the scalar operation
 order without contraction. Each lane uses eight multiplies, eleven additions
 and one subtraction before testing the bound. No extra workspace is needed.

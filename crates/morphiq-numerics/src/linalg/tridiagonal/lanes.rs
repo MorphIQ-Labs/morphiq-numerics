@@ -144,10 +144,10 @@ impl WithSimd for Interior<'_, '_, '_> {
             x,
         } = self;
         let a = factors.matrix;
-        let end = 1 + (a.len() - 2) / K::LANES * K::LANES;
+        let end = 2 + (a.len() - 3) / K::LANES * K::LANES;
         let one = k.splat(1.0);
         let max = k.splat(f64::MAX);
-        for i in (1..end).step_by(K::LANES) {
+        for i in (2..end).step_by(K::LANES) {
             let lower = load(k, a.lower, i - 1);
             let upper = load(k, a.upper, i);
             let diagonal = load(k, a.diagonal, i);
@@ -220,8 +220,8 @@ fn interior_blocks_preserve_the_first_bad_row_on_each_backend() {
                     .unwrap();
             let f = matrix.factor_into(&mut pivots, &mut upper).unwrap();
             let x: [f64; N] = core::array::from_fn(|i| (i + 1) as f64);
-            let end = 1 + (N - 2) / K::LANES * K::LANES;
-            for i in 1..end {
+            let end = 2 + (N - 3) / K::LANES * K::LANES;
+            for i in 2..end {
                 let mut rhs = x.map(|v| 2.0 * v);
                 let mut floor = [0.0; N];
                 let check = |b: &[f64], obstacle: &[f64]| {

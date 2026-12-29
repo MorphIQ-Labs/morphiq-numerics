@@ -1294,7 +1294,7 @@ fn obstacle_checks_preserve_range_refusal_when_scale_sums_overflow() {
 
 #[test]
 fn obstacle_interior_scale_overflow_refuses_an_exact_zero_residual() {
-    const N: usize = 12;
+    const N: usize = 26;
     let mut pivots = [0.0; N];
     let mut upper = [0.0; N - 1];
     let mut lower = [0.0; N - 1];
